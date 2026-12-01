@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import estate.common.reauth.ReauthJudge;
+import estate.common.web.PathIds;
 import estate.common.web.ProblemCode;
 import estate.common.web.ProblemException;
 import estate.household.domain.Household;

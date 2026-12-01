@@ -21,4 +21,11 @@ public class HouseholdLocks {
         return jdbc.sql("select id from household where id = :id for update").param("id", householdId)
                 .query(Long.class).optional().isPresent();
     }
+
+    /** 가구에 속한 행을 쓰는 트랜잭션용 공유 잠금. 삭제된 가구면 false이고, 트랜잭션 조건은 lock과 같다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean share(long householdId) {
+        return jdbc.sql("select id from household where id = :id for key share").param("id", householdId)
+                .query(Long.class).optional().isPresent();
+    }
 }
