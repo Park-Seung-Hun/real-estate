@@ -48,8 +48,6 @@ class AccessAnnotationSecurityTest {
      * T062에서 목록을 지운다.
      */
     static final Set<String> PENDING_004 = Set.of(
-            "get /api/v1/household/interest-complexes",
-            "get /api/v1/complexes",
             "get /api/v1/complexes/{complexId}",
             "get /api/v1/complexes/{complexId}/trades",
             "put /api/v1/household/interest-complexes/{complexId}",
