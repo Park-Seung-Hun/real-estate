@@ -13,12 +13,13 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly pointer?: string,
   ) {
     super(`API ${status} ${code ?? ''}`)
   }
 }
 
-// 같은 출처 상대 주소로만 요청한다(credentials 기본값 same-origin). 오류 본문은 Problem Details의 code만 읽는다.
+// 같은 출처 상대 주소로만 요청한다(credentials 기본값 same-origin). 오류 본문은 Problem Details의 code와 400의 pointer만 읽는다.
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const response = await fetch(path, {
     method,
@@ -27,7 +28,8 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
   })
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined)
-    throw new ApiError(response.status, problem?.code)
+    const pointer = response.status === 400 ? problem?.errors?.[0]?.pointer : undefined
+    throw new ApiError(response.status, problem?.code, pointer)
   }
   return response
 }

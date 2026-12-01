@@ -159,7 +159,7 @@ test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 
     await expect(row(owner, memberEmail)).toBeVisible()
     await owner.getByRole('button', { name: '가구 삭제' }).click()
     await expect(owner).toHaveURL('/household/delete')
-    await expect(owner.getByText('가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대가 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
+    await expect(owner.getByText('가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
     await expectMobileLayout(owner)
     await owner.getByRole('button', { name: '가구 삭제', exact: true }).click()
     await expect(owner.getByText(NO_HOUSEHOLD)).toBeVisible()
