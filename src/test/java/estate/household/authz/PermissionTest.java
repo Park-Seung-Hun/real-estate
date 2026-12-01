@@ -25,11 +25,14 @@ class PermissionTest {
         TABLE.put("member:leave", new boolean[] {false, true});
         TABLE.put("household:delete", new boolean[] {true, false});
         TABLE.put("profile:write", new boolean[] {true, true});
+        TABLE.put("complex:read", new boolean[] {true, true});
+        TABLE.put("interest_complex:write", new boolean[] {true, true});
+        TABLE.put("listing:write", new boolean[] {true, true});
         TABLE.put("none", new boolean[] {true, true});
     }
 
     @Test
-    @DisplayName("T006 0011 권한 키 표: 상수는 아홉이고 키마다 owner와 member 허용이 표와 같다")
+    @DisplayName("T006 0011 권한 키 표: 상수는 열둘이고 키마다 owner와 member 허용이 표와 같다")
     void allowsMatchTheDecisionRecordTable() {
         assertThat(Permission.values()).hasSize(TABLE.size());
         assertThat(Arrays.stream(Permission.values()).map(Permission::key)).containsExactlyInAnyOrderElementsOf(TABLE.keySet());

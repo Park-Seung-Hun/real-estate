@@ -23,7 +23,10 @@ public enum ProblemCode {
     INVITATION_USED(HttpStatus.CONFLICT, "invitation-used", "이미 사용된 초대 링크입니다", "가족에게 새 초대 링크를 받아 주세요."),
     INVITATION_EXPIRED(HttpStatus.CONFLICT, "invitation-expired", "초대 링크가 만료되었습니다", "가족에게 새 초대 링크를 받아 주세요."),
     ALREADY_IN_THIS_HOUSEHOLD(HttpStatus.CONFLICT, "already-in-this-household", "이미 이 가구의 구성원입니다",
-            "링크는 가족에게 보내세요.");
+            "링크는 가족에게 보내세요."),
+    COMPLEX_NOT_INTEREST(HttpStatus.CONFLICT, "complex-not-interest", "관심 단지가 아닌 단지의 매물입니다",
+            "임장 후보로 다시 추가하면 볼 수 있습니다."),
+    LISTING_MODIFIED(HttpStatus.CONFLICT, "listing-modified", "다른 구성원이 먼저 수정했습니다", "매물을 다시 불러온 뒤 수정해 주세요.");
 
     final HttpStatus status;
     final String type;

@@ -12,7 +12,7 @@ import javax.sql.DataSource;
 import estate.household.domain.HouseholdRole;
 
 /**
- * 다른 연결의 열린 트랜잭션. {@code holding}은 가구 행을 {@code for update}로 잡고, {@code uncommittedMembership}은 커밋하지 않은 가구와 멤버십 행을 넣어 둔다.
+ * 다른 연결의 열린 트랜잭션. {@code holding}은 가구 행을 {@code for update}로 잡고, {@code uncommittedMembership}은 커밋하지 않은 가구와 멤버십 행을 넣어 둔다. {@code holdingUser}와 {@code holdingListing}은 사용자 행과 매물 행을 같은 방식으로 잡는다.
  * {@code awaitWaiting(n)}으로 요청이 잠금을 기다리는 수를 확인한 뒤 {@code commit}이나 {@code rollback}으로 푼다. close는 아직 안 풀었으면 롤백하므로 try-with-resources로 쓴다.
  */
 public final class HouseholdLock implements AutoCloseable {
@@ -53,6 +53,23 @@ public final class HouseholdLock implements AutoCloseable {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalStateException("잠글 사용자 행이 없다: " + userId);
+                }
+            }
+            return new HouseholdLock(c, 0);
+        } catch (SQLException | RuntimeException e) {
+            c.close();
+            throw e;
+        }
+    }
+
+    /** 이 매물 행을 {@code for update}로 잡는다(householdId()는 0). 매물 행이 없으면 예외. */
+    public static HouseholdLock holdingListing(DataSource dataSource, long listingId) throws SQLException {
+        Connection c = open(dataSource);
+        try (PreparedStatement ps = c.prepareStatement("select id from listing where id = ? for update")) {
+            ps.setLong(1, listingId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("잠글 매물 행이 없다: " + listingId);
                 }
             }
             return new HouseholdLock(c, 0);
