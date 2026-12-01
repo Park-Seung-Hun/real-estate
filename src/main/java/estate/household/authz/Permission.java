@@ -2,7 +2,7 @@ package estate.household.authz;
 
 import estate.household.domain.HouseholdRole;
 
-/** 이 기능이 쓰는 권한 키와 역할별 허용(결정 기록 0011 권한 키 표). 0011의 나머지 키는 해당 기능이 추가한다. */
+/** 구현한 기능이 쓰는 권한 키와 역할별 허용(결정 기록 0011 권한 키 표). 0011의 나머지 키는 해당 기능이 추가한다. */
 public enum Permission {
     HOUSEHOLD_READ("household:read", true, true),
     INVITATION_READ("invitation:read", true, false),
@@ -12,6 +12,9 @@ public enum Permission {
     MEMBER_LEAVE("member:leave", false, true),
     HOUSEHOLD_DELETE("household:delete", true, false),
     PROFILE_WRITE("profile:write", true, true),
+    COMPLEX_READ("complex:read", true, true),
+    INTEREST_COMPLEX_WRITE("interest_complex:write", true, true),
+    LISTING_WRITE("listing:write", true, true),
     /** 계약의 {@code x-permission: none}. 3단계는 통과한다. */
     NONE("none", true, true);
 
