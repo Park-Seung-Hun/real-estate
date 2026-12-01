@@ -35,6 +35,11 @@ public class InterestComplexService {
     @Transactional
     public void add(long householdId, long complexId) {
         lockHouseholdAndRequireComplex(householdId, complexId);
+        insertIfAbsent(householdId, complexId);
+    }
+
+    /** 가구 행 잠금과 단지 확인을 마친 트랜잭션에서 부른다(매물 등록도 씀). */
+    void insertIfAbsent(long householdId, long complexId) {
         // 먼저 확인하고 삽입하면 겹친 두 요청 가운데 하나가 기본 키 위반이 된다
         jdbc.sql("""
                 insert into interest_complex (household_id, complex_id, added_at)
