@@ -2,10 +2,13 @@ package estate.listing.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import jakarta.servlet.http.Cookie;
 
@@ -17,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,6 +29,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.support.Complexes;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.LoginClient;
@@ -35,6 +40,7 @@ import estate.support.SessionRows;
 /**
  * B3 응답 순서(FR-023, research R3). 오류 본문은 계약 예시와 키까지 같고, MockMvc와 실제 서버(RANDOM_PORT)가 같은 본문이다.
  * T017(US1 몫): 관심 단지 목록과 단지 추가 시트의 단지 목록. 로그인 없음 401, 가구 없음 403 NO_HOUSEHOLD(US1-12).
+ * T027(US2 몫): 단지 상세, 실거래 목록, 관심 단지 추가와 빼기의 없는 단지 404(US2-13)와 그보다 먼저인 401, 403.
  * 오류가 경로 전체를 막아서 나온 것이 아님을 보려고, 같은 경로가 로그인하고 가구가 있으면 200인 짝을 함께 확인한다.
  */
 @LoginIntegrationTest
@@ -132,6 +138,187 @@ class ResponseOrderSecurityTest {
         for (String path : LIST_PATHS) {
             assertThat(realGet(session, path).statusCode()).as(path).isEqualTo(200);
         }
+    }
+
+    /** T027의 단지 경로 하나. path는 단지 번호 자리를 %s로 둔다. */
+    record ComplexOp(String method, String path, int success) {
+        String at(String id) {
+            return path.formatted(id);
+        }
+
+        MockHttpServletRequestBuilder mock(String id) {
+            MockHttpServletRequestBuilder builder = https(request(HttpMethod.valueOf(method), at(id)));
+            return method.equals("GET") ? builder : builder.header(HttpHeaders.ORIGIN, ORIGIN);
+        }
+
+        HttpRequest.Builder real(RealServerClient server, String id) {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(server.url(at(id))).method(method, HttpRequest.BodyPublishers.noBody());
+            return method.equals("GET") ? builder : builder.header("Origin", ORIGIN);
+        }
+    }
+
+    // contracts/openapi.yaml components.responses의 NotFound 예시
+    static final String NOT_FOUND = """
+            {"type": "https://example.com/problems/not-found", "title": "찾을 수 없습니다", "status": 404,
+             "detail": "주소를 확인해 주세요.", "code": "NOT_FOUND"}""";
+
+    // 실거래 목록은 올바른 area를 붙여 입력 검증이 아니라 경로의 단지로 갈리게 한다
+    static final List<ComplexOp> COMPLEX_OPS = List.of(
+            new ComplexOp("GET", "/api/v1/complexes/%s", 200),
+            new ComplexOp("GET", "/api/v1/complexes/%s/trades?area=84.97&limit=20", 200),
+            new ComplexOp("PUT", "/api/v1/household/interest-complexes/%s", 204),
+            new ComplexOp("DELETE", "/api/v1/household/interest-complexes/%s", 204));
+
+    /** 없는 단지 번호(시퀀스가 지금까지 준 값보다 큼), 숫자가 아닌 값, long 범위를 넘는 값. */
+    private List<String> missingComplexIds() {
+        long unused = jdbc.sql("select last_value from complex_id_seq").query(Long.class).single() + 1000;
+        return List.of(String.valueOf(unused), "abc", "9223372036854775808");
+    }
+
+    @Test
+    @DisplayName("T027 B3 US2-13 FR-023: 없는 단지 번호, abc, long 범위를 넘는 번호의 단지 상세, 실거래 목록, 관심 단지 추가와 빼기는 MockMvc에서 계약 예시와 같은 404 본문이고, 있는 단지는 200과 204")
+    void missingComplexOnMockMvc() throws Exception {
+        Person person = households.newPerson();
+        long household = households.createHousehold(person);
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+
+        for (ComplexOp op : COMPLEX_OPS) {
+            List<String> bodies = new ArrayList<>();
+            for (String id : missingComplexIds()) {
+                MvcResult result = mvc.perform(op.mock(id).cookie(person.cookie())).andReturn();
+                expectExactProblem(result, 404, NOT_FOUND);
+                bodies.add(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            }
+            assertThat(bodies).as("%s %s의 세 404 본문이 글자까지 같다", op.method(), op.path()).containsOnly(bodies.getFirst());
+        }
+        assertThat(interestRows(household)).as("없는 단지의 추가가 행을 남기지 않는다").isZero();
+
+        // 짝: 있는 단지에서는 같은 경로가 성공한다(404가 경로 전체를 막은 것이 아니다)
+        for (ComplexOp op : COMPLEX_OPS) {
+            MvcResult result = mvc.perform(op.mock(String.valueOf(complex)).cookie(person.cookie())).andReturn();
+            assertThat(result.getResponse().getStatus()).as("%s %s", op.method(), op.path()).isEqualTo(op.success());
+        }
+    }
+
+    @Test
+    @DisplayName("T027 B3 R3: 없는 단지의 실거래 목록은 area가 없거나 틀려도 400보다 404가 먼저이고, 있는 단지에서는 같은 질의 값이 400이다")
+    void missingComplexBeforeValidation() throws Exception {
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+
+        for (String query : new String[] {"", "?area=abc", "?area=84.97&limit=0"}) {
+            for (String id : missingComplexIds()) {
+                expectExactProblem(mvc.perform(https(get("/api/v1/complexes/" + id + "/trades" + query)).cookie(person.cookie()))
+                        .andReturn(), 404, NOT_FOUND);
+            }
+            MvcResult existing = mvc.perform(https(get("/api/v1/complexes/" + complex + "/trades" + query)).cookie(person.cookie()))
+                    .andReturn();
+            assertThat(existing.getResponse().getStatus()).as("있는 단지의 trades%s", query).isEqualTo(400);
+        }
+    }
+
+    @Test
+    @DisplayName("T027 B3 FR-023: 단지 경로 넷은 로그인 없으면 단지가 있든 없든 401 UNAUTHENTICATED이고, 가구가 없으면 403 NO_HOUSEHOLD로 404보다 먼저다(MockMvc)")
+    void complexPathsCheckLoginAndHousehold() throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        List<String> ids = new ArrayList<>(missingComplexIds());
+        ids.add(String.valueOf(complex));
+        Person loner = households.newPerson();
+
+        for (ComplexOp op : COMPLEX_OPS) {
+            for (String id : ids) {
+                expectExactProblem(mvc.perform(op.mock(id)).andReturn(), 401, UNAUTHENTICATED);
+                expectExactProblem(mvc.perform(op.mock(id).cookie(loner.cookie())).andReturn(), 403, NO_HOUSEHOLD);
+            }
+        }
+        assertThat(jdbc.sql("select count(*) from interest_complex").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    @DisplayName("T027 B3 US2-13 FR-023 실서버: 단지 경로 넷의 없는 단지, abc, long 범위를 넘는 번호는 계약 예시, MockMvc와 같은 404 본문이고, 그 전에 로그인 없음 401과 가구 없음 403이 먼저다")
+    void missingComplexOnRealServer() throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        String session = server.login();
+        String cookie = LoginClient.SESSION_COOKIE + "=" + session;
+        List<String> missing = missingComplexIds();
+
+        for (ComplexOp op : COMPLEX_OPS) {
+            for (String id : missing) {
+                expectExactProblem(server.send(op.real(server, id)), 401, UNAUTHENTICATED);
+                expectExactProblem(server.send(op.real(server, id).header("Cookie", cookie)), 403, NO_HOUSEHOLD);
+            }
+        }
+
+        assertThat(create(session).statusCode()).isEqualTo(201);
+        for (ComplexOp op : COMPLEX_OPS) {
+            for (String id : missing) {
+                JsonNode real = expectExactProblem(server.send(op.real(server, id).header("Cookie", cookie)), 404, NOT_FOUND);
+                MvcResult mock = mvc.perform(op.mock(id).cookie(new Cookie(LoginClient.SESSION_COOKIE, session))).andReturn();
+                assertThat(mock.getResponse().getStatus()).as("%s %s", op.method(), op.at(id)).isEqualTo(404);
+                assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("MockMvc 본문과 같다")
+                        .isEqualTo(real);
+            }
+        }
+        for (ComplexOp op : COMPLEX_OPS) {
+            assertThat(server.send(op.real(server, String.valueOf(complex)).header("Cookie", cookie)).statusCode())
+                    .as("%s %s", op.method(), op.path()).isEqualTo(op.success());
+        }
+    }
+
+    @Test
+    @DisplayName("T025 B10 B6 R4 실서버: 실거래 목록의 area 누락과 틀린 형식, 범위 밖과 숫자 아닌 limit, 틀린 cursor는 400 Problem이고 pointer는 질의 값 이름이며 보낸 값을 되돌려 주지 않고 MockMvc 본문과 같다")
+    void tradeQueryErrorsOnRealServer() throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        String session = server.login();
+        assertThat(create(session).statusCode()).isEqualTo(201);
+        String path = "/api/v1/complexes/" + complex + "/trades";
+
+        // 짝: 올바른 값은 실서버에서 200이다
+        for (String query : new String[] {"?area=84.97&limit=20", "?area=59.98&limit=1", "?area=84.97&limit=50"}) {
+            assertThat(realGet(session, path + query).statusCode()).as(query).isEqualTo(200);
+        }
+
+        // 보낸 값이 본문에 되돌아오는지 보려고 다른 글자와 겹치지 않는 특이한 가짜 값을 쓴다
+        String[][] cases = {
+                {"?limit=20", "area", null},
+                {"?area=qzxv9137&limit=20", "area", "qzxv9137"},
+                {"?area=61.937&limit=20", "area", "61.937"},
+                {"?area=84.97&limit=987654", "limit", "987654"},
+                {"?area=84.97&limit=zqvx4826", "limit", "zqvx4826"},
+                {"?area=84.97&limit=20&cursor=Zq9xVw7Kp3", "cursor", "Zq9xVw7Kp3"},
+        };
+        for (String[] c : cases) {
+            String query = c[0];
+            HttpResponse<String> real = realGet(session, path + query);
+            assertThat(real.statusCode()).as(query).isEqualTo(400);
+            assertThat(MediaType.parseMediaType(real.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElseThrow())
+                    .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).as("%s의 Content-Type", query).isTrue();
+            JsonNode body = JSON.readTree(real.body());
+            // contracts/openapi.yaml의 ValidationFailed: type, title, status, code는 이 오류에서 늘 같다. detail 문구는 비교하지 않는다
+            assertThat(body.path("type").asString()).as(query).isEqualTo("https://example.com/problems/validation-failed");
+            assertThat(body.path("title").asString()).as(query).isEqualTo("입력값이 올바르지 않습니다");
+            assertThat(body.path("status").isIntegralNumber()).as(query).isTrue();
+            assertThat(body.path("status").intValue()).as(query).isEqualTo(400);
+            assertThat(body.path("code").asString()).as(query).isEqualTo("VALIDATION_FAILED");
+            assertThat(body.path("errors").isArray()).as(query).isTrue();
+            assertThat(body.path("errors")).as(query).hasSize(1);
+            assertThat(body.path("errors").get(0).path("pointer").asString()).as(query).isEqualTo(c[1]);
+            assertThat(body.path("errors").get(0).path("detail").isString()).as(query).isTrue();
+            if (c[2] != null) {
+                assertThat(real.body()).as("%s의 본문에 보낸 값이 없다", query).doesNotContain(c[2]);
+            }
+
+            MvcResult mock = mvc.perform(https(get(path + query)).cookie(new Cookie(LoginClient.SESSION_COOKIE, session))).andReturn();
+            assertThat(mock.getResponse().getStatus()).as(query).isEqualTo(400);
+            assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("%s의 MockMvc 본문과 같다", query)
+                    .isEqualTo(body);
+        }
+    }
+
+    private long interestRows(long householdId) {
+        return jdbc.sql("select count(*) from interest_complex where household_id = :h").param("h", householdId)
+                .query(Long.class).single();
     }
 
     private HttpResponse<String> realGet(String session, String path) throws Exception {

@@ -29,7 +29,7 @@ import estate.support.SessionRows;
 
 /**
  * B2 세션 가구 기준(FR-025, SC-004, research R15). 관심 단지 여부와 매물 수는 요청 값이 아니라 로그인한 사람의 가구를 기준으로 정한다.
- * T016(US1 몫): 관심 단지 목록과 단지 추가 시트의 단지 목록. 관심 단지와 매물 행은 SQL로 넣는다.
+ * T016(US1 몫): 관심 단지 목록과 단지 추가 시트의 단지 목록. 관심 단지와 매물 행은 SQL로 넣는다. T026(US2 몫): 단지 상세.
  * 늘 빈 목록이나 0을 주는 구현이 통과하지 않게 가구 A 쪽에서 같은 단지와 매물 수가 보이는 것을 먼저 확인하고,
  * 가구를 가리지 않고 더하거나 첫 행만 내는 구현이 통과하지 않게 가구 B에도 자기 관심 단지와 매물을 둔다.
  */
@@ -39,6 +39,7 @@ class HouseholdScopeSecurityTest {
 
     static final String INTEREST_LIST = "/api/v1/household/interest-complexes";
     static final String SHEET = "/api/v1/complexes";
+    static final String DETAIL = "/api/v1/complexes/";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String[] STATUSES = {"검토 중", "보류", "포기", "계약"};
 
@@ -139,6 +140,48 @@ class HouseholdScopeSecurityTest {
         assertThat(interestRows(w.ownerB(), query)).containsExactly(row(a.ownB(), "예시마을 2단지", 1));
         assertThat(sheetRows(w.ownerB(), query, a.ids()))
                 .containsExactly(row(a.shared(), "예시마을 1단지", 0), row(a.neither(), "예시마을 3단지", 1));
+    }
+
+    @Test
+    @DisplayName("T026 B2 US2-12 FR-025: 가구 A만 관심 단지로 두고 매물 2건을 넣은 단지의 가구 B 단지 상세는 interest false, listings null, remainingListingCount 0이고, householdId 질의 값을 넣어도 같다")
+    void otherInterestHiddenInDetail() throws Exception {
+        World w = households.world();
+        long shared = complexes.complex("예시마을 1단지");
+        long ownB = complexes.complex("예시마을 2단지");
+        long neither = complexes.complex("예시마을 3단지");
+        interest(w.householdA(), shared);
+        listings(w.householdA(), shared, 2);
+        interest(w.householdB(), ownB);
+        listings(w.householdA(), neither, 3);
+        listings(w.householdB(), neither, 1);
+        // 매물이 있는 관심 단지의 상세는 매물 요약(동과 호 복호화, T042)을 담아 가짜 바이트로 넣은 매물에서 실패하므로 부르지 않는다.
+        // 대조: 그 단지가 가구 A의 관심 단지이고 매물 2건이 있음은 관심 단지 목록으로 확인한다
+        assertThat(interestRows(w.ownerA(), "")).containsExactly(row(shared, "예시마을 1단지", 2));
+
+        String path = DETAIL + shared;
+        assertThat(detail(w.ownerB(), path)).as("가구 B의 단지 상세").isEqualTo("false|null|0");
+        assertThat(body(w.ownerB(), path + "?householdId=" + w.householdA())).as("질의 값 householdId는 무시한다")
+                .isEqualTo(body(w.ownerB(), path));
+
+        // 대조: 같은 필드가 가구 B 자신의 자료로는 바뀐다(늘 false, null, 0을 주거나 가구를 가리지 않고 세는 구현이 통과하지 않게)
+        assertThat(detail(w.ownerB(), DETAIL + ownB)).as("가구 B의 관심 단지(매물 없음)").isEqualTo("true|[]|0");
+        assertThat(detail(w.ownerB(), DETAIL + neither)).as("가구 B의 남은 매물 1건(가구 A의 3건은 세지 않음)").isEqualTo("false|null|1");
+        assertThat(detail(w.ownerA(), DETAIL + neither)).as("가구 A의 남은 매물 3건").isEqualTo("false|null|3");
+        assertThat(detail(w.ownerA(), DETAIL + ownB)).as("가구 B의 관심 단지는 가구 A에게 관심 단지가 아니다").isEqualTo("false|null|0");
+    }
+
+    /** 단지 상세의 "interest|listings|remainingListingCount". listings는 null이면 null, 배열이면 그 JSON. 세 필드는 늘 있어야 한다. */
+    private String detail(Person person, String path) throws Exception {
+        JsonNode body = body(person, path);
+        for (String field : new String[] {"interest", "listings", "remainingListingCount"}) {
+            assertThat(body.has(field)).as("%s의 %s", path, field).isTrue();
+        }
+        assertThat(body.path("interest").isBoolean()).isTrue();
+        assertThat(body.path("remainingListingCount").isIntegralNumber()).isTrue();
+        JsonNode listings = body.path("listings");
+        assertThat(listings.isNull() || listings.isArray()).as("%s의 listings", path).isTrue();
+        return body.path("interest").booleanValue() + "|" + (listings.isNull() ? "null" : listings.toString()) + "|"
+                + body.path("remainingListingCount").intValue();
     }
 
     /** 관심 단지 목록의 항목을 "단지 번호|이름|매물 수"로, 응답 순서대로. */
