@@ -55,7 +55,7 @@ export function DeleteHouseholdPage({
       <button className="button" type="button" onClick={onDelete}>
         가구 삭제
       </button>
-      <button className="button" type="button" onClick={() => navigate('/')}>
+      <button className="button" type="button" onClick={() => navigate('/household')}>
         취소
       </button>
     </>

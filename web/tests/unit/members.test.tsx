@@ -5,11 +5,11 @@
  *   행에는 표시 이름(있을 때만), 내 행이면 "(나)", 역할, 로그인 이메일, 검증되지 않았으면 "검증되지 않음"이 있다.
  * - owner에게만 다른 구성원 행의 "제거" 버튼이 있고, member에게만 내 행의 "가구 나가기" 버튼이 있다.
  * - "제거"는 확인 화면 없이 DELETE /api/v1/household/members/{userId}(본문 없음)를 보내고, 204와 404면 목록을 다시 읽는다.
- *   401 REAUTH_REQUIRED는 안내와 구글 계정 확인 링크(purpose=reauth&returnTo=/)이고 돌아와도 자동으로 다시 보내지 않으며
+ *   401 REAUTH_REQUIRED는 안내와 구글 계정 확인 링크(purpose=reauth&returnTo=/household)이고 돌아와도 자동으로 다시 보내지 않으며
  *   하려던 동작을 어디에도 남기지 않는다. 그 밖의 실패는 "잠시 후 다시 시도해 주세요."다. 안내는 한 번에 하나만 보인다.
  * - "가구 나가기"는 요청 없이 /household/leave(확인 화면)로 이동한다. "나가기"가 DELETE /api/v1/household/membership(본문 없음)을
  *   보내고, 204와 403 NO_HOUSEHOLD는 가구 없음 화면(주소 /), 401 UNAUTHENTICATED는 로그인 화면, 그 밖의 실패는 확인 화면에 머문다.
- *   "취소"는 요청 없이 /로 돌아간다. owner가 /household/leave를 열면 첫 화면, 가구 없는 사람이면 가구 없음 화면이다.
+ *   "취소"는 요청 없이 /household로 돌아간다. owner가 /household/leave를 열면 관심 단지 목록, 가구 없는 사람이면 가구 없음 화면이다.
  * 흉내 응답은 상태를 갖는다(제거 뒤 구성원이 한 명, 나간 뒤 가구 없음).
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -33,6 +33,8 @@ import {
 const LOGIN = 'Google 계정으로 로그인'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
+const FAMILY = '가족 초대'
 const EXPIRY_LABEL = '만료 기간'
 const MAKE = '초대 링크 만들기'
 const REMOVE = '제거'
@@ -157,7 +159,7 @@ const leaveCalls = () => callsOf('DELETE', MEMBERSHIP_PATH)
 describe('목록 표시(US3-1)', () => {
   it('US3-1: owner 화면에 표시 이름, 역할, 이메일, "(나)", "검증되지 않음"이 사람마다 맞는 행에 보인다', async () => {
     api = mockApi(server({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const mine = rowOf('user1@example.com')
     expect(mine.textContent).toContain('엄마')
@@ -174,7 +176,7 @@ describe('목록 표시(US3-1)', () => {
 
   it('US3-1: 표시 이름이 없는 사람은 이메일만 보이고 역할과 "검증되지 않음"은 그대로 보인다', async () => {
     api = mockApi(server({ household: owner2Anonymous }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const other = rowOf('user2@example.com')
     expect(other.textContent).toContain('member')
@@ -187,7 +189,7 @@ describe('목록 표시(US3-1)', () => {
 describe('구성원 제거(owner)', () => {
   it('US3-7, US3-8: owner는 다른 구성원 행에만 제거 버튼이 있고 가구 나가기 버튼은 어디에도 없다', async () => {
     api = mockApi(server({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE })
     expect(within(rowOf('user1@example.com')).queryByRole('button', { name: REMOVE })).toBeNull()
@@ -199,7 +201,7 @@ describe('구성원 제거(owner)', () => {
 
   it('US3-8: member는 내 행에만 가구 나가기 버튼이 있고 제거 버튼은 어디에도 없다. 누르기 전에는 요청이 없다', async () => {
     api = mockApi(server({ household: asMember }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN })
     expect(within(rowOf('owner@example.com')).queryByRole('button', { name: LEAVE_OPEN })).toBeNull()
@@ -210,7 +212,7 @@ describe('구성원 제거(owner)', () => {
 
   it('US3-2, US3-10: 제거를 누르면 확인 화면 없이 DELETE 한 번(본문 없음)을 보내고, 다시 읽어 행이 사라지고 초대 만들기가 다시 보인다', async () => {
     api = mockApi(server({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     // 구성원이 둘이면 초대를 만들 수 없다
     expect(screen.queryByLabelText(EXPIRY_LABEL)).toBeNull()
@@ -227,7 +229,7 @@ describe('구성원 제거(owner)', () => {
     expect(bodyText()).not.toContain('user2@example.com')
     expect(bodyText()).not.toContain('아빠')
     expect(bodyText()).toContain('user1@example.com')
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(bodyText()).not.toContain(RETRY)
   })
 
@@ -243,17 +245,18 @@ describe('구성원 제거(owner)', () => {
       if (removed && is(call, 'GET', '/api/v1/household')) return noHousehold
       return inner(call)
     })
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(NO_HOUSEHOLD)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
   })
 
   it('US3-3: 제거가 403 NO_HOUSEHOLD면 가구 없음 화면이고 주소는 /이다', async () => {
     api = mockApi(server({ household: owner2, remove: [noHousehold], afterFail: noHousehold }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(NO_HOUSEHOLD)
@@ -263,17 +266,18 @@ describe('구성원 제거(owner)', () => {
 
   it('401 UNAUTHENTICATED면 로그인 화면이다', async () => {
     api = mockApi(server({ household: owner2, remove: [unauthenticated] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByRole('link', { name: LOGIN })
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(removeCalls()).toHaveLength(1)
   })
 
   it('404면 목록을 다시 읽어 이미 제거된 행이 사라지고 안내는 없다', async () => {
     api = mockApi(server({ household: owner2, remove: [problem(404, 'NOT_FOUND')], afterFail: members }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const gets = callsOf('GET', '/api/v1/household').length
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
@@ -292,26 +296,26 @@ describe('구성원 제거(owner)', () => {
     { label: '403 PERMISSION_DENIED', reply: problem(403, 'PERMISSION_DENIED') },
   ])('[$label] "잠시 후 다시 시도해 주세요."가 보이고 목록은 그대로다', async ({ reply }) => {
     api = mockApi(server({ household: owner2, remove: [reply] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(RETRY)
     expect(rowOf('user2@example.com').textContent).toContain('아빠')
     expect(screen.queryByText(REAUTH_GUIDE)).toBeNull()
     expect(removeCalls()).toHaveLength(1)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
   })
 })
 
 describe('제거의 재인증', () => {
   it('FR-022: 401 REAUTH_REQUIRED면 안내와 구글 계정 확인 링크가 보이고 목록은 그대로다', async () => {
     api = mockApi(server({ household: owner2, remove: [problem(401, 'REAUTH_REQUIRED')] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(REAUTH_GUIDE)
     const link = screen.getByRole('link', { name: REAUTH_LINK })
-    expect(link.getAttribute('href')).toBe('/oauth2/authorization/google?purpose=reauth&returnTo=/')
+    expect(link.getAttribute('href')).toBe('/oauth2/authorization/google?purpose=reauth&returnTo=/household')
     expect(rowOf('user2@example.com').textContent).toContain('아빠')
     expect(screen.queryByText(RETRY)).toBeNull()
     await settle()
@@ -320,14 +324,14 @@ describe('제거의 재인증', () => {
 
   it('ADR-0013: 재인증에서 돌아와도 제거를 자동으로 보내지 않고, 대상과 하려던 동작을 어디에도 남기지 않는다', async () => {
     api = mockApi(server({ household: owner2, remove: [problem(401, 'REAUTH_REQUIRED')] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(REAUTH_GUIDE)
     await settle()
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(window.location.search).toBe('')
     expect(window.location.hash).toBe('')
     // BrowserRouter가 자기 기록(idx, key)을 쓰므로 앱이 넣는 자리(usr)만 본다
@@ -336,7 +340,7 @@ describe('제거의 재인증', () => {
 
     // 재인증에서 돌아온 것을 같은 탭에서 앱을 다시 그리는 것으로 흉내 낸다
     cleanup()
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     expect(removeCalls()).toHaveLength(1)
@@ -346,7 +350,7 @@ describe('제거의 재인증', () => {
 
   it('안내는 한 번에 하나만 보인다: 재인증 안내 뒤 새 제거가 실패하면 마지막 응답의 안내만 남는다', async () => {
     api = mockApi(server({ household: owner2, remove: [problem(401, 'REAUTH_REQUIRED'), serverError] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(REAUTH_GUIDE)
@@ -359,7 +363,7 @@ describe('제거의 재인증', () => {
 
   it('안내는 한 번에 하나만 보인다: 다시 시도 안내 뒤 새 제거가 재인증이면 재인증 안내만 남는다', async () => {
     api = mockApi(server({ household: owner2, remove: [serverError, problem(401, 'REAUTH_REQUIRED')] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(RETRY)
@@ -370,7 +374,7 @@ describe('제거의 재인증', () => {
 
   it('안내는 한 번에 하나만 보인다: 다시 시도 안내 뒤 새 제거가 성공하면 안내가 남지 않는다', async () => {
     api = mockApi(server({ household: owner2, remove: [serverError, noContent] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await screen.findByText(RETRY)
@@ -384,7 +388,7 @@ describe('제거의 재인증', () => {
 describe('가구 나가기 확인 화면(member)', () => {
   it('US3-5: 가구 나가기를 누르면 요청 없이 /household/leave로 가서 문구와 두 버튼이 보이고 재인증 안내는 없다', async () => {
     api = mockApi(server({ household: asMember }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN }))
     await screen.findByText(LEAVE_GUIDE)
@@ -397,13 +401,13 @@ describe('가구 나가기 확인 화면(member)', () => {
     expect(leaveCalls()).toEqual([])
   })
 
-  it('US3-5: 취소하면 요청 없이 /로 돌아가 임시 첫 화면(목록)이 보인다', async () => {
+  it('US3-5: 취소하면 요청 없이 /household로 돌아가 가족 초대 화면(목록)이 보인다', async () => {
     api = mockApi(server({ household: asMember }))
     openAt('/household/leave')
     await screen.findByText(LEAVE_GUIDE)
     fireEvent.click(screen.getByRole('button', { name: CANCEL }))
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(screen.queryByText(LEAVE_GUIDE)).toBeNull()
     within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN })
     await settle()
@@ -461,12 +465,15 @@ describe('가구 나가기 확인 화면(member)', () => {
     expect(leaveCalls()).toHaveLength(1)
   })
 
-  it('owner가 /household/leave를 직접 열면 확인 화면 대신 첫 화면(목록)이 보이고 나가기 요청은 없다', async () => {
+  it('owner가 /household/leave를 직접 열면 확인 화면 대신 관심 단지 목록이 보이고 나가기 요청은 없다', async () => {
     api = mockApi(server({ household: owner2 }))
     openAt('/household/leave')
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(screen.queryByText(LEAVE_GUIDE)).toBeNull()
     expect(screen.queryByRole('button', { name: LEAVE })).toBeNull()
+    expect(screen.queryByRole('button', { name: LEAVE_OPEN })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
     expect(screen.queryByRole('button', { name: LEAVE_OPEN })).toBeNull()
     await settle()
     expect(leaveCalls()).toEqual([])
@@ -563,6 +570,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(LEAVE_GUIDE)).toBeNull()
     for (const email of EMAILS) expect(bodyText()).not.toContain(email)
   }
@@ -572,7 +580,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     { label: '404', remove: problem(404, 'NOT_FOUND') },
   ])('제거 $label 뒤 다시 읽은 목록이 401 UNAUTHENTICATED면 로그인 화면이고 다시 시도 안내는 없다', async ({ remove }) => {
     api = mockApi(sessionServer({ household: owner2, remove, reread: unauthenticated }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const gets = callsOf('GET', '/api/v1/household').length
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
@@ -584,7 +592,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
 
   it('제거 204 뒤 다시 읽는 목록 응답이 로그아웃 뒤에 200으로 와도 로그인 화면 그대로이고 구성원 이메일이 없다', async () => {
     api = mockApi(sessionServer({ household: owner2, reread: members }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const hold = holdNext('GET', '/api/v1/household')
@@ -592,6 +600,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     await waitFor(() => expect(hold.held).toBe(true))
     expect(removeCalls()).toHaveLength(1)
 
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     // owner 화면이 다시 그려지면 보내는 초대 목록 요청의 401이 로그인 화면으로 되돌려 결함을 가리므로, 그 응답은 풀지 않는다
@@ -612,7 +621,8 @@ describe('늦게 온 응답과 로그인 만료', () => {
 
     fireEvent.click(screen.getByRole('button', { name: CANCEL }))
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     act(() => hold.release())
@@ -626,13 +636,14 @@ describe('늦게 온 응답과 로그인 만료', () => {
     { label: '404', remove: problem(404, 'NOT_FOUND') },
   ])('제거 응답 $label 이 로그아웃 뒤에 늦게 와도 로그인 화면 그대로이고 가구 없음 화면이나 목록이 나오지 않는다', async ({ remove }) => {
     api = mockApi(sessionServer({ household: owner2, remove }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const hold = holdNext('DELETE', MEMBER_PATH)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await waitFor(() => expect(hold.held).toBe(true))
 
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     act(() => hold.release())
@@ -643,13 +654,14 @@ describe('늦게 온 응답과 로그인 만료', () => {
 
   it('재리뷰: 제거 204가 로그아웃 뒤에 늦게 와도 로그인 화면 그대로이고 목록을 다시 읽지 않는다', async () => {
     api = mockApi(sessionServer({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const hold = holdNext('DELETE', MEMBER_PATH)
     fireEvent.click(within(rowOf('user2@example.com')).getByRole('button', { name: REMOVE }))
     await waitFor(() => expect(hold.held).toBe(true))
 
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     await settle()
@@ -671,6 +683,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
 
     fireEvent.click(screen.getByRole('button', { name: CANCEL }))
     await screen.findByText(TITLE)
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     act(() => hold.release())
@@ -689,7 +702,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     await waitFor(() => expect(hold.held).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: CANCEL }))
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN })
     return hold
   }
@@ -704,18 +717,19 @@ describe('늦게 온 응답과 로그인 만료', () => {
     screen.getByText(NO_HOUSEHOLD)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(RETRY)).toBeNull()
     expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
     expect(leaveCalls()).toHaveLength(1)
   })
 
-  it('재리뷰: 같은 세션에서 취소 뒤 늦게 온 나가기 500이면 첫 화면 목록이 그대로이고 다시 시도 안내는 없다', async () => {
+  it('재리뷰: 같은 세션에서 취소 뒤 늦게 온 나가기 500이면 가족 초대 화면 목록이 그대로이고 다시 시도 안내는 없다', async () => {
     const hold = await leaveThenCancel(serverError)
     act(() => hold.release())
     await settle()
     screen.getByText(TITLE)
     within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN })
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(screen.queryByText(RETRY)).toBeNull()
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByText(LEAVE_GUIDE)).toBeNull()
@@ -732,7 +746,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
       if (is(call, 'DELETE', MEMBER_PATH)) return ++state.removes === 1 ? noContent : noHousehold
       return undefined
     })
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const hold = holdNext('GET', '/api/v1/household')
@@ -748,6 +762,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     screen.getByText(NO_HOUSEHOLD)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(bodyText()).not.toContain('user2@example.com')
     expect(screen.queryByText(RETRY)).toBeNull()
   })

@@ -33,6 +33,8 @@ const LOGIN_START = '/oauth2/authorization/google'
 const NEW_INVITE_GUIDE = '가족에게 받은 초대 링크로 들어왔다면 로그인한 뒤 들어갈 가구를 확인합니다.'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
+const FAMILY = '가족 초대'
 const SENT_TITLE = '보낸 초대'
 const EXPIRY_LABEL = '만료 기간'
 const MAKE = '초대 링크 만들기'
@@ -106,7 +108,7 @@ const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, 
 const bodyText = () => document.body.textContent ?? ''
 const bodyOf = (call: ApiCall) => JSON.parse(call.body ?? 'null') as unknown
 
-// ---------- 초대 영역(임시 첫 화면) ----------
+// ---------- 초대 영역(가족 초대 화면) ----------
 
 type Invitation = {
   id: number
@@ -222,7 +224,7 @@ function stubClipboard() {
 describe('보낸 초대 영역: 만들기(owner)', () => {
   it('US2-1: 선택(일곱 개, 1일~7일, 처음 값 3일)과 초대 링크 만들기 버튼과 안내가 보이고, 보낸 초대 영역은 없다', async () => {
     api = mockApi(homeServer())
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const select = screen.getByLabelText(EXPIRY_LABEL) as HTMLSelectElement
     expect(select.tagName).toBe('SELECT')
@@ -243,7 +245,7 @@ describe('보낸 초대 영역: 만들기(owner)', () => {
 
   it('US2-2, FR-006: 6일을 골라 만들면 발급 요청 본문이 JSON {"expiresInDays": 6}(숫자)이다', async () => {
     api = mockApi(homeServer())
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.change(screen.getByLabelText(EXPIRY_LABEL), {
       target: { value: '6' },
@@ -258,7 +260,7 @@ describe('보낸 초대 영역: 만들기(owner)', () => {
 
   it('US2-2: 만든 직후 링크 전체, 복사 버튼, 경고 문구, "방금 만듦", 취소 버튼이 보이고 남은 기간은 없다', async () => {
     api = mockApi(homeServer())
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(screen.getByRole('button', { name: MAKE }))
     await screen.findByText(JUST_MADE)
@@ -274,7 +276,7 @@ describe('보낸 초대 영역: 만들기(owner)', () => {
   it('US2-2: 복사 버튼은 링크 전체로 navigator.clipboard.writeText를 부른다', async () => {
     const writeText = stubClipboard()
     api = mockApi(homeServer())
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(screen.getByRole('button', { name: MAKE }))
     fireEvent.click(await screen.findByRole('button', { name: COPY }))
@@ -285,7 +287,7 @@ describe('보낸 초대 영역: 만들기(owner)', () => {
 
   it('US2-7: 만든 직후 취소하면 DELETE 한 번 뒤 링크가 사라지고 만료 기간 선택과 만들기 버튼이 다시 보인다', async () => {
     api = mockApi(homeServer())
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(screen.getByRole('button', { name: MAKE }))
     await screen.findByText(JUST_MADE)
@@ -318,7 +320,7 @@ describe('보낸 초대 영역: 다시 열었을 때(owner)', () => {
     },
   ])('US2-4, FR-010: "$text" 와 취소 버튼만 보이고 링크와 복사는 없다', async (row) => {
     api = mockApi(homeServer({ invitations: [{ id: 7, ...row }] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(row.text)
     screen.getByText(SENT_TITLE)
     screen.getByRole('button', { name: CANCEL })
@@ -331,7 +333,7 @@ describe('보낸 초대 영역: 다시 열었을 때(owner)', () => {
 
   it('US2-7: 보낸 초대의 취소를 누르면 DELETE 뒤 행이 사라지고 새 초대를 만들 수 있다', async () => {
     api = mockApi(homeServer({ invitations: [pending] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText('11월 17일 만듦, 3일 남음')
     expect(screen.queryByRole('button', { name: MAKE })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: CANCEL }))
@@ -346,7 +348,7 @@ describe('보낸 초대 영역: 다시 열었을 때(owner)', () => {
 describe('만들 수 없는 이유', () => {
   it('US2-5, FR-009: 기다리는 초대가 있으면 이유 문구만 보이고 선택과 버튼은 없다', async () => {
     api = mockApi(homeServer({ invitations: [pending] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(PENDING_REASON)
     screen.getByText(TITLE)
     expect(screen.queryByLabelText(EXPIRY_LABEL)).toBeNull()
@@ -356,7 +358,7 @@ describe('만들 수 없는 이유', () => {
 
   it('US2-5, FR-009: 구성원이 둘이면 이유 문구만 보이고 선택과 버튼은 없다', async () => {
     api = mockApi(homeServer({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(FULL_REASON)
     screen.getByText(TITLE)
     expect(screen.queryByLabelText(EXPIRY_LABEL)).toBeNull()
@@ -366,7 +368,7 @@ describe('만들 수 없는 이유', () => {
 
   it('FR-009 끝 문장: 구성원이 둘이면서 보낸 초대 목록도 비어 있지 않으면 구성원이 둘이라는 이유를 보인다', async () => {
     api = mockApi(homeServer({ household: owner2, invitations: [pending] }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(FULL_REASON)
     expect(screen.queryByText(PENDING_REASON)).toBeNull()
     expect(screen.queryByLabelText(EXPIRY_LABEL)).toBeNull()
@@ -409,7 +411,7 @@ describe('다른 탭에서 바뀐 경우 (409)', () => {
         invitations: [pending],
       }),
     )
-    openAt('/')
+    openAt('/household')
     fireEvent.click(await screen.findByRole('button', { name: MAKE }))
     await screen.findByText(PENDING_REASON)
     screen.getByText('11월 17일 만듦, 3일 남음')
@@ -421,7 +423,7 @@ describe('다른 탭에서 바뀐 경우 (409)', () => {
     api = mockApi(
       changedElsewhere({ method: 'POST', path, code: 'HOUSEHOLD_FULL', household: owner2, invitations: [] }),
     )
-    openAt('/')
+    openAt('/household')
     fireEvent.click(await screen.findByRole('button', { name: MAKE }))
     await screen.findByText(FULL_REASON)
     screen.getByText('user2@example.com', { exact: false })
@@ -433,7 +435,7 @@ describe('다른 탭에서 바뀐 경우 (409)', () => {
     api = mockApi(
       changedElsewhere({ method: 'DELETE', path, code: 'INVITATION_NOT_PENDING', household: owner2, invitations: [] }),
     )
-    openAt('/')
+    openAt('/household')
     await screen.findByText('11월 17일 만듦, 3일 남음')
     fireEvent.click(screen.getByRole('button', { name: '취소' }))
     await screen.findByText(FULL_REASON)
@@ -445,7 +447,7 @@ describe('다른 탭에서 바뀐 경우 (409)', () => {
 describe('member 화면', () => {
   it('US2-6: member에게는 만료 기간 선택, 만들기 버튼, 보낸 초대, 취소가 없고 보낸 초대 목록 요청도 보내지 않는다', async () => {
     api = mockApi(homeServer({ household: asMember }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     expect(bodyText()).toContain('민지')
     expect(bodyText()).toContain('member')
@@ -460,9 +462,9 @@ describe('member 화면', () => {
 })
 
 describe('재인증', () => {
-  it('US2-2, FR-022: 발급이 401 REAUTH_REQUIRED면 안내와 구글 계정 확인 링크(purpose=reauth&returnTo=/)가 보이고, 자동으로 다시 보내지 않으며, 돌아오면 선택은 3일이다', async () => {
+  it('US2-2, FR-022: 발급이 401 REAUTH_REQUIRED면 안내와 구글 계정 확인 링크(purpose=reauth&returnTo=/household)가 보이고, 자동으로 다시 보내지 않으며, 돌아오면 선택은 3일이다', async () => {
     api = mockApi(homeServer({ issue: problem(401, 'REAUTH_REQUIRED') }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.change(screen.getByLabelText(EXPIRY_LABEL), {
       target: { value: '5' },
@@ -470,14 +472,14 @@ describe('재인증', () => {
     fireEvent.click(screen.getByRole('button', { name: MAKE }))
     await screen.findByText(REAUTH_GUIDE)
     const link = screen.getByRole('link', { name: REAUTH_LINK })
-    expect(link.getAttribute('href')).toBe(`${LOGIN_START}?purpose=reauth&returnTo=/`)
+    expect(link.getAttribute('href')).toBe(`${LOGIN_START}?purpose=reauth&returnTo=/household`)
     expect(screen.queryByText(JUST_MADE)).toBeNull()
     await settle()
     expect(callsOf('POST', '/api/v1/household/invitations')).toHaveLength(1)
 
     // 재인증에서 돌아온 것을 같은 탭에서 앱을 다시 그리는 것으로 흉내 낸다
     cleanup()
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     expect((screen.getByLabelText(EXPIRY_LABEL) as HTMLSelectElement).value).toBe('3')
     await settle()
@@ -488,7 +490,7 @@ describe('재인증', () => {
 describe('수락 뒤 owner의 목록', () => {
   it('US2-17: 수락한 사람이 목록에 member 역할과 표시 이름, 로그인 이메일로 보인다', async () => {
     api = mockApi(homeServer({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const text = bodyText()
     expect(text).toContain('아빠')
@@ -559,6 +561,7 @@ describe('초대 확인 화면', () => {
     expect(bodyText()).not.toContain('user1@example.com')
     expect(bodyText()).not.toContain('@')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(SENT_TITLE)).toBeNull()
     expect(bodyOf(previewCalls()[0])).toEqual({ token: TOKEN })
   })
@@ -577,19 +580,25 @@ describe('초대 확인 화면', () => {
     expect(bodyText()).not.toContain('님')
     expect(bodyText()).not.toContain('@')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
   })
 })
 
 describe('들어가기와 취소', () => {
-  it('US2-10, SC-002: 들어가기 한 번이면 수락 요청 한 번(본문 token) 뒤 다시 읽은 목록대로 임시 첫 화면이 열린다', async () => {
+  it('US2-10, SC-002: 들어가기 한 번이면 수락 요청 한 번(본문 token) 뒤 다시 읽은 목록대로 관심 단지 목록이 열린다', async () => {
     api = mockApi(inviteServer({ accept: noContent, afterAccept: asMember }))
     openInvite()
     fireEvent.click(await screen.findByRole('button', { name: JOIN }))
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     await settle()
     expect(acceptCalls()).toHaveLength(1)
     expect(bodyOf(acceptCalls()[0])).toEqual({ token: TOKEN })
     expect(window.location.pathname).toBe('/')
+    expect(screen.queryByText(CONFIRM_NAMED)).toBeNull()
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
+    await settle()
     const text = bodyText()
     expect(text).toContain('민지')
     expect(text).toContain('owner')
@@ -728,7 +737,7 @@ describe('수락할 수 없는 초대(들어가기를 누른 순간)', () => {
     { scenario: 'US2-12 그 사이에 구성원 둘', code: 'HOUSEHOLD_FULL' },
     { scenario: 'US2-16 동시 수락에서 진 쪽', code: 'INVITATION_USED' },
   ])(
-    '$scenario($code): 들어가기가 409면 그 안내와 "첫 화면으로" 버튼이 보이고 임시 첫 화면은 아니다',
+    '$scenario($code): 들어가기가 409면 그 안내와 "첫 화면으로" 버튼이 보이고 관심 단지 목록은 아니다',
     async ({ code }) => {
       api = mockApi(inviteServer({ accept: problem(409, code) }))
       openInvite()
@@ -740,6 +749,7 @@ describe('수락할 수 없는 초대(들어가기를 누른 순간)', () => {
       expect(screen.queryByRole('button', { name: JOIN })).toBeNull()
       expect(screen.queryByText(CONFIRM_NAMED)).toBeNull()
       expect(screen.queryByText(TITLE)).toBeNull()
+      expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
       expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     },
   )
@@ -778,7 +788,7 @@ describe('게이트: 늦게 온 첫 목록 응답', () => {
   it('게이트, US2-2: 첫 보낸 초대 목록 응답이 발급 201보다 늦게 빈 목록으로 와도 만든 직후의 링크와 버튼이 그대로 보인다', async () => {
     api = mockApi(homeServer())
     const hold = holdFirstList()
-    openAt('/')
+    openAt('/household')
     const make = await screen.findByRole('button', { name: MAKE })
     // 첫 목록 요청이 발급보다 먼저 나간 뒤에 누른다. 부하가 크면 버튼이 effect보다 먼저 보여 순서가 뒤집혔다.
     await waitFor(() => expect(hold.held).toBe(true))
@@ -799,7 +809,7 @@ describe('게이트: 늦게 온 첫 목록 응답', () => {
   ])('재리뷰, R14: 늦게 온 첫 목록 응답이 $name 이어도 발급 결과를 덮지 않는다', async ({ late }) => {
     api = mockApi(homeServer())
     const hold = holdFirstList(late)
-    openAt('/')
+    openAt('/household')
     const make = await screen.findByRole('button', { name: MAKE })
     // 첫 목록 요청이 발급보다 먼저 나간 뒤에 누른다. 부하가 크면 버튼이 effect보다 먼저 보여 순서가 뒤집혔다.
     await waitFor(() => expect(hold.held).toBe(true))
@@ -820,7 +830,7 @@ describe('게이트: 늦게 온 첫 목록 응답', () => {
   it('재리뷰, R14(2026-11-19 사용자 결정): 늦게 온 첫 목록 응답이 401 UNAUTHENTICATED면 발급 뒤에도 로그인 화면으로 간다', async () => {
     api = mockApi(homeServer())
     const hold = holdFirstList(unauthenticated)
-    openAt('/')
+    openAt('/household')
     const make = await screen.findByRole('button', { name: MAKE })
     await waitFor(() => expect(hold.held).toBe(true))
     fireEvent.click(make)
@@ -832,6 +842,7 @@ describe('게이트: 늦게 온 첫 목록 응답', () => {
     expect(screen.queryByText(`${window.location.origin}/invite#${TOKEN}`)).toBeNull()
     expect(screen.queryByRole('button', { name: COPY })).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(bodyText()).not.toContain('user1@example.com')
   })
 })
@@ -848,7 +859,7 @@ describe('게이트: 그 밖의 오류 (R14)', () => {
       if (gone && is(call, 'GET', '/api/v1/household/invitations')) return { status: 200, body: { invitations: [] } }
       return base(call)
     })
-    openAt('/')
+    openAt('/household')
     await screen.findByText('11월 17일 만듦, 3일 남음')
     await settle()
     const households = callsOf('GET', '/api/v1/household').length
@@ -866,10 +877,10 @@ describe('게이트: 그 밖의 오류 (R14)', () => {
     { name: '발급이 500', method: 'POST', path: '/api/v1/household/invitations', reply: serverError as Outcome },
     { name: '발급이 네트워크 오류', method: 'POST', path: '/api/v1/household/invitations', reply: networkError as Outcome },
     { name: '취소가 500', method: 'DELETE', path: '/api/v1/household/invitations/7', reply: serverError as Outcome },
-  ])('게이트, R14: $name 면 "잠시 후 다시 시도해 주세요."가 보이고 임시 첫 화면 그대로다', async ({ method, path, reply }) => {
+  ])('게이트, R14: $name 면 "잠시 후 다시 시도해 주세요."가 보이고 가족 초대 화면 그대로다', async ({ method, path, reply }) => {
     const base = homeServer({ invitations: method === 'DELETE' ? [pending] : [] })
     api = mockApi((call) => (is(call, method, path) ? reply : base(call)))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(await screen.findByRole('button', { name: method === 'DELETE' ? CANCEL : MAKE }))
     await screen.findByText(RETRY_GUIDE)
@@ -890,7 +901,7 @@ describe('게이트: 그 밖의 오류 (R14)', () => {
       }
       return base(call)
     })
-    openAt('/')
+    openAt('/household')
     fireEvent.click(await screen.findByRole('button', { name: MAKE }))
     await screen.findByText(RETRY_GUIDE)
     fireEvent.click(screen.getByRole('button', { name: MAKE }))

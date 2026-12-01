@@ -1,12 +1,12 @@
 /**
  * T074 가구 삭제 확인 화면 테스트(spec US4-1~US4-4, US4-6, FR-019~FR-022, research R14).
  * 공개 표면은 login.test.tsx, invite.test.tsx, members.test.tsx 맨 위 주석에 더해 다음을 따른다.
- * - owner의 임시 첫 화면(`/`)에는 목록 아래, "로그아웃" 버튼 앞에 이름이 "가구 삭제"인 버튼이 있다. member 화면에는 없다.
+ * - owner의 가족 초대 화면(`/household`)에는 목록 아래 마지막에 이름이 "가구 삭제"인 버튼이 있다. member 화면에는 없다.
  *   누르면 요청 없이 `/household/delete`(확인 화면)로 이동한다.
  * - 확인 화면에는 "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대가 삭제되며 되돌릴 수 없습니다."(한 요소의 글자 전체,
  *   N은 `GET /api/v1/household`의 members 사람 수)와 "가구 삭제", "취소" 버튼이 있다. 처음에는 재인증 안내와 링크가 없다.
  *   이 화면을 그릴 때는 보낸 초대 목록(`GET /api/v1/household/invitations`)을 요청하지 않는다.
- * - "취소"는 요청 없이 `/`의 임시 첫 화면으로 돌아간다. "가구 삭제"는 `DELETE /api/v1/household`(본문 없음)를 보낸다.
+ * - "취소"는 요청 없이 `/household`의 가족 초대 화면으로 돌아간다. "가구 삭제"는 `DELETE /api/v1/household`(본문 없음)를 보낸다.
  *   204와 403 NO_HOUSEHOLD는 가구 없음 화면(주소 `/`), 401 UNAUTHENTICATED는 로그인 화면이다.
  *   401 REAUTH_REQUIRED는 확인 화면에 머물며 "가구를 삭제하려면 구글 계정을 한 번 더 확인해야 합니다."와 이름이 "구글 계정 확인"인
  *   링크(href `/oauth2/authorization/google?purpose=reauth&returnTo=/household/delete`)를 보인다.
@@ -14,9 +14,9 @@
  *   안내는 한 번에 하나만 보인다(마지막 응답의 안내).
  * - 재인증에서 돌아와 `/household/delete`를 새로 열어도 삭제 요청을 자동으로 보내지 않고, 하려던 동작을 localStorage,
  *   sessionStorage, 쿠키, 주소, history.state의 앱 자리(usr) 어디에도 남기지 않는다.
- * - member가 `/household/delete`를 열면 임시 첫 화면, 가구 없는 사람이면 가구 없음 화면, 로그인 안 했으면 로그인 화면이다.
+ * - member가 `/household/delete`를 열면 관심 단지 목록, 가구 없는 사람이면 가구 없음 화면, 로그인 안 했으면 로그인 화면이다.
  * - 늦은 응답: 요청 뒤 로그아웃이나 다른 401이 먼저 일어났으면 늦은 응답은 가구 없음 화면이나 안내를 만들지 않는다.
- *   같은 로그인 상태에서 "취소"로 첫 화면에 간 뒤 온 204와 403 NO_HOUSEHOLD는 가구 없음 화면으로 보내고,
+ *   같은 로그인 상태에서 "취소"로 가족 초대 화면에 간 뒤 온 204와 403 NO_HOUSEHOLD는 가구 없음 화면으로 보내고,
  *   401 REAUTH_REQUIRED와 500은 아무것도 바꾸지 않는다.
  * 흉내 응답은 상태를 갖는다(삭제 뒤 가구 없음, 로그아웃이나 401 뒤 모든 요청이 401).
  */
@@ -42,6 +42,8 @@ import {
 const LOGIN = 'Google 계정으로 로그인'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
+const FAMILY = '가족 초대'
 const DELETE_OPEN = '가구 삭제'
 const CANCEL = '취소'
 const LOGOUT = '로그아웃'
@@ -184,14 +186,15 @@ async function expectConfirm(n: number) {
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 describe('가구 삭제 버튼과 확인 화면', () => {
-  it('US4-1: owner 첫 화면의 가구 삭제 버튼은 목록 아래, 로그아웃 버튼 앞에 있다', async () => {
+  it('US4-1: owner 가족 초대 화면의 가구 삭제 버튼은 목록 아래 마지막 버튼이고 로그아웃은 없다', async () => {
     api = mockApi(server({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     const button = screen.getByRole('button', { name: DELETE_OPEN })
     expect(rowOf('user2@example.com').compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const logout = screen.getByRole('button', { name: LOGOUT })
-    expect(button.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // 로그아웃은 관심 단지 목록으로 옮겨져, 가구 삭제가 가족 초대 화면의 마지막 버튼이다
+    expect(screen.queryByRole('button', { name: LOGOUT })).toBeNull()
+    expect(screen.getAllByRole('button').at(-1)).toBe(button)
   })
 
   it.each([
@@ -199,7 +202,7 @@ describe('가구 삭제 버튼과 확인 화면', () => {
     { n: 2, household: owner2 },
   ])('US4-1: 가구 삭제를 누르면 요청 없이 구성원 $n 명 안내의 확인 화면이 먼저 보인다', async ({ n, household }) => {
     api = mockApi(server({ household }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     press(DELETE_OPEN)
     await expectConfirm(n)
@@ -225,15 +228,15 @@ describe('가구 삭제 버튼과 확인 화면', () => {
     expect(callsOf('GET', INVITATIONS_PATH)).toEqual([])
   })
 
-  it('US4-2: 취소하면 요청 없이 /로 돌아가 임시 첫 화면(목록)이 보인다', async () => {
+  it('US4-2: 취소하면 요청 없이 /household로 돌아가 가족 초대 화면(목록)이 보인다', async () => {
     api = mockApi(server({ household: owner2 }))
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     press(DELETE_OPEN)
     await expectConfirm(2)
     press(CANCEL)
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(screen.queryByText(guideFor(2))).toBeNull()
     expect(rowOf('user2@example.com').textContent).toContain('아빠')
     screen.getByRole('button', { name: DELETE_OPEN })
@@ -430,7 +433,7 @@ describe('다른 구성원과 member', () => {
       }
       return undefined
     })
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     fireEvent.click(within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN }))
     await screen.findByText(LEAVE_GUIDE)
@@ -438,26 +441,34 @@ describe('다른 구성원과 member', () => {
     await screen.findByText(NO_HOUSEHOLD)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(RETRY)).toBeNull()
   })
 
   it('US4-6: member 화면에는 가구 삭제 버튼이 어디에도 없다', async () => {
     api = mockApi(server({ household: asMember }))
     openAt('/')
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     screen.getByRole('button', { name: LOGOUT })
+    expect(screen.queryByRole('button', { name: DELETE_OPEN })).toBeNull()
+    expect(screen.queryByRole('link', { name: DELETE_OPEN })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
     expect(screen.queryByRole('button', { name: DELETE_OPEN })).toBeNull()
     expect(screen.queryByRole('link', { name: DELETE_OPEN })).toBeNull()
     await settle()
     expect(deleteCalls()).toEqual([])
   })
 
-  it('member가 /household/delete 를 직접 열면 확인 화면 대신 임시 첫 화면(목록)이 보이고 삭제 요청은 없다', async () => {
+  it('member가 /household/delete 를 직접 열면 확인 화면 대신 관심 단지 목록이 보이고 삭제 요청은 없다', async () => {
     api = mockApi(server({ household: asMember }))
     openAt('/household/delete')
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(screen.queryByText(guideFor(2))).toBeNull()
     expect(screen.queryByText(/가구를 삭제하면/)).toBeNull()
+    expect(screen.queryByRole('button', { name: DELETE_OPEN })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
     expect(screen.queryByRole('button', { name: DELETE_OPEN })).toBeNull()
     await settle()
     expect(deleteCalls()).toEqual([])
@@ -516,6 +527,7 @@ describe('늦게 온 응답', () => {
     expect(screen.queryByRole('link', { name: REAUTH_LINK })).toBeNull()
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(guideFor(2))).toBeNull()
     expect(screen.queryByRole('button', { name: DELETE_OPEN })).toBeNull()
     for (const email of EMAILS) expect(bodyText()).not.toContain(email)
@@ -533,7 +545,7 @@ describe('늦게 온 응답', () => {
     await waitFor(() => expect(hold.held).toBe(true))
     press(CANCEL)
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(rowOf('user2@example.com').textContent).toContain('아빠')
     return hold
   }
@@ -545,6 +557,8 @@ describe('늦게 온 응답', () => {
     { label: '500', del: serverError },
   ])('삭제 $label 이 취소와 로그아웃 뒤에 늦게 와도 로그인 화면 그대로이고 가구 없음 화면이나 안내가 나오지 않는다', async ({ del }) => {
     const hold = await deleteThenCancel(del)
+    // 로그아웃 버튼은 관심 단지 목록에 있다
+    press('<')
     press(LOGOUT)
     await screen.findByRole('link', { name: LOGIN })
     // owner 화면이 다시 그려지면 보내는 초대 목록 요청의 401이 로그인 화면으로 되돌려 결함을 가리므로, 그 응답은 풀지 않는다
@@ -575,6 +589,7 @@ describe('늦게 온 응답', () => {
     screen.getByText(NO_HOUSEHOLD)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(RETRY)).toBeNull()
     expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
     expect(deleteCalls()).toHaveLength(1)
@@ -583,14 +598,14 @@ describe('늦게 온 응답', () => {
   it.each([
     { label: '401 REAUTH_REQUIRED', del: reauthRequired },
     { label: '500', del: serverError },
-  ])('취소 뒤 늦게 온 삭제 $label 이면 첫 화면 목록이 그대로이고 안내를 띄우지 않는다', async ({ del }) => {
+  ])('취소 뒤 늦게 온 삭제 $label 이면 가족 초대 화면 목록이 그대로이고 안내를 띄우지 않는다', async ({ del }) => {
     const hold = await deleteThenCancel(del)
     act(() => hold.release())
     await settle()
     screen.getByText(TITLE)
     expect(rowOf('user2@example.com').textContent).toContain('아빠')
     screen.getByRole('button', { name: DELETE_OPEN })
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(screen.queryByText(RETRY)).toBeNull()
     expect(screen.queryByText(REAUTH_GUIDE)).toBeNull()
     expect(screen.queryByRole('link', { name: REAUTH_LINK })).toBeNull()

@@ -1,6 +1,6 @@
 /**
  * T078 내 표시 이름 화면 동작 테스트(spec US5-1~US5-4, FR-003, FR-027, research R13, R14).
- * 공개 표면은 members.test.tsx 맨 위 주석에 더해 다음을 따른다. 가구가 있는 사람의 임시 첫 화면(`/`) 맨 위, "함께 보는 사람" 앞이고
+ * 공개 표면은 members.test.tsx 맨 위 주석에 더해 다음을 따른다. 가구가 있는 사람의 가족 초대 화면(`/household`) 위쪽, "함께 보는 사람" 앞이고
  * owner와 member 모두 보인다.
  * - 제목 `<h2>` "내 표시 이름". `<dl>`의 `<dt>` "지금 이름" 바로 다음 `<dd>`가 지금 이름이고 이름이 null이면 `<dd>` 글자는 빈 문자열이다.
  *   화면에 term, definition은 이것 하나씩뿐이고, 지금 이름은 GET /api/v1/household 목록에서 me가 true인 항목의 표시 이름이다(따로 요청하지 않음).
@@ -12,7 +12,7 @@
  * - 400 VALIDATION_FAILED(001 계약 예시 본문)면 글자 전체가 "표시 이름은 1자 이상 20자 이하로 입력해 주세요."인 요소 하나가 보이고,
  *   지금 이름과 목록은 그대로이고 목록을 다시 읽지 않으며 입력란 값은 남는다.
  * - 401 UNAUTHENTICATED는 로그인 화면, 그 밖의 실패(500, 네트워크 오류)는 "잠시 후 다시 시도해 주세요." 요소 하나이고 지금 이름은 그대로다.
- * - 안내는 첫 화면 전체에서 한 번에 하나만 보인다. 저장을 다시 누르면 앞 안내는 응답 전에 사라진다.
+ * - 안내는 가족 초대 화면 전체에서 한 번에 하나만 보인다. 저장을 다시 누르면 앞 안내는 응답 전에 사라진다.
  * - 저장 요청 뒤 로그아웃(로그인 화면)이 먼저 되면 늦게 온 200은 목록을 다시 읽지 않고, 늦게 온 400은 안내를 띄우지 않는다.
  * 흉내 응답은 상태를 갖는다(저장하면 목록의 내 이름이 바뀌고, 로그아웃 뒤에는 모든 요청이 401이다).
  */
@@ -36,6 +36,7 @@ import {
 const LOGIN = 'Google 계정으로 로그인'
 const LOGOUT = '로그아웃'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
 const HEADING = '내 표시 이름'
 const NEW_NAME = '새 이름'
 const SAVE = '저장'
@@ -134,7 +135,7 @@ function server(o: { role?: 'owner' | 'member'; name?: string | null; patch?: Ar
 }
 
 async function openHome() {
-  window.history.replaceState(null, '', '/')
+  window.history.replaceState(null, '', '/household')
   render(<App />)
   await screen.findByText(TITLE)
 }
@@ -253,6 +254,7 @@ describe('저장 실패', () => {
     saveAs('새이름')
     await screen.findByRole('link', { name: LOGIN })
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(HEADING)).toBeNull()
     expect(saveCalls()).toHaveLength(1)
   })
@@ -341,6 +343,8 @@ describe('늦게 온 응답과 로그인 만료', () => {
     const hold = holdNext('PATCH', ME_PATH)
     saveAs(value)
     await waitFor(() => expect(hold.held).toBe(true))
+    // 로그아웃 버튼은 관심 단지 목록에 있다
+    fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
     await settle()
@@ -352,6 +356,7 @@ describe('늦게 온 응답과 로그인 만료', () => {
     expect(listCalls()).toHaveLength(gets)
     screen.getByRole('link', { name: LOGIN })
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByText(HEADING)).toBeNull()
     for (const text of [MINE, OTHER, REASON, RETRY]) expect(bodyText()).not.toContain(text)
   }

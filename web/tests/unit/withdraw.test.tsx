@@ -301,6 +301,7 @@ describe('탈퇴 요청 오류 안내', () => {
 
 const HAS_HOUSEHOLD_NOTICE = '가구를 나가거나 삭제한 뒤 탈퇴할 수 있습니다.'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
 
 // code만 HAS_HOUSEHOLD가 아닌 409
 const otherConflict: Reply = {
@@ -349,9 +350,14 @@ describe('가구가 있는 사람의 탈퇴 (US4-7)', () => {
   it.each([
     { label: 'owner', household: owner2 },
     { label: 'member', household: asMember },
-  ])('US4-7: $label 의 임시 첫 화면에는 탈퇴 버튼이나 링크가 없다', async ({ household }) => {
+  ])('US4-7: $label 의 관심 단지 목록과 가족 초대 화면에는 탈퇴 버튼이나 링크가 없다', async ({ household }) => {
     api = mockApi(withHousehold(household))
     openAt('/')
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(screen.queryByRole('button', { name: /탈퇴/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /탈퇴/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '가족 초대' }))
     await screen.findByText(TITLE)
     await settle()
     expect(screen.queryByRole('button', { name: /탈퇴/ })).toBeNull()
@@ -368,6 +374,7 @@ describe('가구가 있는 사람의 탈퇴 (US4-7)', () => {
     await expectConfirmScreen()
     await settle()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(deleteCalls()).toEqual([])
   })
 
