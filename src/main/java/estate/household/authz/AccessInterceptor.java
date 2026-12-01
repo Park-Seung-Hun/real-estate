@@ -1,5 +1,6 @@
 package estate.household.authz;
 
+import java.util.Arrays;
 import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,7 +39,8 @@ class AccessInterceptor implements HandlerInterceptor {
             throw new ProblemException(ProblemCode.UNAUTHENTICATED);
         }
         Access access = method.getMethodAnnotation(Access.class);
-        if (access == null) {
+        // 표시가 없거나 키가 하나도 없으면 멤버십 규칙과 관계없이 거절한다(결정 기록 0011의 기본 거부)
+        if (access == null || access.value().length == 0) {
             throw new ProblemException(ProblemCode.PERMISSION_DENIED);
         }
         Optional<HouseholdMember> member = members.findByUserId(login.userId());
@@ -61,7 +63,7 @@ class AccessInterceptor implements HandlerInterceptor {
             }
         }
         HouseholdMember m = member.get();
-        if (!access.value().allows(m.getRole())) {
+        if (!Arrays.stream(access.value()).allMatch(key -> key.allows(m.getRole()))) {
             throw new ProblemException(ProblemCode.PERMISSION_DENIED);
         }
         request.setAttribute(MEMBERSHIP_ATTRIBUTE, new HouseholdMembership(m.getHouseholdId(), m.getUserId(), m.getRole()));
