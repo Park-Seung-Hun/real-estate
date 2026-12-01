@@ -603,8 +603,8 @@ describe('늦게 온 응답과 로그인 만료', () => {
     fireEvent.click(screen.getByRole('button', { name: '<' }))
     fireEvent.click(screen.getByRole('button', { name: LOGOUT }))
     await screen.findByRole('link', { name: LOGIN })
-    // owner 화면이 다시 그려지면 보내는 초대 목록 요청의 401이 로그인 화면으로 되돌려 결함을 가리므로, 그 응답은 풀지 않는다
-    holdNext('GET', '/api/v1/household/invitations')
+    // 복원된 / 의 관심 단지 목록이 마운트 때 보내는 요청의 401이 로그인 화면으로 되돌려 결함을 가리므로, 그 응답은 풀지 않는다
+    holdNext('GET', '/api/v1/household/interest-complexes')
     act(() => hold.release())
     await expectOnlyLoginScreen()
     expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)

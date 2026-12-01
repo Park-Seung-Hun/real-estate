@@ -103,7 +103,7 @@ describe('가구 만들기', () => {
     await settle()
     expect(postCalls()).toHaveLength(1)
     expect(listCalls()).toHaveLength(2)
-    expect(api.calls.filter((c) => c.path !== '/api/v1/household/invitations').map((c) => `${c.method} ${c.path}`).slice(-2)).toEqual(['POST /api/v1/household', 'GET /api/v1/household'])
+    expect(api.calls.filter((c) => c.path !== '/api/v1/household/invitations' && c.path !== '/api/v1/household/interest-complexes').map((c) => `${c.method} ${c.path}`).slice(-2)).toEqual(['POST /api/v1/household', 'GET /api/v1/household'])
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: FAMILY }))
     await screen.findByText(TITLE)

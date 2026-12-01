@@ -161,7 +161,12 @@ function Shell() {
 
   const home =
     session === 'household' ? (
-      <InterestListPage onLogout={onLogout} />
+      <InterestListPage
+        snapshot={snapshot}
+        onNoHousehold={goHome}
+        onUnauthenticated={onUnauthenticated}
+        onLogout={onLogout}
+      />
     ) : session === 'noHousehold' ? (
       <NoHouseholdPage onCreate={onCreate} onLogout={onLogout} />
     ) : session === 'anonymous' ? (

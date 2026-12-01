@@ -66,21 +66,21 @@
 
 ### 보안 경계 테스트 (구현과 다른 쪽이 먼저 작성)
 
-- [ ] T016 [P] [US1] B2(목록 몫) `src/test/java/estate/listing/security/HouseholdScopeSecurityTest.java`: 같은 가짜 단지를 가구 A만 관심 단지로 두고 SQL로 가구 A의 매물을 넣었을 때, 가구 B의 `GET /api/v1/household/interest-complexes`에 그 단지가 없고, 가구 B의 `GET /api/v1/complexes`에 그 단지가 나오며 `remainingListingCount`가 0. 질의 값에 `householdId=`가구 A 번호를 넣어도 결과가 같음(FR-025, SC-004)
-- [ ] T017 [P] [US1] B3(목록 몫) `src/test/java/estate/listing/security/ResponseOrderSecurityTest.java`: 로그인 없음이면 두 경로 모두 401 `UNAUTHENTICATED`, 가구 없는 사람은 403 `NO_HOUSEHOLD`(MockMvc와 실서버, FR-023, US1-12)
-- [ ] T018 [P] [US1] B11(목록 몫) `web/tests/unit/interest-list-security.test.tsx`: 관심 단지 목록 요청의 401은 같은 로그인 세대면 로그인 화면, 403 `NO_HOUSEHOLD`는 목록 다시 읽기 신호(앱 상태를 직접 바꾸지 않음), 화면을 떠난 뒤 온 응답은 화면을 바꾸지 않음(research R11)
+- [X] T016 [P] [US1] B2(목록 몫) `src/test/java/estate/listing/security/HouseholdScopeSecurityTest.java`: 같은 가짜 단지를 가구 A만 관심 단지로 두고 SQL로 가구 A의 매물을 넣었을 때, 가구 B의 `GET /api/v1/household/interest-complexes`에 그 단지가 없고, 가구 B의 `GET /api/v1/complexes`에 그 단지가 나오며 `remainingListingCount`가 0. 질의 값에 `householdId=`가구 A 번호를 넣어도 결과가 같음(FR-025, SC-004)
+- [X] T017 [P] [US1] B3(목록 몫) `src/test/java/estate/listing/security/ResponseOrderSecurityTest.java`: 로그인 없음이면 두 경로 모두 401 `UNAUTHENTICATED`, 가구 없는 사람은 403 `NO_HOUSEHOLD`(MockMvc와 실서버, FR-023, US1-12)
+- [X] T018 [P] [US1] B11(목록 몫) `web/tests/unit/interest-list-security.test.tsx`: 관심 단지 목록 요청의 401은 같은 로그인 세대면 로그인 화면, 403 `NO_HOUSEHOLD`는 목록 다시 읽기 신호(앱 상태를 직접 바꾸지 않음), 화면을 떠난 뒤 온 응답은 화면을 바꾸지 않음(research R11)
 
 ### 구현
 
-- [ ] T019 [US1] 매물과 기록 모듈의 공개 조회 `src/main/java/estate/listing/application/ListingQueries.java`(research R2): 가구의 관심 단지 번호 목록과 단지별 매물 수(상태와 관계없이), 관심 단지가 아니면서 매물이 남은 단지별 수. 조건에 늘 가구 번호를 넣는다
-- [ ] T020 [P] [US1] 거래 모듈의 공개 조회 `src/main/java/estate/trade/query/TradeQueries.java`의 단지별 최근 한 건과 테스트 `src/test/java/estate/trade/query/LatestTradeTest.java`(research R4): `distinct on (complex_id) ... where complex_id in (:ids) and same_key_count > 0 order by complex_id, deal_date desc, id desc`. 5년 조건 없음. 해제 거래가 가장 늦으면 그 거래, 건수 0 거래는 빠짐, 거래 없는 단지는 결과에 없음
-- [ ] T021 [US1] 화면 API `src/main/java/estate/screen/InterestComplexScreenController.java`(`GET /api/v1/household/interest-complexes`, `@Access({HOUSEHOLD_READ, COMPLEX_READ})`)와 `ComplexScreenController.java`의 `GET /api/v1/complexes`(`@Access({COMPLEX_READ, HOUSEHOLD_READ})`)(research R2, contracts): 단지 이름은 `ComplexQueries`, 매물 수와 관심 단지는 `ListingQueries`, 최근 실거래는 `TradeQueries`에서 받아 합친다. 관심 단지 목록은 이름 가나다순(`order by name, id`와 같은 순서), 시트는 관심 단지를 뺀 단지 전부. T008의 `PENDING_004`에서 두 연산을 삭제한다
-- [ ] T022 [US1] 관심 단지 목록 화면과 단지 추가 시트 `web/src/pages/InterestListPage.tsx`(research R11 표의 문구): 항목 "매물 N건", "최근 거래 YYYY-MM-DD", "84.97m2 92,000"(해제면 " (해제)"), "거래 없음", 빈 목록 안내, 버튼 "단지 추가", "가족 초대", "로그아웃". 시트는 제목 "단지 추가", 자리표시 "단지 이름", 이름 일부 포함으로 화면 안에서 좁힘, "예전 관심 단지, 매물 N건", 비었으면 "불러온 단지가 없습니다. 실거래 수집이 끝난 뒤 다시 열어 주세요.", 좁힌 결과가 없으면 "찾는 단지가 없습니다.", 버튼 "닫기". 단지를 누르면 `/complexes/:complexId`. 금액은 천 단위 쉼표, 면적은 소수 둘째 자리(FR-027). T018이 통과한다
+- [X] T019 [US1] 매물과 기록 모듈의 공개 조회 `src/main/java/estate/listing/application/ListingQueries.java`(research R2): 가구의 관심 단지 번호 목록과 단지별 매물 수(상태와 관계없이), 관심 단지가 아니면서 매물이 남은 단지별 수. 조건에 늘 가구 번호를 넣는다
+- [X] T020 [P] [US1] 거래 모듈의 공개 조회 `src/main/java/estate/trade/query/TradeQueries.java`의 단지별 최근 한 건과 테스트 `src/test/java/estate/trade/query/LatestTradeTest.java`(research R4): `distinct on (complex_id) ... where complex_id in (:ids) and same_key_count > 0 order by complex_id, deal_date desc, id desc`. 5년 조건 없음. 해제 거래가 가장 늦으면 그 거래, 건수 0 거래는 빠짐, 거래 없는 단지는 결과에 없음
+- [X] T021 [US1] 화면 API `src/main/java/estate/screen/InterestComplexScreenController.java`(`GET /api/v1/household/interest-complexes`, `@Access({HOUSEHOLD_READ, COMPLEX_READ})`)와 `ComplexScreenController.java`의 `GET /api/v1/complexes`(`@Access({COMPLEX_READ, HOUSEHOLD_READ})`)(research R2, contracts): 단지 이름은 `ComplexQueries`, 매물 수와 관심 단지는 `ListingQueries`, 최근 실거래는 `TradeQueries`에서 받아 합친다. 관심 단지 목록은 이름 가나다순(`order by name, id`와 같은 순서), 시트는 관심 단지를 뺀 단지 전부. T008의 `PENDING_004`에서 두 연산을 삭제한다
+- [X] T022 [US1] 관심 단지 목록 화면과 단지 추가 시트 `web/src/pages/InterestListPage.tsx`(research R11 표의 문구): 항목 "매물 N건", "최근 거래 YYYY-MM-DD", "84.97m2 92,000"(해제면 " (해제)"), "거래 없음", 빈 목록 안내, 버튼 "단지 추가", "가족 초대", "로그아웃". 시트는 제목 "단지 추가", 자리표시 "단지 이름", 이름 일부 포함으로 화면 안에서 좁힘, "예전 관심 단지, 매물 N건", 비었으면 "불러온 단지가 없습니다. 실거래 수집이 끝난 뒤 다시 열어 주세요.", 좁힌 결과가 없으면 "찾는 단지가 없습니다.", 버튼 "닫기". 단지를 누르면 `/complexes/:complexId`. 금액은 천 단위 쉼표, 면적은 소수 둘째 자리(FR-027). T018이 통과한다
 
 ### 시나리오 테스트
 
-- [ ] T023 [P] [US1] 서버 `src/test/java/estate/screen/InterestComplexListTest.java`: US1-1(로그인 뒤 첫 화면 판정에 쓰는 목록 조회가 200), US1-2(이름 가나다순, 매물 수가 상태와 관계없이 모두, 최근 실거래 한 건), US1-3(해제 거래가 가장 늦으면 그 거래와 `canceled`, 거래 없으면 `latestTrade` null), US1-4(빈 배열), US1-5(시트에 관심 단지가 아닌 단지만 가나다순), US1-7(예전 관심 단지의 남은 매물 수와 매물 없이 뺀 단지의 0, 매물과 관심 단지는 SQL로 삽입), US1-8(단지가 없으면 빈 배열). FR-003, FR-004
-- [ ] T024 [P] [US1] 화면 `web/tests/unit/interest-list.test.tsx`: US1-1(가구 있음이면 `/`가 관심 단지 목록, 가구 만들기와 들어가기 뒤에도), US1-2~US1-8의 문구, US1-6(입력으로 좁히고 서버 요청이 다시 나가지 않음), US1-9(시트의 단지를 누르면 단지 상세 경로), US1-10(가족 초대 버튼으로 `/household`에 002 내용), US1-11(가구 삭제와 나가기 확인의 취소가 `/household`), US1-12(가구 없는 사람은 가구 없음 화면). SC-001
+- [X] T023 [P] [US1] 서버 `src/test/java/estate/screen/InterestComplexListTest.java`: US1-1(로그인 뒤 첫 화면 판정에 쓰는 목록 조회가 200), US1-2(이름 가나다순, 매물 수가 상태와 관계없이 모두, 최근 실거래 한 건), US1-3(해제 거래가 가장 늦으면 그 거래와 `canceled`, 거래 없으면 `latestTrade` null), US1-4(빈 배열), US1-5(시트에 관심 단지가 아닌 단지만 가나다순), US1-7(예전 관심 단지의 남은 매물 수와 매물 없이 뺀 단지의 0, 매물과 관심 단지는 SQL로 삽입), US1-8(단지가 없으면 빈 배열). FR-003, FR-004
+- [X] T024 [P] [US1] 화면 `web/tests/unit/interest-list.test.tsx`: US1-1(가구 있음이면 `/`가 관심 단지 목록, 가구 만들기와 들어가기 뒤에도), US1-2~US1-8의 문구, US1-6(입력으로 좁히고 서버 요청이 다시 나가지 않음), US1-9(시트의 단지를 누르면 단지 상세 경로), US1-10(가족 초대 버튼으로 `/household`에 002 내용), US1-11(가구 삭제와 나가기 확인의 취소가 `/household`), US1-12(가구 없는 사람은 가구 없음 화면). SC-001
 
 **Checkpoint**: 관심 단지 목록과 단지 추가 시트가 동작합니다. quickstart "첫 화면과 가족 초대 화면" 1~4와 "단지 추가와 단지 상세" 5~6을 확인할 수 있습니다(화면 확인은 기능을 마친 뒤 한 번에).
 
