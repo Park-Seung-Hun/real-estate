@@ -22,6 +22,7 @@ import {
 } from './api-mock'
 
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const CREATE = '가구 만들기'
 const LOGIN = 'Google 계정으로 로그인'
@@ -57,17 +58,17 @@ function withList(...replies: Outcome[]) {
   return (call: ApiCall): Outcome | undefined => {
     if (call.method === 'GET' && call.path === '/api/v1/me') return me
     if (call.method === 'GET' && call.path === '/api/v1/household') return replies.length > 1 ? replies.shift() : replies[0]
-    // owner 임시 첫 화면이 읽는 보낸 초대 목록(US2)
+    // owner 가족 초대 화면이 읽는 보낸 초대 목록(US2)
     if (call.method === 'GET' && call.path === '/api/v1/household/invitations') return { status: 200, body: { invitations: [] } }
     return undefined
   }
 }
 
 describe('앱 상태 갈래 (R14)', () => {
-  it('내 정보 200 뒤 목록 200이면 가구 있음, 임시 첫 화면이다', async () => {
+  it('내 정보 200 뒤 목록 200이면 가구 있음, 관심 단지 목록이다', async () => {
     api = mockApi(withList(members))
     openAt('/')
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(listCalls()).toHaveLength(1)
   })
@@ -78,19 +79,21 @@ describe('앱 상태 갈래 (R14)', () => {
     await screen.findByText(NO_HOUSEHOLD)
     screen.getByRole('button', { name: CREATE })
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
   })
 
   it.each([
     { label: '500', reply: serverError as Outcome },
     { label: '네트워크 끊김', reply: networkError as Outcome },
-  ])('목록이 $label 이면 다시 시도 화면이고, 다시 시도로 목록 200을 받으면 임시 첫 화면이다', async ({ reply }) => {
+  ])('목록이 $label 이면 다시 시도 화면이고, 다시 시도로 목록 200을 받으면 관심 단지 목록이다', async ({ reply }) => {
     api = mockApi(withList(reply, members))
     openAt('/')
     await screen.findByText(RETRY_GUIDE)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: RETRY }))
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(screen.queryByText(RETRY_GUIDE)).toBeNull()
   })
 
@@ -102,11 +105,12 @@ describe('앱 상태 갈래 (R14)', () => {
     expect(listCalls()).toEqual([])
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
   })
 })
 
 describe('가구 요청의 403 NO_HOUSEHOLD (FR-019)', () => {
-  // 이번 단계에서 가구 요청이 일어나는 화면은 가구 만들기와 임시 첫 화면뿐이라, 만들기 뒤 목록 재조회가 403인 경우로 본다
+  // 이번 단계에서 가구 요청이 일어나는 화면은 가구 만들기와 첫 화면뿐이라, 만들기 뒤 목록 재조회가 403인 경우로 본다
   it.each([
     { label: '201', reply: { status: 201 } as Reply },
     { label: '409 HAS_HOUSEHOLD', reply: hasHousehold },
@@ -124,6 +128,7 @@ describe('가구 요청의 403 NO_HOUSEHOLD (FR-019)', () => {
     screen.getByText(NO_HOUSEHOLD)
     screen.getByRole('button', { name: CREATE })
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(window.location.pathname).toBe('/')
   })
 })

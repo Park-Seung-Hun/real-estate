@@ -62,6 +62,9 @@ export const hasHousehold: Reply = {
 
 export const noContent: Reply = { status: 204 }
 
+// 계약(specs/004-interest-listings/contracts/openapi.yaml)의 InterestComplexes. 빈 목록이다.
+export const noInterestComplexes: Reply = { status: 200, body: { interestComplexes: [] } }
+
 export const originRejected: Reply = {
   status: 403,
   body: {
@@ -82,6 +85,7 @@ export const networkError = 'network-error' as const
 /**
  * 전역 fetch를 흉내 낸다. handler가 networkError를 돌려주면 네트워크 오류로 끝난다.
  * undefined를 돌려주면(흉내 내지 않은 요청) 역시 네트워크 오류로 끝나고 unmatched에 남는다.
+ * 관심 단지 목록 조회만은 handler가 undefined를 돌려주면 빈 목록으로 답한다.
  */
 export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError | undefined) {
   const calls: ApiCall[] = []
@@ -98,7 +102,9 @@ export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError 
       body: typeof init?.body === 'string' ? init.body : undefined,
     }
     calls.push(call)
-    const reply = handler(call)
+    const reply =
+      handler(call) ??
+      (call.method === 'GET' && call.path === '/api/v1/household/interest-complexes' ? noInterestComplexes : undefined)
     if (reply === networkError) throw new TypeError('Failed to fetch')
     if (!reply) {
       unmatched.push(call)

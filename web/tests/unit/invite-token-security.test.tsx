@@ -25,12 +25,12 @@
  *    -> "FR-022, 결정 기록 0013: 구성원 제거 재인증에서 돌아와도 ..."
  *    공개 표면: owner 화면에서 다른 구성원 행의 "제거" 버튼을 누르면 확인 없이 DELETE /api/v1/household/members/{userId}
  *    하나를 보내고, 401 REAUTH_REQUIRED면 안내 "구성원을 제거하려면 구글 계정을 한 번 더 확인해야 합니다."와
- *    href가 정확히 /oauth2/authorization/google?purpose=reauth&returnTo=/ 인 "구글 계정 확인" 링크가 보인다.
+ *    href가 정확히 /oauth2/authorization/google?purpose=reauth&returnTo=/household 인 "구글 계정 확인" 링크가 보인다.
  *    대상 번호와 하려던 동작은 localStorage, sessionStorage, 주소(경로, 쿼리, #), returnTo, history.state 어디에도 남지 않는다.
  * 8. (T068) "가구 삭제의 재인증에서 `/household/delete`로 돌아와도 삭제 요청을 자동으로 다시 보내지 않고, 브라우저 저장소와
  *    주소에 밀린 동작이 없음"
  *    -> "US4-3, FR-022, 결정 기록 0013: 가구 삭제 재인증에서 /household/delete로 돌아와도 ..."
- *    공개 표면: owner 첫 화면의 "가구 삭제" 버튼은 요청 없이 /household/delete 확인 화면으로 간다. 확인 화면은 안내
+ *    공개 표면: owner 가족 초대 화면의 "가구 삭제" 버튼은 요청 없이 /household/delete 확인 화면으로 간다. 확인 화면은 안내
  *    "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대가 삭제되며 되돌릴 수 없습니다."와 "가구 삭제", "취소" 버튼을 보인다.
  *    "가구 삭제"는 본문 없는 DELETE /api/v1/household 하나를 보내고, 401 REAUTH_REQUIRED면 확인 화면에 머물며 안내
  *    "가구를 삭제하려면 구글 계정을 한 번 더 확인해야 합니다."와 href가 정확히
@@ -45,7 +45,7 @@
  * "그리기 전"과 "그린 직후 effect에서 지움"을 가르지 못한다. 그래서 render 동안 document.createElement를 감싸
  * React가 DOM 요소를 만드는 매 순간의 location.hash와 sessionStorage를 기록한다. 이 방법은 요소를 만드는 시점만 보므로,
  * 기존 요소를 고치기만 하는 다시 그리기 사이에 주소가 바뀌는 경우는 잡지 못한다(첫 마운트에는 해당하지 않는다).
- * 재인증에서 돌아오는 것은 서버가 returnTo=/ 로 문서를 새로 여는 것이므로, 같은 탭(sessionStorage 유지)에서 /에 App을 새로 마운트해 흉내 낸다.
+ * 재인증에서 돌아오는 것은 서버가 returnTo=/household 로 문서를 새로 여는 것이므로, 같은 탭(sessionStorage 유지)에서 /household에 App을 새로 마운트해 흉내 낸다.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -79,6 +79,7 @@ const CANCEL = '취소'
 const TO_HOME = '첫 화면으로'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const MEMBERS_TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
 const EXPIRES = '만료 기간'
 const CREATE_INVITE = '초대 링크 만들기'
 const REAUTH = '구글 계정 확인'
@@ -347,7 +348,7 @@ describe('토큰이 나가는 곳 (R7, FR-012)', () => {
     expectNoTokenLeak()
 
     fireEvent.click(enter)
-    await screen.findByText(MEMBERS_TITLE)
+    await screen.findByRole('heading', { name: HOME })
     await settle()
     expect(acceptCalls()).toHaveLength(1)
     for (const call of [...previewCalls(), ...acceptCalls()]) expect(JSON.parse(call.body ?? 'null')).toEqual({ token: TOKEN })
@@ -359,13 +360,15 @@ describe('토큰이 나가는 곳 (R7, FR-012)', () => {
     openAt(`/invite#${TOKEN}`)
     expect(hasToken(sessionStorage)).toBe(true)
     fireEvent.click(await screen.findByRole('button', { name: TO_HOME }))
+    await screen.findByRole('heading', { name: HOME })
+    fireEvent.click(screen.getByRole('button', { name: '가족 초대' }))
     expect(screen.getByLabelText(EXPIRES)).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: CREATE_INVITE }))
     await screen.findByText(REAUTH_NOTICE)
     await settle()
     const href = screen.getByRole('link', { name: REAUTH }).getAttribute('href') ?? ''
     expect(href).not.toContain(TOKEN)
-    expect(new URL(href, window.location.origin).searchParams.get('returnTo')).toBe('/')
+    expect(new URL(href, window.location.origin).searchParams.get('returnTo')).toBe('/household')
     expect(hasToken(sessionStorage)).toBe(false)
     expectNoTokenLeak()
   })
@@ -379,7 +382,7 @@ describe('토큰을 지우는 때 (R7, US2-10, US2-12)', () => {
     await settle()
     expect(hasToken(sessionStorage)).toBe(true)
     fireEvent.click(enter)
-    await screen.findByText(MEMBERS_TITLE)
+    await screen.findByRole('heading', { name: HOME })
     await settle()
     expect(acceptCalls()).toHaveLength(1)
     expect(hasToken(sessionStorage)).toBe(false)
@@ -611,7 +614,7 @@ describe('발급 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () => {
   it('FR-022, 결정 기록 0013: 발급 재인증에서 돌아와도 발급을 다시 보내지 않고, 만료 기간은 3일로 돌아가며 고른 값은 어디에도 담기지 않는다', async () => {
     const { state, handler } = server({ owner: true })
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     const select = (await screen.findByLabelText(EXPIRES)) as HTMLSelectElement
     expect(select.value).toBe('3')
     fireEvent.change(select, { target: { value: '6' } })
@@ -622,17 +625,17 @@ describe('발급 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () => {
     const url = new URL(href, window.location.origin)
     expect(url.pathname).toBe('/oauth2/authorization/google')
     expect(url.searchParams.get('purpose')).toBe('reauth')
-    expect(url.searchParams.get('returnTo')).toBe('/')
+    expect(url.searchParams.get('returnTo')).toBe('/household')
     expect([...url.searchParams.keys()].sort()).toEqual(['purpose', 'returnTo'])
     await settle()
     expect(issueCalls().map((c) => JSON.parse(c.body ?? 'null'))).toEqual([{ expiresInDays: 6 }])
     expectChoiceNotStored()
 
-    // 재인증을 마치고 같은 탭에서 /로 돌아온다.
+    // 재인증을 마치고 같은 탭에서 /household로 돌아온다.
     cleanup()
     state.reauthed = true
     const mesBefore = meCalls().length
-    openAt('/')
+    openAt('/household')
     const again = (await screen.findByLabelText(EXPIRES)) as HTMLSelectElement
     await settle()
     expect(meCalls().length).toBeGreaterThan(mesBefore)
@@ -654,7 +657,7 @@ describe('구성원 제거 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () 
   const TARGET = 4242
   const REMOVE = '제거'
   const REMOVE_REAUTH_NOTICE = '구성원을 제거하려면 구글 계정을 한 번 더 확인해야 합니다.'
-  const REAUTH_HREF = '/oauth2/authorization/google?purpose=reauth&returnTo=/'
+  const REAUTH_HREF = '/oauth2/authorization/google?purpose=reauth&returnTo=/household'
   const OTHER_EMAIL = 'user2@example.com'
 
   /** contracts/openapi.yaml Members 스키마 모양. 나는 owner이고 제거할 member의 userId가 TARGET이다. */
@@ -706,7 +709,7 @@ describe('구성원 제거 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () 
         expect(value).not.toContain(target)
       }
     }
-    expectAddressClean('/')
+    expectAddressClean('/household')
     expect(window.location.href).not.toContain(target)
     expect(document.cookie).not.toContain(target)
     expect(JSON.stringify(window.history.state) ?? '').not.toContain(target)
@@ -717,7 +720,7 @@ describe('구성원 제거 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () 
   it('FR-022, 결정 기록 0013: 구성원 제거 재인증에서 돌아와도 제거를 다시 보내지 않고, 대상 번호와 밀린 동작은 저장소, 주소, returnTo, history.state 어디에도 없다', async () => {
     const { state, handler } = removeServer()
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     const row = await rowOf(OTHER_EMAIL)
     await settle()
     const stored = { local: entries(localStorage), session: entries(sessionStorage) }
@@ -736,18 +739,18 @@ describe('구성원 제거 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () 
     const url = new URL(href, window.location.origin)
     expect([...url.searchParams]).toEqual([
       ['purpose', 'reauth'],
-      ['returnTo', '/'],
+      ['returnTo', '/household'],
     ])
     // 재인증 링크를 누르기 전: 주소도 history.state도 제거를 누르기 전 그대로다.
     expect(window.history.state).toEqual(historyBefore)
     expectNoRemoveTrace(stored)
 
-    // 재인증을 마치고 같은 탭에서 문서를 새로 열어 /로 돌아온다.
+    // 재인증을 마치고 같은 탭에서 문서를 새로 열어 /household로 돌아온다.
     cleanup()
     state.reauthed = true
     const removesBefore = removeCalls().length
     const callsBefore = api.calls.length
-    openAt('/')
+    openAt('/household')
     const again = await rowOf(OTHER_EMAIL)
     await settle()
     expect(api.calls.slice(callsBefore).some((c) => c.method === 'GET' && c.path === '/api/v1/me')).toBe(true)
@@ -829,7 +832,7 @@ describe('가구 삭제 재인증 뒤 (US4-3, FR-022, 결정 기록 0013, R14)',
   it('US4-3, FR-022, 결정 기록 0013: 가구 삭제 재인증에서 /household/delete로 돌아와도 삭제를 다시 보내지 않고 확인 화면이 다시 보이며, 밀린 동작은 저장소, 주소, 쿠키, history.state, 링크, 콘솔 어디에도 없다', async () => {
     const { state, handler } = deleteServer()
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     fireEvent.click(await screen.findByRole('button', { name: DELETE_HOUSEHOLD }))
     await screen.findByText(CONFIRM_NOTICE)
     await settle()

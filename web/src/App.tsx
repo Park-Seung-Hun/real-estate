@@ -14,7 +14,8 @@ import type { Member } from './api/client'
 import { DeleteHouseholdPage } from './pages/DeleteHouseholdPage'
 import { LeaveHouseholdPage } from './pages/LeaveHouseholdPage'
 import { LoginFailedPage } from './pages/LoginFailedPage'
-import { HomePage } from './pages/HomePage'
+import { FamilyPage } from './pages/FamilyPage'
+import { InterestListPage } from './pages/InterestListPage'
 import { InvitePage } from './pages/InvitePage'
 import { LoginPage } from './pages/LoginPage'
 import { NoHouseholdPage } from './pages/NoHouseholdPage'
@@ -100,14 +101,20 @@ function Shell() {
   }
   const reload = () => loadHousehold()
 
-  // 가구 삭제, 나가기, 만들기, 화면을 떠난 뒤 온 들어가기 성공 뒤에는 어느 경로에 있었든 첫 화면에서 목록을 다시 읽는다(US1-2).
-  // 다시 읽는 동안은 확인 중으로 두어, 지운 가구의 옛 목록과 버튼이 잠깐 다시 그려지지 않게 한다.
-  const goHome = () => {
-    // 이미 첫 화면이면 확인 중으로 두지 않는다. 첫 화면에서 받은 늦은 신호가 방금 만든 링크와 입력값을 지우지 않게.
-    // 늦은 콜백에서도 불리므로 렌더 때 값이 아니라 부르는 순간의 주소를 읽는다.
+  // 첫 화면으로 옮겨 목록을 다시 읽는다. 다시 읽는 동안은 확인 중으로 두어, 지운 가구의 옛 목록과 버튼이 잠깐 다시
+  // 그려지지 않게 한다. 이미 첫 화면이면 확인 중으로 두지 않는다.
+  // 늦은 콜백에서도 불리므로 렌더 때 값이 아니라 부르는 순간의 주소를 읽는다.
+  const openFirstScreen = () => {
     if (window.location.pathname !== '/') setSession('loading')
     navigate('/')
     loadHousehold()
+  }
+
+  // 가구 삭제, 나가기, 화면을 떠난 뒤 온 들어가기 성공 뒤의 신호(US1-2). 가족 초대 화면은 002 첫 화면의 내용이라,
+  // 거기서 받은 늦은 신호는 화면을 옮기지 않고 목록만 다시 읽어 방금 만든 링크와 입력값을 남긴다.
+  const goHome = () => {
+    if (window.location.pathname === '/household') reload()
+    else openFirstScreen()
   }
 
   useEffect(() => {
@@ -138,13 +145,14 @@ function Shell() {
     )
 
   // 409 HAS_HOUSEHOLD는 다른 탭에서 이미 만든 것이므로 만든 것과 같이 첫 화면에서 목록을 다시 읽는다.
+  // 가구 없음 화면은 /household 주소에서도 보이므로, 만든 뒤에는 늘 첫 화면인 관심 단지 목록을 연다(FR-001).
   const onCreate = () => {
     const same = snapshot()
     createHousehold().then(
-      () => same() && goHome(),
+      () => same() && openFirstScreen(),
       (error) => {
         if (!same()) return
-        if (isHasHousehold(error)) goHome()
+        if (isHasHousehold(error)) openFirstScreen()
         else if (isUnauthenticated(error)) goAnonymous()
         else setSession('error')
       },
@@ -153,13 +161,7 @@ function Shell() {
 
   const home =
     session === 'household' ? (
-      <HomePage
-        members={members}
-        snapshot={snapshot}
-        onLogout={onLogout}
-        onReload={reload}
-        onUnauthenticated={onUnauthenticated}
-      />
+      <InterestListPage onLogout={onLogout} />
     ) : session === 'noHousehold' ? (
       <NoHouseholdPage onCreate={onCreate} onLogout={onLogout} />
     ) : session === 'anonymous' ? (
@@ -191,6 +193,21 @@ function Shell() {
                 snapshot={snapshot}
                 onJoined={onJoined}
                 onJoinedAway={goHome}
+                onUnauthenticated={onUnauthenticated}
+              />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/household"
+          element={
+            session === 'household' ? (
+              <FamilyPage
+                members={members}
+                snapshot={snapshot}
+                onReload={reload}
                 onUnauthenticated={onUnauthenticated}
               />
             ) : (

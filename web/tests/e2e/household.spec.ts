@@ -14,13 +14,21 @@ async function createInvite(owner: Page) {
   return link
 }
 
+// 관심 단지 목록에서 가족 초대 화면을 연다.
+async function openFamily(page: Page) {
+  await page.getByRole('button', { name: '가족 초대' }).click()
+  await expect(page.getByRole('heading', { name: '함께 보는 사람' })).toBeVisible()
+  await expect(page).toHaveURL('/household')
+}
+
 // 로그인한 사람이 링크를 열어 확인 화면에서 들어간다.
 async function joinWithLink(member: Page, link: string, inviter: string) {
   await member.goto(link)
   await expect(member.getByText(`${inviter}님의 가구에 들어갑니다. 가족에게 받은 링크가 맞을 때만 들어가세요.`)).toBeVisible()
   await member.getByRole('button', { name: '들어가기' }).click()
-  await expect(member.getByRole('heading', { name: '함께 보는 사람' })).toBeVisible()
+  await expect(member.getByRole('heading', { name: '관심 단지' })).toBeVisible()
   await expect(member).toHaveURL('/')
+  await openFamily(member)
 }
 
 test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 포함)', async ({ browser }) => {
@@ -34,13 +42,16 @@ test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 
   expect(member.viewportSize()).toEqual({ width: 360, height: 740 })
   const row = (page: Page, email: string) => page.getByRole('listitem').filter({ hasText: email })
 
-  await test.step('owner: 로그인, 가구 없음 화면, 가구 만들기, 임시 첫 화면', async () => {
+  await test.step('owner: 로그인, 가구 없음 화면, 가구 만들기, 관심 단지 목록과 가족 초대', async () => {
     await owner.goto('/')
     const ownerEmail = await loginWithFakeGoogle(owner, OWNER)
     await expect(owner.getByText(NO_HOUSEHOLD)).toBeVisible()
     await expectMobileLayout(owner)
     await owner.getByRole('button', { name: '가구 만들기' }).click()
-    await expect(owner.getByRole('heading', { name: '함께 보는 사람' })).toBeVisible()
+    await expect(owner.getByRole('heading', { name: '관심 단지' })).toBeVisible()
+    await expect(owner).toHaveURL('/')
+    await expectMobileLayout(owner)
+    await openFamily(owner)
     await expect(row(owner, ownerEmail)).toContainText(`${OWNER} (나) owner`)
     await expect(owner.getByRole('button', { name: '가구 삭제' })).toBeVisible()
     await expect(owner.getByRole('button', { name: '제거' })).toHaveCount(0)
@@ -73,8 +84,10 @@ test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 
     await expectMobileLayout(member)
 
     await member.getByRole('button', { name: '들어가기' }).click()
-    await expect(member.getByRole('heading', { name: '함께 보는 사람' })).toBeVisible()
+    await expect(member.getByRole('heading', { name: '관심 단지' })).toBeVisible()
     await expect(member).toHaveURL('/')
+    await expectMobileLayout(member)
+    await openFamily(member)
     await expect(member.getByRole('button', { name: '가구 나가기' })).toBeVisible()
     await expect(member.getByRole('button', { name: '가구 삭제' })).toHaveCount(0)
     await expectMobileLayout(member)

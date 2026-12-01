@@ -5,9 +5,9 @@
  * 1. 가구 상태(가구 있음과 목록, 가구 없음)는 `GET /api/v1/household` 응답만 정한다. 여러 번 보냈으면 가장 나중에 보낸 요청의
  *    응답만 반영하고 앞선 요청의 응답(200, 403, 401, 500)은 버린다.
  * 2. 다른 요청의 결과는 "가구가 바뀌었을 수 있다"는 신호일 뿐이다. 받으면 목록을 다시 읽고(1이 결과를 정함) 그것만으로 가구 없음
- *    화면으로 바꾸지 않는다. 가구 삭제와 나가기 204는 주소를 `/`로 바꾸고 다시 읽는다. 아무 요청의 403 NO_HOUSEHOLD는 다시 읽는다.
+ *    화면으로 바꾸지 않는다. 가구 삭제와 나가기 204는 주소를 `/`로 바꾸고 다시 읽는다(`/household`에서 받으면 주소를 두고 읽는다). 아무 요청의 403 NO_HOUSEHOLD는 다시 읽는다.
  *    구성원 제거 204와 404, 초대 발급과 취소의 409, 표시 이름 저장 200도 다시 읽는다. 가구 만들기 201과 409 HAS_HOUSEHOLD는
- *    주소를 `/`로 바꾸고 다시 읽는다(`/household/delete`에서 만들어도 임시 첫 화면).
+ *    주소를 `/`로 바꾸고 다시 읽는다(`/household/delete`에서 만들어도 관심 단지 목록).
  * 3. 로그인 화면으로 바꾸는 자리(로그아웃과 그 401, 아무 요청의 401 UNAUTHENTICATED, 탈퇴 성공)만 로그인 세대를 올린다.
  *    보낼 때와 받을 때 로그인 세대가 다르면 그 응답은 앱 상태를 바꾸지 않고 목록도 다시 읽지 않는다. 가구 상태가 바뀌어도
  *    로그인 세대는 그대로이므로, 같은 로그인 세션의 늦은 401은 언제 와도 로그인 화면으로 보낸다.
@@ -19,10 +19,10 @@
  *     화면, 403은 목록을 다시 읽는 신호다. 순번은 200과 그 밖의 오류 안내에만 쓴다. 방금 만든 링크가 보여도 401이면 로그인 화면이다.
  * R2. 초대 확인의 401 UNAUTHENTICATED는 확인 화면이 내려간 뒤 와도 같은 로그인 세션이면 로그인 화면으로 보낸다. 토큰은 지우지
  *     않는다(R7). 확인 화면과 실패 안내는 그 화면이 남아 있을 때만 그린다.
- * R3. 첫 화면(`/`)에서 받은 다시 읽기 신호(늦은 가구 삭제나 나가기 204 등)는 첫 화면을 내리지 않아 방금 만든 링크, 안내, 입력값이
- *     남는다. 확인 중 상태는 `/`가 아닌 경로에서 `/`로 옮길 때만 쓴다.
+ * R3. 가족 초대 화면(`/household`)에서 받은 다시 읽기 신호(늦은 가구 삭제나 나가기 204 등)는 첫 화면을 내리지 않아 방금 만든 링크, 안내, 입력값이
+ *     남는다. 확인 중 상태는 다른 경로에서 `/`로 옮길 때만 쓴다.
  * R4. 들어가기 204가 확인 화면이 내려간 뒤 오면 토큰을 지우고(저장된 값이 같을 때만) 첫 화면에서 목록을 다시 읽는다. 같은 링크로
- *     다시 연 확인 화면이 떠 있었어도 임시 첫 화면(주소 `/`)으로 정리된다.
+ *     다시 연 확인 화면이 떠 있었어도 관심 단지 목록(주소 `/`)으로 정리된다.
  * 테스트 이름의 A~G는 최종 리뷰에서 재현한 순서, T-A~T-D는 위 보강의 순서다. 흉내 서버는 상태를 갖고, 다른 탭에서 바뀐 상태는
  * 테스트가 state를 직접 바꿔 표현한다.
  */
@@ -54,6 +54,8 @@ const LOGOUT = '로그아웃'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const CREATE = '가구 만들기'
 const TITLE = '함께 보는 사람'
+const HOME = '관심 단지'
+const FAMILY = '가족 초대'
 const REMOVE = '제거'
 const DELETE_OPEN = '가구 삭제'
 const CANCEL = '취소'
@@ -184,7 +186,7 @@ function rowOf(email: string) {
   return row
 }
 
-/** 첫 화면에서 표시 이름을 저장한다(200이면 목록을 다시 읽는다) */
+/** 가족 초대 화면에서 표시 이름을 저장한다(200이면 목록을 다시 읽는다) */
 function saveName(value: string) {
   fireEvent.change(screen.getByRole('textbox', { name: NEW_NAME }), { target: { value } })
   press(SAVE)
@@ -197,7 +199,7 @@ describe('로그인 세대(규칙 3)', () => {
     const { handler } = server(members, { [`GET ${INVITATIONS_PATH}`]: () => noHousehold })
     api = mockApi(handler)
     const hold = holdNext('GET', INVITATIONS_PATH)
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await waitFor(() => expect(hold.held).toBe(true))
     await settle()
@@ -205,6 +207,8 @@ describe('로그인 세대(규칙 3)', () => {
     expect(callsOf('GET', INVITATIONS_PATH)).toHaveLength(1)
     screen.getByText(TITLE)
 
+    // 로그아웃 버튼은 관심 단지 목록에 있다
+    press('<')
     press(LOGOUT)
     await screen.findByRole('link', { name: LOGIN })
     await settle()
@@ -215,6 +219,7 @@ describe('로그인 세대(규칙 3)', () => {
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(listCalls()).toHaveLength(gets)
     expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)
   })
@@ -225,7 +230,7 @@ describe('로그인 세대(규칙 3)', () => {
       'PATCH /api/v1/me': () => nameSaved,
     })
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const hold = holdNext('DELETE', MEMBER_PATH)
@@ -254,7 +259,7 @@ describe('로그인 세대(규칙 3)', () => {
       'PATCH /api/v1/me': () => nameSaved,
     })
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
     const first = holdNext('GET', HOUSEHOLD_PATH)
@@ -289,7 +294,7 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
     await waitFor(() => expect(hold.held).toBe(true))
     press(CANCEL)
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
 
     // 삭제가 처리된 뒤 다른 탭에서 새 가구를 만들었다. 제거 404가 목록을 다시 읽게 해 새 가구를 그린다
     state.household = newHousehold
@@ -305,11 +310,11 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
     screen.getByText('user3@example.com', { exact: false })
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(callsOf('DELETE', HOUSEHOLD_PATH)).toHaveLength(1)
   })
 
-  it('D: 가구 만들기 201 뒤 목록을 읽는 동안 만들기 전에 보낸 제거의 403 NO_HOUSEHOLD가 오면 다시 읽어 임시 첫 화면이다', async () => {
+  it('D: 가구 만들기 201 뒤 목록을 읽는 동안 만들기 전에 보낸 제거의 403 NO_HOUSEHOLD가 오면 다시 읽어 관심 단지 목록이다', async () => {
     const { state, handler } = server(owner2, {
       [`DELETE ${MEMBER_PATH}`]: () => noHousehold,
       'PATCH /api/v1/me': () => nameSaved,
@@ -319,7 +324,7 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
       },
     })
     api = mockApi(handler)
-    openAt('/')
+    openAt('/household')
     await screen.findByText(TITLE)
     await settle()
 
@@ -342,18 +347,23 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
     expect(listCalls().length).toBeGreaterThan(gets)
     act(() => reread.release())
     await settle()
+    screen.getByRole('heading', { name: HOME })
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    expect(window.location.pathname).toBe('/')
+    press(FAMILY)
+    await settle()
     screen.getByText(TITLE)
     expect(rowOf('user1@example.com').textContent).toContain('owner')
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(bodyText()).not.toContain('user2@example.com')
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
   })
 
   it.each([
     { path: '/household/delete', label: '201', reply: { status: 201 } as Reply },
     { path: '/household/delete', label: '409 HAS_HOUSEHOLD', reply: hasHousehold },
     { path: '/household/leave', label: '201', reply: { status: 201 } as Reply },
-  ])('F: 가구 없는 사람이 $path 를 열어 가구 만들기 $label 이면 임시 첫 화면이고 주소는 /다', async ({ path, reply }) => {
+  ])('F: 가구 없는 사람이 $path 를 열어 가구 만들기 $label 이면 관심 단지 목록이고 주소는 /다', async ({ path, reply }) => {
     const { handler } = server(noHousehold, {
       [`POST ${HOUSEHOLD_PATH}`]: (s) => {
         s.household = members
@@ -364,14 +374,16 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
     openAt(path)
     await screen.findByText(NO_HOUSEHOLD)
     press(CREATE)
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     await settle()
     expect(window.location.pathname).toBe('/')
-    expect(rowOf('user1@example.com').textContent).toContain('owner')
     expect(screen.queryByText(/가구를 삭제하면/)).toBeNull()
     expect(screen.queryByText(/가구를 나가면/)).toBeNull()
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(callsOf('POST', HOUSEHOLD_PATH)).toHaveLength(1)
+    press(FAMILY)
+    await screen.findByText(TITLE)
+    expect(rowOf('user1@example.com').textContent).toContain('owner')
   })
 
   it('규칙 2: 가구 삭제 204 뒤 목록을 다시 읽는 동안 지운 가구의 목록과 버튼이 보이지 않고 보낸 초대 목록도 읽지 않는다', async () => {
@@ -390,6 +402,7 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(bodyText()).not.toContain('user2@example.com')
     expect(callsOf('GET', INVITATIONS_PATH)).toHaveLength(0)
 
@@ -424,6 +437,30 @@ describe('가구 상태는 목록 응답만 정한다(규칙 1, 2)', () => {
   })
 })
 
+describe('가구 만들기 뒤 첫 화면(FR-001)', () => {
+  it.each([
+    { label: '201', reply: { status: 201 } as Reply },
+    { label: '409 HAS_HOUSEHOLD', reply: hasHousehold },
+  ])('FR-001: 가구 없는 사람이 /household 에서 가구 만들기 $label 이면 주소가 /이고 관심 단지 목록이 열린다', async ({ reply }) => {
+    const { handler } = server(noHousehold, {
+      [`POST ${HOUSEHOLD_PATH}`]: (s) => {
+        s.household = members
+        return reply
+      },
+    })
+    api = mockApi(handler)
+    openAt('/household')
+    await screen.findByText(NO_HOUSEHOLD)
+    press(CREATE)
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    expect(screen.queryByText(TITLE)).toBeNull()
+    expect(callsOf('POST', HOUSEHOLD_PATH)).toHaveLength(1)
+  })
+})
+
 describe('초대 취소(규칙 4)', () => {
   /** owner 혼자이고 기다리는 초대 X(7)가 있다. 두 번째 X 취소는 409, 발급은 Y(8)다. */
   function inviteServer() {
@@ -449,7 +486,7 @@ describe('초대 취소(규칙 4)', () => {
 
   it('E: 응답 전에 같은 초대의 취소를 두 번 눌러도 DELETE는 하나다', async () => {
     api = mockApi(inviteServer().handler)
-    openAt('/')
+    openAt('/household')
     await screen.findByText(X_ROW)
     await settle()
     const hold = holdNext('DELETE', X_PATH)
@@ -487,7 +524,7 @@ describe('초대 취소(규칙 4)', () => {
     api = mockApi(handler)
     // 첫 보낸 초대 목록(X가 있음)을 붙잡아 두면 만들기 버튼이 먼저 보인다
     const list = holdNext('GET', INVITATIONS_PATH)
-    openAt('/')
+    openAt('/household')
     const make = await screen.findByRole('button', { name: MAKE })
     await waitFor(() => expect(list.held).toBe(true))
     const issue = holdNext('POST', INVITATIONS_PATH)
@@ -565,14 +602,14 @@ describe('초대 토큰 지우기(규칙 5, R7)', () => {
     await screen.findByRole('link', { name: LOGIN })
   })
 
-  it('G: 들어가기 204가 뒤로 가기로 확인 화면을 떠난 뒤 오면 첫 화면에서 목록을 다시 읽어 임시 첫 화면이다', async () => {
+  it('G: 들어가기 204가 뒤로 가기로 확인 화면을 떠난 뒤 오면 첫 화면에서 목록을 다시 읽어 관심 단지 목록이다', async () => {
     await joinThenGoBack(noContent)
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
   })
 
-  it('T-D, R4: 들어가기 204가 뒤로 가기로 떠나 같은 링크로 다시 연 확인 화면이 떠 있을 때 와도 임시 첫 화면이고 토큰이 없다', async () => {
+  it('T-D, R4: 들어가기 204가 뒤로 가기로 떠나 같은 링크로 다시 연 확인 화면이 떠 있을 때 와도 관심 단지 목록이고 토큰이 없다', async () => {
     await joinThenGoBack(noContent, async () => {
       // 같은 문서에서 링크를 다시 연다(새로 렌더하면 붙잡은 응답을 받을 앱이 사라진다)
       act(() => {
@@ -583,7 +620,7 @@ describe('초대 토큰 지우기(규칙 5, R7)', () => {
       await settle()
       expect(hasToken()).toBe(true)
     })
-    await screen.findByText(TITLE)
+    await screen.findByRole('heading', { name: HOME })
     expect(window.location.pathname).toBe('/')
     expect(hasToken()).toBe(false)
     expect(screen.queryByRole('button', { name: JOIN })).toBeNull()
@@ -623,7 +660,7 @@ describe('2026-11-19 보강(R1, R3)', () => {
   /** owner 혼자인 가구에서 첫 보낸 초대 목록 응답을 붙잡아 둔 채 초대를 만들어 링크가 보이게 한다 */
   async function makeWhileFirstListHeld() {
     const hold = holdNext('GET', INVITATIONS_PATH)
-    openAt('/')
+    openAt('/household')
     const make = await screen.findByRole('button', { name: MAKE })
     await waitFor(() => expect(hold.held).toBe(true))
     fireEvent.click(make)
@@ -670,10 +707,11 @@ describe('2026-11-19 보강(R1, R3)', () => {
     expect(screen.queryByText(linkY())).toBeNull()
     expect(screen.queryByRole('button', { name: COPY })).toBeNull()
     expect(screen.queryByText(TITLE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(window.location.pathname).toBe('/')
   })
 
-  it('T-C, R3: 첫 화면에서 받은 늦은 가구 삭제 204는 목록을 다시 읽어도 첫 화면을 내리지 않아 방금 만든 링크가 그대로다', async () => {
+  it('T-C, R3: 가족 초대 화면에서 받은 늦은 가구 삭제 204는 목록을 다시 읽어도 그 화면을 내리지 않아 방금 만든 링크가 그대로다', async () => {
     const { state, handler } = server(owner2, {
       [`DELETE ${HOUSEHOLD_PATH}`]: (s) => {
         s.household = noHousehold
@@ -691,7 +729,7 @@ describe('2026-11-19 보강(R1, R3)', () => {
     await waitFor(() => expect(old.held).toBe(true))
     press(CANCEL)
     await screen.findByText(TITLE)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
 
     // 다른 탭에서 옛 가구가 지워지고 owner 혼자인 새 가구가 생겼다. 이름 저장 200으로 다시 읽어 새 가구를 그린다.
     state.household = members
@@ -714,7 +752,7 @@ describe('2026-11-19 보강(R1, R3)', () => {
     screen.getByRole('button', { name: COPY })
     screen.getByText(TITLE)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/household')
     expect(callsOf('DELETE', HOUSEHOLD_PATH)).toHaveLength(1)
     expect(callsOf('POST', INVITATIONS_PATH)).toHaveLength(1)
   })

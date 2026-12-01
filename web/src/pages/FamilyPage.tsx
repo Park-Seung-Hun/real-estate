@@ -17,15 +17,14 @@ import type { Invitation, Member } from '../api/client'
 // onReload는 목록을 다시 읽는다. 가구 없음으로 바꿀지는 그 목록 응답이 정한다(403 NO_HOUSEHOLD도 다시 읽기 신호).
 type Handlers = { onReload: () => void; onUnauthenticated: () => void }
 type Snapshot = () => () => boolean
-// 첫 화면의 안내는 하나만 보인다. 마지막 응답의 안내만 남는다(001 research R13)
+// 가족 초대 화면의 안내는 하나만 보인다. 마지막 응답의 안내만 남는다(001 research R13)
 type Notice = 'inviteReauth' | 'removeReauth' | 'retry' | 'nameInvalid' | null
 
-export function HomePage({
+export function FamilyPage({
   members,
   snapshot,
-  onLogout,
   ...handlers
-}: { members: Member[]; snapshot: Snapshot; onLogout: () => void } & Handlers) {
+}: { members: Member[]; snapshot: Snapshot } & Handlers) {
   const navigate = useNavigate()
   const [notice, setNotice] = useState<Notice>(null)
   const sending = useRef(false)
@@ -83,6 +82,9 @@ export function HomePage({
 
   return (
     <>
+      <button className="button" type="button" onClick={() => navigate('/')}>
+        {'<'}
+      </button>
       <h2>내 표시 이름</h2>
       <dl>
         <dt>지금 이름</dt>
@@ -139,7 +141,7 @@ export function HomePage({
               ? '초대 링크를 만들려면 구글 계정을 한 번 더 확인해야 합니다.'
               : '구성원을 제거하려면 구글 계정을 한 번 더 확인해야 합니다.'}
           </p>
-          <a className="button" href="/oauth2/authorization/google?purpose=reauth&returnTo=/">
+          <a className="button" href="/oauth2/authorization/google?purpose=reauth&returnTo=/household">
             구글 계정 확인
           </a>
         </>
@@ -149,9 +151,6 @@ export function HomePage({
           가구 삭제
         </button>
       )}
-      <button className="button" type="button" onClick={onLogout}>
-        로그아웃
-      </button>
     </>
   )
 }
