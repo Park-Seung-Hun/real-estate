@@ -48,8 +48,6 @@ class AccessAnnotationSecurityTest {
      * T062에서 목록을 지운다.
      */
     static final Set<String> PENDING_004 = Set.of(
-            "post /api/v1/household/listings",
-            "get /api/v1/household/listings/{listingId}",
             "put /api/v1/household/listings/{listingId}",
             "put /api/v1/household/listings/{listingId}/status",
             "delete /api/v1/household/listings/{listingId}");

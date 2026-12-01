@@ -3,6 +3,8 @@ package estate.user.domain;
 import java.util.Optional;
 import java.util.stream.IntStream;
 
+import estate.common.Strings;
+
 /** 표시 이름 규칙(research R11). */
 public final class DisplayName {
 
@@ -16,9 +18,9 @@ public final class DisplayName {
         if (googleName == null) {
             return Optional.empty();
         }
-        String cleaned = strip(text(googleName.codePoints().filter(cp -> !isForbidden(cp))));
+        String cleaned = Strings.strip(text(googleName.codePoints().filter(cp -> !isForbidden(cp))));
         // 자른 끝에 공백이 오면 사용자 입력 규칙(앞뒤 공백 없음)을 어기므로 한 번 더 지운다
-        String name = strip(text(cleaned.codePoints().limit(MAX_CODE_POINTS)));
+        String name = Strings.strip(text(cleaned.codePoints().limit(MAX_CODE_POINTS)));
         return name.isEmpty() ? Optional.empty() : Optional.of(name);
     }
 
@@ -28,7 +30,7 @@ public final class DisplayName {
         if (input == null) {
             return Optional.empty();
         }
-        String name = strip(input);
+        String name = Strings.strip(input);
         // 코드 포인트로 센다: length()는 이모지 하나를 2로 센다
         long length = name.codePoints().count();
         if (length == 0 || length > MAX_CODE_POINTS || name.codePoints().anyMatch(DisplayName::isForbidden)) {
@@ -41,24 +43,6 @@ public final class DisplayName {
         int type = Character.getType(cp);
         return type == Character.CONTROL || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR
                 || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
-    }
-
-    // String.strip()은 NBSP 같은 유니코드 공백(Zs)을 남기므로 직접 지운다
-    private static String strip(String s) {
-        int[] cps = s.codePoints().toArray();
-        int start = 0;
-        int end = cps.length;
-        while (start < end && isSpace(cps[start])) {
-            start++;
-        }
-        while (end > start && isSpace(cps[end - 1])) {
-            end--;
-        }
-        return new String(cps, start, end - start);
-    }
-
-    private static boolean isSpace(int cp) {
-        return Character.isWhitespace(cp) || Character.isSpaceChar(cp);
     }
 
     private static String text(IntStream codePoints) {

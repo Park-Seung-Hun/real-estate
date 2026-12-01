@@ -1,10 +1,14 @@
 package estate.listing.application;
 
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+
+import estate.listing.domain.ListingColumns;
 
 /** 다른 모듈이 합쳐 쓰는 관심 단지와 매물 조회(research R2). 모든 조회는 가구 번호로 거른다. */
 @Component
@@ -13,10 +17,33 @@ public class ListingQueries {
     private record Count(long complexId, int listings) {
     }
 
-    private final JdbcClient jdbc;
+    public record ListingSummary(long listingId, String dong, String ho, BigDecimal exclusiveArea, String status) {
+    }
 
-    public ListingQueries(JdbcClient jdbc) {
+    private final JdbcClient jdbc;
+    private final ListingColumns columns;
+
+    public ListingQueries(JdbcClient jdbc, ListingColumns columns) {
         this.jdbc = jdbc;
+        this.columns = columns;
+    }
+
+    /** 가구가 그 단지에 등록한 매물, 나중에 등록한 것부터. 관심 단지인지는 호출하는 쪽이 확인한다. */
+    public List<ListingSummary> summaries(long householdId, long complexId) {
+        return jdbc.sql("""
+                select id, dong, ho, exclusive_area, status
+                from listing
+                where household_id = :householdId and complex_id = :complexId
+                order by id desc""")
+                .param("householdId", householdId)
+                .param("complexId", complexId)
+                .query((rs, n) -> {
+                    long id = rs.getLong("id");
+                    return new ListingSummary(id, columns.decryptDong(id, rs.getBytes("dong")),
+                            columns.decryptHo(id, rs.getBytes("ho")), rs.getBigDecimal("exclusive_area"),
+                            rs.getString("status"));
+                })
+                .list();
     }
 
     /** 키는 가구의 관심 단지 번호 전부이고, 값은 상태와 관계없는 매물 수(없으면 0)다. */

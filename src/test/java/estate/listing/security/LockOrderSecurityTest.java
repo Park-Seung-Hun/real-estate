@@ -2,12 +2,17 @@ package estate.listing.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +29,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -31,6 +38,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import estate.support.Complexes;
@@ -38,8 +46,10 @@ import estate.support.HouseholdLock;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
+import estate.support.RealServerClient;
 import estate.support.SessionRows;
 
 /**
@@ -48,15 +58,23 @@ import estate.support.SessionRows;
  * 가구 삭제 순서는 잠금 연결이 가구와 그 자식 행을 지우고 커밋해 만든다(가구 삭제가 잠금을 먼저 획득한 경우).
  * 공유 잠금을 지운 추가도 외래 키 확인이 가구 행에 for key share를 걸어 같은 자리에서 기다리지만, 가구가 지워진 뒤 삽입이 외래 키 위반으로 끝나
  * 403이 아니게 되어 갈린다. 공유 잠금을 지운 빼기는 가구 행을 건드리지 않아 기다리지 않으므로 awaitWaiting에서 실패한다.
+ * T038 B5(등록 몫): 가구 삭제와 매물 등록, 관심 단지 빼기와 매물 등록, 가구 삭제의 매물 행 잠금(research R6, R7, FR-022).
+ * 가구 삭제는 잠금 연결이 흉내 내지 않고 실제 API(재인증 대상이라 로그인 직후, 시계를 옮기지 않음)로 보낸다.
+ * 403 NO_HOUSEHOLD 본문은 MockMvc와 실제 서버(RANDOM_PORT) 둘 다로 본다.
  */
 @LoginIntegrationTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 class LockOrderSecurityTest {
 
     static final String ORIGIN = "https://localhost";
     static final String INTEREST = "/api/v1/household/interest-complexes/";
+    static final String LISTINGS = "/api/v1/household/listings";
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    @LocalServerPort
+    int port;
     @Autowired
     MockMvc mvc;
     @Autowired
@@ -77,7 +95,7 @@ class LockOrderSecurityTest {
     void setUp() {
         households = new Households(mvc, jdbc, sessions);
         complexes = new Complexes(jdbc);
-        executor = Executors.newFixedThreadPool(2);
+        executor = Executors.newFixedThreadPool(4);
     }
 
     @AfterEach
@@ -181,6 +199,247 @@ class LockOrderSecurityTest {
 
         expectNoHousehold(pending.get(10, TimeUnit.SECONDS));
         assertThat(rowsOf(w.householdA())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T038 B5 R6 R7: 가구 삭제 API가 가구 행 잠금을 획득한 동안 온 매물 등록(MockMvc, 실제 서버)과 관심 단지 추가는 삭제가 커밋되면 403 NO_HOUSEHOLD이고 그 가구의 매물, 호가, 관심 단지 행이 남지 않는다(등록의 가구 행 for key share를 지우면 등록이 외래 키 위반으로 403이 아니게 되어 실패)")
+    void registerDuringHouseholdDeletionIsForbidden() throws Exception {
+        World w = households.world();
+        long complex = complexes.complex("예시마을 1단지");
+        long other = complexes.complex("예시마을 2단지");
+        long third = complexes.complex("예시마을 3단지");
+        expectStatus(mvc.perform(write(put(INTEREST + complex), w.ownerA())).andReturn(), 204);
+        long existing = listingIdOf(mvc.perform(register(w.ownerA(), complex, "가짜동L101")).andReturn());
+        assertThat(listingRows(w.householdA())).as("가구 A에 기존 매물이 있어야 삭제가 매물 행 잠금에서 기다린다").containsExactly(existing);
+        assertThat(priceCount(existing)).isEqualTo(1);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> registration;
+        Future<HttpResponse<String>> realRegistration;
+        Future<MvcResult> addition;
+        // 가구 삭제는 가구 행을 for update로 잡은 뒤 이 매물 행에서 기다린다. 그동안 가구 행 잠금은 삭제가 쥐고 있다
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, existing)) {
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            registration = submit(() -> mvc.perform(register(w.memberA(), other, "가짜동L202")).andReturn());
+            lock.awaitWaiting(2);
+            realRegistration = submit(registerOnRealServer(w.ownerA(), other, "가짜동L303"));
+            lock.awaitWaiting(3);
+            addition = submit(() -> mvc.perform(write(put(INTEREST + third), w.memberA())).andReturn());
+            lock.awaitWaiting(4);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(registration.isDone()).as("가구 삭제가 가구 행을 쥔 동안 등록이 끝나면 안 된다").isFalse();
+            assertThat(realRegistration.isDone()).isFalse();
+            assertThat(addition.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(registration.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(realRegistration.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(addition.get(10, TimeUnit.SECONDS));
+        assertThat(jdbc.sql("select count(*) from listing").query(Long.class).single()).as("기존 매물도 새 매물도 남지 않는다").isZero();
+        assertThat(jdbc.sql("select count(*) from asking_price").query(Long.class).single()).as("호가가 남지 않는다").isZero();
+        assertThat(rowsOf(w.householdA())).as("관심 단지 행이 남지 않는다").isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("T038 B5 R6 R7: 매물 등록이 가구 행 공유 잠금을 획득한 뒤 관심 단지 삽입에서 기다리는 동안 온 가구 삭제는 가구 행에서 기다리고, 등록 201 뒤 삭제 204로 그 매물까지 지운다(등록의 가구 행 for key share를 지우면 삭제가 기다리지 않아 awaitWaiting(2)에서 실패)")
+    void deletionAfterRegistrationRemovesNewListing() throws Exception {
+        World w = households.world();
+        long complex = complexes.complex("예시마을 1단지");
+
+        Future<MvcResult> registration;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = openTransaction(w)) {
+            // 외래 키 확인을 끈 삽입이라 이 연결은 가구 행을 잠그지 않는다. 그래서 가구 삭제를 막는 것은 등록의 공유 잠금뿐이다
+            lock.execute("set local session_replication_role = replica");
+            lock.execute("insert into interest_complex (household_id, complex_id, added_at) values ("
+                    + w.householdA() + ", " + complex + ", now())");
+            registration = submit(() -> mvc.perform(register(w.memberA(), complex, "가짜동R101")).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(registration.isDone()).as("같은 관심 단지 행의 삽입이 커밋 전이면 등록이 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).as("등록이 가구 행 공유 잠금을 쥔 동안 가구 삭제가 끝나면 안 된다").isFalse();
+
+            lock.rollback();
+        }
+
+        long created = listingIdOf(registration.get(10, TimeUnit.SECONDS));
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        assertThat(created).as("등록이 매물을 만들었다").isPositive();
+        assertThat(jdbc.sql("select count(*) from listing where id = :id").param("id", created).query(Long.class).single())
+                .as("먼저 커밋된 매물까지 지운다").isZero();
+        assertThat(priceCount(created)).as("그 매물의 호가도 지운다").isZero();
+        assertThat(rowsOf(w.householdA())).as("등록이 만든 관심 단지 행도 지운다").isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("T038 B5 R6 US3-6: 관심 단지를 뺀 뒤 그 단지에 매물을 등록하면 201이고 관심 단지 행이 다시 생긴다(차례로 보낸 요청이라 잠금 호출을 지워도 통과하고, 등록의 관심 단지 삽입을 지우면 실패)")
+    void registerAfterRemoveRecreatesInterest() throws Exception {
+        World w = households.world();
+        long complex = complexes.complex("예시마을 1단지");
+        expectStatus(mvc.perform(write(put(INTEREST + complex), w.ownerA())).andReturn(), 204);
+        assertThat(rowsOf(w.householdA())).as("뺄 관심 단지가 있어야 한다").containsExactly(complex);
+        expectStatus(mvc.perform(write(delete(INTEREST + complex), w.memberA())).andReturn(), 204);
+        assertThat(rowsOf(w.householdA())).as("빼기가 행을 지웠다").isEmpty();
+
+        long created = listingIdOf(mvc.perform(register(w.ownerA(), complex, "가짜동S101")).andReturn());
+
+        assertThat(rowsOf(w.householdA())).as("등록이 관심 단지를 다시 만든다").containsExactly(complex);
+        assertThat(listingRows(w.householdA())).containsExactly(created);
+        assertThat(complexOf(created)).isEqualTo(complex);
+        assertThat(priceCount(created)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T038 B5 R6: 매물을 등록한 뒤 그 단지를 관심 단지에서 빼면 204이고 매물과 호가 행은 뺀 단지의 매물로 남고 관심 단지 행은 없다(차례로 보낸 요청이라 잠금 호출을 지워도 통과하고, 빼기가 매물까지 지우면 실패)")
+    void removeAfterRegisterKeepsListing() throws Exception {
+        World w = households.world();
+        long complex = complexes.complex("예시마을 1단지");
+        expectStatus(mvc.perform(write(put(INTEREST + complex), w.ownerA())).andReturn(), 204);
+        long created = listingIdOf(mvc.perform(register(w.memberA(), complex, "가짜동S202")).andReturn());
+        assertThat(rowsOf(w.householdA())).containsExactly(complex);
+
+        expectStatus(mvc.perform(write(delete(INTEREST + complex), w.ownerA())).andReturn(), 204);
+
+        assertThat(rowsOf(w.householdA())).as("관심 단지 행은 없다").isEmpty();
+        assertThat(listingRows(w.householdA())).as("매물 행은 남는다").containsExactly(created);
+        assertThat(complexOf(created)).as("뺀 단지의 매물이다").isEqualTo(complex);
+        assertThat(jdbc.sql("select status from listing where id = :id").param("id", created).query(String.class).single()).isEqualTo("검토 중");
+        assertThat(jdbc.sql("select amount from asking_price where listing_id = :id").param("id", created).query(Long.class).list())
+                .as("첫 호가도 남는다").containsExactly(92000L);
+    }
+
+    @Test
+    @DisplayName("T038 B5 R7 FR-022: 다른 연결이 매물의 호가 행을 커밋하지 않고 넣어 매물 행에 for key share를 건 동안 온 가구 삭제는 기다렸다가, 그 호가가 커밋되면 그 호가까지 지우고 204다(가구 삭제의 매물 행 for update를 지우면 커밋된 호가를 못 보고 매물 삭제가 외래 키 위반이 되어 204가 아니게 실패)")
+    void deletionWaitsForCommittedPriceAndRemovesIt() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = openTransaction(w)) {
+            insertPrice(lock, listing);
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            assertThat(deletion.isDone()).as("매물 행의 공유 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+
+            lock.commit();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        assertThat(priceCount(listing)).as("등록의 호가와 커밋된 호가 모두 지운다").isZero();
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(rowsOf(w.householdA())).isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("T038 B5 R7 FR-022: 다른 연결이 매물의 호가 행을 커밋하지 않고 넣은 동안 온 가구 삭제는 기다렸다가, 그 삽입이 롤백되면 그대로 204다(대조 장면이라 어느 잠금 호출을 지워도 통과한다)")
+    void deletionWaitsForRolledBackPrice() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = openTransaction(w)) {
+            insertPrice(lock, listing);
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            assertThat(deletion.isDone()).as("매물 행의 공유 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        assertThat(priceCount(listing)).isZero();
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(rowsOf(w.householdA())).isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    /** 관심 단지를 API로 추가하고 매물 하나를 API로 등록한다. 매물과 첫 호가가 있음을 확인하고 매물 번호를 준다. */
+    private long listingWithInterest(World w) throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        expectStatus(mvc.perform(write(put(INTEREST + complex), w.ownerA())).andReturn(), 204);
+        long listing = listingIdOf(mvc.perform(register(w.ownerA(), complex, "가짜동P101")).andReturn());
+        assertThat(listingRows(w.householdA())).containsExactly(listing);
+        assertThat(priceCount(listing)).isEqualTo(1);
+        return listing;
+    }
+
+    /** 커밋하지 않은 호가 행. 외래 키 확인이 매물 행에 for key share를 건다. */
+    private static void insertPrice(HouseholdLock lock, long listingId) throws Exception {
+        lock.execute("insert into asking_price (id, listing_id, amount, source, checked_on) values (nextval('asking_price_id_seq'), "
+                + listingId + ", 93000, '기타', date '2026-01-02')");
+    }
+
+    /**
+     * 커밋하지 않은 행을 넣을 열린 트랜잭션. HouseholdLock에 잠금 없이 여는 도우미가 없어, 장면과 무관한 가구 없는 사람의 사용자 행을 잡아 연다.
+     * 어느 요청도 그 사용자 행을 건드리지 않으므로 대기 수에 들어가지 않는다.
+     */
+    private HouseholdLock openTransaction(World w) throws Exception {
+        return HouseholdLock.holdingUser(dataSource, w.loner().userId());
+    }
+
+    /** 매물 등록 요청. 동만 바꾸고 나머지는 경계 안의 가짜 값이다. */
+    private MockHttpServletRequestBuilder register(Person person, long complexId, String dong) {
+        return write(post(LISTINGS), person).contentType(MediaType.APPLICATION_JSON).content(listingBody(complexId, dong));
+    }
+
+    private Callable<HttpResponse<String>> registerOnRealServer(Person person, long complexId, String dong) {
+        RealServerClient server = new RealServerClient(port);
+        String body = listingBody(complexId, dong);
+        return () -> server.send(HttpRequest.newBuilder(server.url(LISTINGS))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .header("Origin", RealServerClient.ORIGIN)
+                .header("Cookie", LoginClient.SESSION_COOKIE + "=" + person.cookie().getValue()));
+    }
+
+    private String listingBody(long complexId, String dong) {
+        return JSON.writeValueAsString(JSON.createObjectNode().put("complexId", complexId).put("dong", dong).put("ho", "가짜호0101")
+                .put("exclusiveArea", 84.97).put("address", "가짜주소 9-9").put("askingPrice", 92000).put("priceSource", "중개사무소")
+                .put("checkedOn", LocalDate.ofInstant(clock.instant(), SEOUL).toString()));
+    }
+
+    /** 등록 응답이 201이고 listingId가 정수다. 그 번호를 준다. */
+    private static long listingIdOf(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).as("매물 등록").isEqualTo(201);
+        JsonNode id = JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("listingId");
+        assertThat(id.isIntegralNumber()).as("등록 응답의 listingId").isTrue();
+        return id.asLong();
+    }
+
+    private static void expectStatus(MvcResult result, int status) {
+        assertThat(result.getResponse().getStatus()).as(result.getRequest().getMethod() + " " + result.getRequest().getRequestURI())
+                .isEqualTo(status);
+    }
+
+    private static void expectNoHousehold(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(MediaType.parseMediaType(response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElseThrow())
+                .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).as("Content-Type이 application/problem+json").isTrue();
+        assertThat(JSON.readTree(response.body())).isEqualTo(JSON.readTree(ResponseOrderSecurityTest.NO_HOUSEHOLD));
+    }
+
+    private List<Long> listingRows(long householdId) {
+        return jdbc.sql("select id from listing where household_id = :h order by id").param("h", householdId).query(Long.class).list();
+    }
+
+    private long complexOf(long listingId) {
+        return jdbc.sql("select complex_id from listing where id = :id").param("id", listingId).query(Long.class).single();
+    }
+
+    private long priceCount(long listingId) {
+        return jdbc.sql("select count(*) from asking_price where listing_id = :id").param("id", listingId).query(Long.class).single();
+    }
+
+    private long householdCount(long householdId) {
+        return jdbc.sql("select count(*) from household where id = :h").param("h", householdId).query(Long.class).single();
     }
 
     /** 잠금을 잡은 트랜잭션에서 가구의 자식 행부터 가구 행까지 지운다(research R7의 가구 삭제 순서). */

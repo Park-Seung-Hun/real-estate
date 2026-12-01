@@ -2,11 +2,14 @@ package estate.listing.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +44,7 @@ import estate.support.SessionRows;
  * B3 응답 순서(FR-023, research R3). 오류 본문은 계약 예시와 키까지 같고, MockMvc와 실제 서버(RANDOM_PORT)가 같은 본문이다.
  * T017(US1 몫): 관심 단지 목록과 단지 추가 시트의 단지 목록. 로그인 없음 401, 가구 없음 403 NO_HOUSEHOLD(US1-12).
  * T027(US2 몫): 단지 상세, 실거래 목록, 관심 단지 추가와 빼기의 없는 단지 404(US2-13)와 그보다 먼저인 401, 403.
+ * T039(US3 몫): 매물 등록은 본문이 틀려도 로그인 없음 401, 가구 없음 403 NO_HOUSEHOLD가 먼저이고 그다음 400이다.
  * 오류가 경로 전체를 막아서 나온 것이 아님을 보려고, 같은 경로가 로그인하고 가구가 있으면 200인 짝을 함께 확인한다.
  */
 @LoginIntegrationTest
@@ -314,6 +318,117 @@ class ResponseOrderSecurityTest {
             assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("%s의 MockMvc 본문과 같다", query)
                     .isEqualTo(body);
         }
+    }
+
+    static final String LISTINGS = "/api/v1/household/listings";
+
+    /** T039 매물 등록 본문. 호가 확인 날짜는 한국 시간 어제다. */
+    private static String listingBody(long complex, String dong, String askingPrice) {
+        return """
+                {"complexId": %d, "dong": %s, "exclusiveArea": 84.97, "address": "예시동 123-4", "askingPrice": %s,
+                 "priceSource": "직방", "checkedOn": "%s"}""".formatted(complex, dong, askingPrice,
+                LocalDate.now(ZoneId.of("Asia/Seoul")).minusDays(1));
+    }
+
+    /** T039 가구가 있으면 400이 되는 등록 본문과 그 pointer. complexId는 있는 단지다. */
+    private static List<String[]> invalidListingBodies(long complex) {
+        String valid = listingBody(complex, "\"검증동\"", "92000");
+        return List.of(
+                new String[] {listingBody(complex, "\"" + "가".repeat(21) + "\"", "92000"), "#/dong"},
+                new String[] {listingBody(complex, "\"검증동\"", "\"92000\""), "#/askingPrice"},
+                new String[] {valid.substring(0, valid.length() - 1) + ", \"memo\": 1}", "#"},
+                new String[] {valid.substring(0, valid.length() - 1), "#"},
+                new String[] {"", "#"});
+    }
+
+    private static MockHttpServletRequestBuilder registerListing(String body) {
+        return https(post(LISTINGS)).header(HttpHeaders.ORIGIN, ORIGIN).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private HttpRequest.Builder realRegisterListing(String body) {
+        return HttpRequest.newBuilder(server.url(LISTINGS)).POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .header("Origin", ORIGIN).header("Content-Type", MediaType.APPLICATION_JSON_VALUE);
+    }
+
+    @Test
+    @DisplayName("T039 B3 FR-023: 틀린 본문의 매물 등록은 로그인 없으면 401 UNAUTHENTICATED, 가구가 없으면 403 NO_HOUSEHOLD이고, 가구를 만든 뒤에야 400 VALIDATION_FAILED이며 올바른 본문은 201(MockMvc)")
+    void listingRegisterOrderOnMockMvc() throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        Person person = households.newPerson();
+        List<String[]> invalid = invalidListingBodies(complex);
+
+        for (String[] c : invalid) {
+            expectExactProblem(mvc.perform(registerListing(c[0])).andReturn(), 401, UNAUTHENTICATED);
+            expectExactProblem(mvc.perform(registerListing(c[0]).cookie(person.cookie())).andReturn(), 403, NO_HOUSEHOLD);
+        }
+        assertThat(listingRows()).isEqualTo(List.of(0L, 0L, 0L));
+
+        households.createHousehold(person);
+        for (String[] c : invalid) {
+            MvcResult result = mvc.perform(registerListing(c[0]).cookie(person.cookie())).andReturn();
+            expectValidationPointer(result.getResponse().getStatus(), result.getResponse().getContentType(),
+                    result.getResponse().getContentAsString(StandardCharsets.UTF_8), c[1]);
+        }
+        assertThat(listingRows()).isEqualTo(List.of(0L, 0L, 0L));
+
+        // 짝: 올바른 본문은 201이다(위 400이 경로 전체를 막은 것이 아니다)
+        assertThat(mvc.perform(registerListing(listingBody(complex, "\"검증동\"", "92000")).cookie(person.cookie())).andReturn()
+                .getResponse().getStatus()).isEqualTo(201);
+        assertThat(listingRows()).isEqualTo(List.of(1L, 1L, 1L));
+    }
+
+    @Test
+    @DisplayName("T039 B3 FR-023 실서버: 틀린 본문의 매물 등록은 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD로 계약 예시, MockMvc 본문과 같고, 가구를 만든 뒤에야 400이며 MockMvc 본문과 같고 올바른 본문은 201")
+    void listingRegisterOrderOnRealServer() throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        String session = server.login();
+        String cookie = LoginClient.SESSION_COOKIE + "=" + session;
+        Cookie mockCookie = new Cookie(LoginClient.SESSION_COOKIE, session);
+        List<String[]> invalid = invalidListingBodies(complex);
+
+        for (String[] c : invalid) {
+            JsonNode real = expectExactProblem(server.send(realRegisterListing(c[0])), 401, UNAUTHENTICATED);
+            MvcResult mock = mvc.perform(registerListing(c[0])).andReturn();
+            assertThat(mock.getResponse().getStatus()).isEqualTo(401);
+            assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("MockMvc 본문과 같다").isEqualTo(real);
+
+            real = expectExactProblem(server.send(realRegisterListing(c[0]).header("Cookie", cookie)), 403, NO_HOUSEHOLD);
+            mock = mvc.perform(registerListing(c[0]).cookie(mockCookie)).andReturn();
+            assertThat(mock.getResponse().getStatus()).isEqualTo(403);
+            assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("MockMvc 본문과 같다").isEqualTo(real);
+        }
+        assertThat(listingRows()).isEqualTo(List.of(0L, 0L, 0L));
+
+        assertThat(create(session).statusCode()).isEqualTo(201);
+        for (String[] c : invalid) {
+            HttpResponse<String> real = server.send(realRegisterListing(c[0]).header("Cookie", cookie));
+            expectValidationPointer(real.statusCode(), real.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(null), real.body(), c[1]);
+            MvcResult mock = mvc.perform(registerListing(c[0]).cookie(mockCookie)).andReturn();
+            assertThat(mock.getResponse().getStatus()).isEqualTo(400);
+            assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("MockMvc 본문과 같다")
+                    .isEqualTo(JSON.readTree(real.body()));
+        }
+        assertThat(listingRows()).isEqualTo(List.of(0L, 0L, 0L));
+
+        assertThat(server.send(realRegisterListing(listingBody(complex, "\"검증동\"", "92000")).header("Cookie", cookie)).statusCode())
+                .isEqualTo(201);
+        assertThat(listingRows()).isEqualTo(List.of(1L, 1L, 1L));
+    }
+
+    /** 400 problem+json, code VALIDATION_FAILED, 오류 하나와 그 pointer. 문구는 T035가 본다. */
+    private static void expectValidationPointer(int status, String contentType, String body, String pointer) {
+        assertThat(status).as(pointer).isEqualTo(400);
+        assertThat(contentType).isNotNull();
+        assertThat(MediaType.parseMediaType(contentType).isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).isTrue();
+        JsonNode problem = JSON.readTree(body);
+        assertThat(problem.path("code").asString()).isEqualTo("VALIDATION_FAILED");
+        assertThat(problem.path("errors")).hasSize(1);
+        assertThat(problem.path("errors").get(0).path("pointer").asString()).isEqualTo(pointer);
+    }
+
+    private List<Long> listingRows() {
+        return List.of("listing", "asking_price", "interest_complex").stream()
+                .map(table -> jdbc.sql("select count(*) from " + table).query(Long.class).single()).toList();
     }
 
     private long interestRows(long householdId) {
