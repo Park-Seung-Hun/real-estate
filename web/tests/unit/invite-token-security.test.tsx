@@ -31,7 +31,7 @@
  *    주소에 밀린 동작이 없음"
  *    -> "US4-3, FR-022, 결정 기록 0013: 가구 삭제 재인증에서 /household/delete로 돌아와도 ..."
  *    공개 표면: owner 가족 초대 화면의 "가구 삭제" 버튼은 요청 없이 /household/delete 확인 화면으로 간다. 확인 화면은 안내
- *    "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대가 삭제되며 되돌릴 수 없습니다."와 "가구 삭제", "취소" 버튼을 보인다.
+ *    "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다."와 "가구 삭제", "취소" 버튼을 보인다.
  *    "가구 삭제"는 본문 없는 DELETE /api/v1/household 하나를 보내고, 401 REAUTH_REQUIRED면 확인 화면에 머물며 안내
  *    "가구를 삭제하려면 구글 계정을 한 번 더 확인해야 합니다."와 href가 정확히
  *    /oauth2/authorization/google?purpose=reauth&returnTo=/household/delete 인 "구글 계정 확인" 링크가 보인다.
@@ -765,7 +765,7 @@ describe('구성원 제거 재인증 뒤 (FR-022, 결정 기록 0013, R14)', () 
 
 describe('가구 삭제 재인증 뒤 (US4-3, FR-022, 결정 기록 0013, R14)', () => {
   const DELETE_HOUSEHOLD = '가구 삭제'
-  const CONFIRM_NOTICE = '가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대가 삭제되며 되돌릴 수 없습니다.'
+  const CONFIRM_NOTICE = '가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.'
   const DELETE_REAUTH_NOTICE = '가구를 삭제하려면 구글 계정을 한 번 더 확인해야 합니다.'
   const REAUTH_HREF = '/oauth2/authorization/google?purpose=reauth&returnTo=/household/delete'
   /** 밀린 동작의 이름이나 표시. 저장소, 쿠키, history.state의 usr, 링크(재인증 링크 밖), 콘솔에서 찾는다. */

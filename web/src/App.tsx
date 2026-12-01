@@ -14,6 +14,8 @@ import type { Member } from './api/client'
 import { ComplexDetailPage } from './pages/ComplexDetailPage'
 import { DeleteHouseholdPage } from './pages/DeleteHouseholdPage'
 import { LeaveHouseholdPage } from './pages/LeaveHouseholdPage'
+import { ListingDetailPage } from './pages/ListingDetailPage'
+import { ListingFormPage } from './pages/ListingFormPage'
 import { LoginFailedPage } from './pages/LoginFailedPage'
 import { FamilyPage } from './pages/FamilyPage'
 import { InterestListPage } from './pages/InterestListPage'
@@ -51,6 +53,23 @@ export function App() {
 function ComplexDetailRoute(props: Omit<Parameters<typeof ComplexDetailPage>[0], 'complexId'>) {
   const { complexId } = useParams()
   return <ComplexDetailPage key={complexId} complexId={Number(complexId)} {...props} />
+}
+
+function ListingFormRoute(props: Omit<Parameters<typeof ListingFormPage>[0], 'complexId'>) {
+  const { complexId } = useParams()
+  return <ListingFormPage key={complexId} complexId={Number(complexId)} {...props} />
+}
+
+function ListingDetailRoute(props: Omit<Parameters<typeof ListingDetailPage>[0], 'complexId' | 'listingId'>) {
+  const { complexId, listingId } = useParams()
+  return (
+    <ListingDetailPage
+      key={`${complexId}/${listingId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      {...props}
+    />
+  )
 }
 
 function Shell() {
@@ -257,6 +276,26 @@ function Shell() {
           element={
             session === 'household' ? (
               <ComplexDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/new"
+          element={
+            session === 'household' ? (
+              <ListingFormRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId"
+          element={
+            session === 'household' ? (
+              <ListingDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
             ) : (
               home
             )

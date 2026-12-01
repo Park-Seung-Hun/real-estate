@@ -81,8 +81,11 @@ body {
   font: inherit;
 }
 
-.select {
+.select,
+.input {
+  display: block;
   width: 100%;
+  min-width: 0;
   min-height: 44px;
   margin: 4px 0 12px;
   font: inherit;
