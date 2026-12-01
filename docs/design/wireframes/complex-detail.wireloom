@@ -9,9 +9,7 @@ window:
   col 360:
     section "실거래 추이":
       text "면적" muted
-      segmented:
-        segment "59.98m2" selected
-        segment "84.97m2"
+      combo "면적" value="59.98m2" options="59.98m2, 84.97m2"
       chart
       text "가로축 계약월, 세로축 거래 금액" muted
     section "최근 실거래":
@@ -19,6 +17,7 @@ window:
       kv "2026-09-05  12층  59.98" "68,000"
       kv "2026-08-30  5층  59.98" "66,500 (해제)"
       kv "2026-08-02  9층  59.98" "67,000"
+      button "더 보기"
     section "등록한 매물":
       slot "101동 1203호  84.97m2" chevron:
         text "검토 중" muted

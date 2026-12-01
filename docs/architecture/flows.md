@@ -461,12 +461,17 @@ sequenceDiagram
   Note over api: 권한 확인 1~3단계, listing:write
   api->>listing: 매물 삭제
   listing->>db: 트랜잭션 시작, 4단계 조건을 넣어 매물 행 SELECT ... FOR UPDATE
+  listing->>db: 그 매물의 단지가 가구의 관심 단지인지
   listing->>db: 요청한 사람이 작성하지 않은 임장 기록이 있는지(author_id가 빈 기록 포함)
-  alt 있음
+  alt 관심 단지에서 뺀 단지의 매물
+    listing->>db: 롤백
+    listing-->>api: 거절
+    api-->>web: 409
+  else 관심 단지이고 그런 기록이 있음
     listing->>db: 롤백
     listing-->>api: 거절
     api-->>web: 거절 문구
-  else 없음
+  else 관심 단지이고 그런 기록이 없음
     listing->>notiSet: 그 매물의 방문 알림 발송 기록 삭제
     notiSet->>db: notification_delivery 삭제
     listing->>db: 호가 이력, 체크 결과, 사진 행, 임장 기록, 매물 삭제, 커밋
@@ -479,7 +484,7 @@ sequenceDiagram
 
 - 그 매물에 요청한 사람이 작성하지 않은 임장 기록(작성자가 나가 `author_id`가 빈 기록 포함)이 있으면 매물 삭제를 거절하고 "다른 구성원의 기록이 있어 지울 수 없습니다"를 보입니다. 매물 상태를 바꾸라는 안내는 넣지 않습니다. 상태 코드와 오류 코드는 기능 명세에서 정합니다.
 - 관심 단지와 매물은 사진 파일 저장소 어댑터를 직접 호출하지 않고, 커밋 뒤 임장 기록 컴포넌트에 삭제한 사진 행의 오브젝트 키를 넘겨 파일을 삭제하게 합니다. 사진 파일 삭제는 임장 기록이 맡습니다.
-- 기록이 없거나 요청한 사람의 기록만 있는 매물은 삭제합니다. 남의 기록이 있는지는 매물 행을 잠근 뒤 확인하므로, 확인과 삭제 사이에 다른 구성원이 그 매물에 새 기록을 저장하지 못합니다.
+- 관심 단지의 매물 가운데 기록이 없거나 요청한 사람의 기록만 있는 매물은 삭제합니다. 남의 기록이 있는지는 매물 행을 잠근 뒤 확인하므로, 확인과 삭제 사이에 다른 구성원이 그 매물에 새 기록을 저장하지 못합니다.
 
 ### 사진 파일 정리
 
@@ -532,6 +537,7 @@ sequenceDiagram
   participant api as 화면 API
   participant complexQ as 단지 조회
   participant listing as 관심 단지와 매물
+  participant house as 가구와 구성원과 초대
   participant crypto as 개인정보 암호화
   participant db as 데이터베이스(PostgreSQL)
 
@@ -546,9 +552,21 @@ sequenceDiagram
   api-->>web: 관심 단지가 아닌 단지 목록(화면 API가 합침)
   web->>api: 단지 상세에서 임장 후보로 추가(interest_complex:write)
   api->>listing: 관심 단지 추가
-  listing->>db: interest_complex 행 만들기(added_at 지금)
+  listing->>house: 트랜잭션 시작, 가구 행 공유 잠금
+  house->>db: 세션 가구의 household 행 SELECT ... FOR KEY SHARE
+  Note over listing,house: 가구가 삭제되었으면 403
+  listing->>complexQ: 단지가 있는지
+  complexQ->>db: complex 읽기
+  Note over listing,complexQ: 단지가 없으면 404
+  listing->>db: interest_complex 행 만들기(added_at 지금), 커밋
   web->>api: 매물 등록(listing:write)
   api->>listing: 매물 등록
+  listing->>house: 트랜잭션 시작, 가구 행 공유 잠금
+  house->>db: 세션 가구의 household 행 SELECT ... FOR KEY SHARE
+  Note over listing,house: 가구가 삭제되었으면 403
+  listing->>complexQ: 단지가 있는지
+  complexQ->>db: complex 읽기
+  Note over listing,complexQ: 단지가 없으면 404
   listing->>crypto: 주소, 동, 호 암호화
   listing->>db: listing(상태 검토 중)과 첫 asking_price 저장, 관심 단지가 아니면 interest_complex 행도, 커밋
   listing-->>api: 등록한 매물
