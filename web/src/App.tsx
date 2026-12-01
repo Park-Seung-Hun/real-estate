@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Route, Routes, useNavigate } from 'react-router'
+import { BrowserRouter, Route, Routes, useNavigate, useParams } from 'react-router'
 import {
   createHousehold,
   getHousehold,
@@ -11,6 +11,7 @@ import {
   logout,
 } from './api/client'
 import type { Member } from './api/client'
+import { ComplexDetailPage } from './pages/ComplexDetailPage'
 import { DeleteHouseholdPage } from './pages/DeleteHouseholdPage'
 import { LeaveHouseholdPage } from './pages/LeaveHouseholdPage'
 import { LoginFailedPage } from './pages/LoginFailedPage'
@@ -44,6 +45,12 @@ export function App() {
       <Shell />
     </BrowserRouter>
   )
+}
+
+// 주소의 단지 번호가 바뀌면 key가 바뀌어 화면 상태가 새로 시작한다.
+function ComplexDetailRoute(props: Omit<Parameters<typeof ComplexDetailPage>[0], 'complexId'>) {
+  const { complexId } = useParams()
+  return <ComplexDetailPage key={complexId} complexId={Number(complexId)} {...props} />
 }
 
 function Shell() {
@@ -240,6 +247,16 @@ function Shell() {
                 onDeleted={goHome}
                 onUnauthenticated={onUnauthenticated}
               />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId"
+          element={
+            session === 'household' ? (
+              <ComplexDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
             ) : (
               home
             )
