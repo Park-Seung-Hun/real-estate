@@ -5,6 +5,7 @@ import static estate.support.ProblemExpectations.expectUnauthenticated;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,6 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -216,6 +218,20 @@ class MeAccessSecurityTest {
                 .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
 
         assertUnchanged(account.sub(), before);
+    }
+
+    @ParameterizedTest(name = "001/FR-019: 사용자 행이 없는 세션의 {0} /api/v1/me 는 401")
+    @ValueSource(strings = {"GET", "PATCH", "DELETE"})
+    @DisplayName("001/FR-019 001/SC-004 001/US3-4: 로그인 상태는 남았는데 사용자 행이 없으면 /api/v1/me 요청은 401 UNAUTHENTICATED")
+    void sessionWithoutUserRowIs401(String method) throws Exception {
+        GoogleAccount account = account("no-row");
+        Cookie cookie = login.login(account).requireSessionCookie();
+        assertThat(jdbc.sql("delete from \"user\" where provider = 'google' and provider_subject = :sub")
+                .param("sub", account.sub()).update()).isEqualTo(1);
+        assertThat(sessions.exists(SessionRows.idOfCookie(cookie.getValue()))).as("세션 행은 남아 있다").isTrue();
+
+        expectUnauthenticated(mvc.perform(https(request(HttpMethod.valueOf(method), "/api/v1/me")).cookie(cookie)
+                .header(HttpHeaders.ORIGIN, ORIGIN).contentType(MediaType.APPLICATION_JSON).content(nameBody("새이름"))));
     }
 
     private void expectExpiredPatchRejected(Duration sinceLogin, Duration sinceLastRequest) throws Exception {

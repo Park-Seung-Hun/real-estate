@@ -88,7 +88,11 @@ def main():
     if missed:
         print("\n검출되지 않은 변이:")
         for m in missed:
-            print(f"  {m.status}  {m.mutated_class}.{m.method}  줄 {m.line}  {m.mutator}")
+            once = "  (실행 테스트 1개)" if m.status == "SURVIVED" and m.tests_run == 1 else ""
+            print(f"  {m.status}  {m.mutated_class}.{m.method}  줄 {m.line}  {m.mutator}{once}")
+        if any(m.status == "SURVIVED" and m.tests_run == 1 for m in missed):
+            print("\n실행 테스트 1개인 생존: 생성자, @Bean 메서드처럼 컨텍스트를 만들 때만 실행되는 코드면 거짓 생존일 수 있습니다."
+                  "\nSpring 테스트 컨텍스트가 캐시돼 그 줄이 처음 띄운 테스트 하나에만 연결되기 때문입니다. 변이를 손으로 적용해 확인하세요")
     if counts["TIMED_OUT"]:
         print("\n시간 초과는 검출로 세어집니다. --timeout을 올려 다시 돌려 보세요")
     print(f"\nmutations={len(mutations)} detected={detected} survived={counts['SURVIVED']} "
