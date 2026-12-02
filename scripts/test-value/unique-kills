@@ -8,7 +8,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # 저장소에 __pycache__ 가 남지 않게 한다
 from pitlib import ROOT, GradleTimeout, ReportError, read_mutations, report_path, run_gradle, status_counts
 
-FOOTER = ("PIT는 어노테이션, 설정, 필터 배선을 변이하지 않아 보안 배선 테스트는 0으로 나올 수 있습니다. "
+FOOTER = ("PIT는 어노테이션과 설정 값은 변이하지 않고 설정 클래스의 본문만 변이해서, 보안 배선을 확인하는 테스트는 고유 검출 0으로 나올 수 있습니다. "
           "고유 검출 0은 지우거나 합칠 근거가 아닙니다.")
 
 
