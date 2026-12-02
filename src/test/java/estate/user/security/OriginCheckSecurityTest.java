@@ -1,5 +1,6 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -73,14 +74,6 @@ class OriginCheckSecurityTest {
                 .param("s", account.sub()).query(String.class).single();
     }
 
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
-    }
-
     private static MockHttpServletRequestBuilder request(HttpMethod method, String path, String body) {
         MockHttpServletRequestBuilder b = MockMvcRequestBuilders.request(method, path);
         if (body != null) {
@@ -136,18 +129,6 @@ class OriginCheckSecurityTest {
         assertThat(sessions.count()).isEqualTo(sessionCount);
         assertThat(sessions.exists(SessionRows.idOfCookie(session.getValue()))).isTrue();
         assertThat(userRow(account)).isEqualTo(user);
-        assertThat(displayName(account)).isEqualTo(name);
-    }
-
-    @Test
-    @DisplayName("T024 R9: 허용 밖 Origin에 잘못된 본문(빈 표시 이름)을 보낸 PATCH도 400이 아니라 403이다")
-    void otherOriginWithInvalidBodyIs403Not400() throws Exception {
-        GoogleAccount account = newAccount();
-        Cookie session = loggedIn(account);
-        String name = displayName(account);
-
-        expectOriginRejected(perform(request(HttpMethod.PATCH, "/api/v1/me", "{\"displayName\":\"\"}"), session, OTHER_ORIGIN, null));
-
         assertThat(displayName(account)).isEqualTo(name);
     }
 

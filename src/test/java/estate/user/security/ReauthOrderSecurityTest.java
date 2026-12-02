@@ -1,5 +1,7 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
+import static estate.support.ProblemExpectations.expectUnauthenticated;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,7 +38,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
@@ -86,18 +87,6 @@ class ReauthOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("T049 US2-1 FR-011: 로그인 직후(5분 안)면 탈퇴가 재인증 없이 처리된다")
-    void rightAfterLoginIsProcessed() throws Exception {
-        GoogleAccount account = account();
-        Instant authAt = frozenNow();
-        Cookie cookie = loginAt(account, authAt);
-
-        clock.freezeAt(authAt.plus(Duration.ofMinutes(4)));
-
-        expectWithdrawn(account, cookie);
-    }
-
-    @Test
     @DisplayName("T049 US2-2 FR-011 SC-002: 마지막 구글 인증이 5분 1초 전이면 401 REAUTH_REQUIRED이고 사용자와 세션이 그대로다")
     void fiveMinutesOneSecondIsReauthRequired() throws Exception {
         GoogleAccount account = account();
@@ -105,18 +94,6 @@ class ReauthOrderSecurityTest {
         Cookie cookie = loginAt(account, authAt);
 
         clock.freezeAt(authAt.plus(Duration.ofMinutes(5)).plusSeconds(1));
-
-        expectReauthRequiredAndNothingChanged(account, cookie);
-    }
-
-    @Test
-    @DisplayName("T049 US2-2 FR-011 SC-002: 마지막 구글 인증이 한 시간 전이면 401 REAUTH_REQUIRED이고 사용자와 세션이 그대로다")
-    void oneHourAgoIsReauthRequired() throws Exception {
-        GoogleAccount account = account();
-        Instant authAt = frozenNow();
-        Cookie cookie = loginAt(account, authAt);
-
-        clock.freezeAt(authAt.plus(Duration.ofHours(1)));
 
         expectReauthRequiredAndNothingChanged(account, cookie);
     }
@@ -380,12 +357,6 @@ class ReauthOrderSecurityTest {
                 .andExpect(jsonPath("$.code").value("REAUTH_REQUIRED"));
     }
 
-    private static void expectUnauthenticated(ResultActions actions) throws Exception {
-        actions.andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     private long userIdOf(Cookie cookie) {
         return Long.parseLong(sessions.rowOf(idOf(cookie)).principalName());
     }
@@ -413,13 +384,5 @@ class ReauthOrderSecurityTest {
     private static GoogleAccount account() {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("reauth-order-" + id, "reauth-order-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

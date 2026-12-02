@@ -1,10 +1,10 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
+import static estate.support.ProblemExpectations.expectUnauthenticated;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
@@ -17,11 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
@@ -113,22 +110,8 @@ class LogoutSessionSecurityTest {
         mvc.perform(https(get("/api/v1/me")).cookie(cookie)).andExpect(status().isOk());
     }
 
-    private static void expectUnauthenticated(ResultActions actions) throws Exception {
-        actions.andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     private static GoogleAccount account() {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("logout-" + id, "logout-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

@@ -1,5 +1,6 @@
 package estate.user;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -22,7 +23,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
@@ -131,13 +131,5 @@ class WithdrawFlowTest {
     private static GoogleAccount account(String tag) {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("withdraw-flow-" + tag + "-" + id, "withdraw-flow-" + tag + "-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

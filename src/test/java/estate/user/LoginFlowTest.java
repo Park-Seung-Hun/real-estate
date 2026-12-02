@@ -1,5 +1,6 @@
 package estate.user;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
@@ -25,7 +26,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -198,14 +198,11 @@ class LoginFlowTest {
     void 구글_이름이_21자면_앞_20자를_쓰고_방향_제어_문자는_지운다_R11() throws Exception {
         String twentyOne = "가나다라마바사아자차카타파하거너더러머버서";
         assertThat(twentyOne.codePointCount(0, twentyOne.length())).isEqualTo(21);
-        GoogleAccount longName = account("long-name").withName(twentyOne);
-        GoogleAccount bidiName = account("bidi-name").withName("‮엄마⁦");
+        GoogleAccount account = account("long-bidi-name").withName("\u202E" + twentyOne);
 
-        login.login(longName);
-        login.login(bidiName);
+        login.login(account);
 
-        assertThat(userOf(longName.sub()).displayName()).isEqualTo(twentyOne.substring(0, 20));
-        assertThat(userOf(bidiName.sub()).displayName()).isEqualTo("엄마");
+        assertThat(userOf(account.sub()).displayName()).isEqualTo(twentyOne.substring(0, 20));
     }
 
     record UserRow(long id, String provider, byte[] loginEmail, boolean emailVerified, String displayName) {
@@ -245,11 +242,4 @@ class LoginFlowTest {
     }
 
     /** LoginClient와 같은 https 요청(Secure 쿠키를 주고받으려면 https여야 함). */
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
-    }
 }

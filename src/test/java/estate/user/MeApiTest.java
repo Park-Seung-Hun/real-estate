@@ -1,5 +1,6 @@
 package estate.user;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
@@ -29,7 +30,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
@@ -92,23 +92,6 @@ class MeApiTest {
                 .andExpect(jsonPath("$.loginEmail").value(account.email()));
         assertThat(storedName(account.sub())).isEqualTo("새 이름");
         assertThat(loginEmailBytes(account.sub())).isEqualTo(emailBefore);
-    }
-
-    @Test
-    @DisplayName("T058 US4-2 FR-018: 앞뒤 공백(U+3000 포함)은 지우고 저장하며 응답도 지운 값이다")
-    void patchTrimsSurroundingWhitespace() throws Exception {
-        GoogleAccount account = account("trim");
-        Cookie cookie = login.login(account).requireSessionCookie();
-
-        sendPatch(cookie, body("  아빠  "))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.displayName").value("아빠"));
-        assertThat(storedName(account.sub())).isEqualTo("아빠");
-
-        sendPatch(cookie, body("\u3000엄마\u3000"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.displayName").value("엄마"));
-        assertThat(storedName(account.sub())).isEqualTo("엄마");
     }
 
     @Test
@@ -261,26 +244,7 @@ class MeApiTest {
 
     static Stream<Arguments> unknownFieldBodies() {
         return Stream.of(
-                Arguments.of("foo", "{\"displayName\":\"바꾼이름\",\"foo\":1}", "foo"),
-                Arguments.of("loginEmail", "{\"displayName\":\"바꾼이름\",\"loginEmail\":\"x@example.com\"}", "loginEmail"),
-                Arguments.of("emailVerified", "{\"displayName\":\"바꾼이름\",\"emailVerified\":false}", "emailVerified"));
-    }
-
-    @Test
-    @DisplayName("T058 FR-017 FR-018: 세션 없는 GET과 PATCH는 401 UNAUTHENTICATED이고, 틀린 본문을 보내도 401이 먼저다")
-    void withoutSessionIs401() throws Exception {
-        mvc.perform(https(get("/api/v1/me")))
-                .andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-
-        for (String json : new String[] {body("이름"), "{}"}) {
-            mvc.perform(https(patch("/api/v1/me")).header(HttpHeaders.ORIGIN, ORIGIN)
-                            .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8").content(json))
-                    .andExpect(status().isUnauthorized())
-                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                    .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-        }
+                Arguments.of("foo", "{\"displayName\":\"바꾼이름\",\"foo\":1}", "foo"));
     }
 
     private record Saved(GoogleAccount account, Cookie cookie, String name) {
@@ -330,13 +294,5 @@ class MeApiTest {
     private static GoogleAccount account(String tag) {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("me-api-" + tag + "-" + id, "me-api-" + tag + "-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

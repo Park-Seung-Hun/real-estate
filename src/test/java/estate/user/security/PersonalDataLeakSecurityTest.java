@@ -1,5 +1,6 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
@@ -275,13 +276,5 @@ class PersonalDataLeakSecurityTest {
 
     private static MockHttpServletRequestBuilder api(MockHttpServletRequestBuilder builder, Cookie session) {
         return https(builder.cookie(session).header(HttpHeaders.ORIGIN, ORIGIN));
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }
