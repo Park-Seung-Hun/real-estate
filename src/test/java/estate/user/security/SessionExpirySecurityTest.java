@@ -58,14 +58,6 @@ class SessionExpirySecurityTest {
     }
 
     @Test
-    @DisplayName("T021 US1-6 FR-008 SC-004: 로그인 31일, 마지막 요청 어제인 세션은 /api/v1/me 401")
-    void absoluteExpiryIs401() throws Exception {
-        Cookie cookie = loggedInShiftedBack(Duration.ofDays(31), Duration.ofDays(1));
-
-        expectUnauthenticated(cookie);
-    }
-
-    @Test
     @DisplayName("T021 US1-6 FR-008 짝: 로그인 29일, 마지막 요청 어제인 세션은 200")
     void beforeAbsoluteExpiryIs200() throws Exception {
         Cookie cookie = loggedInShiftedBack(Duration.ofDays(29), Duration.ofDays(1));
@@ -90,14 +82,6 @@ class SessionExpirySecurityTest {
     }
 
     @Test
-    @DisplayName("T021 US1-6 FR-008 SC-004: 로그인 10일, 마지막 요청 8일 전인 세션은 /api/v1/me 401")
-    void idleExpiryIs401() throws Exception {
-        Cookie cookie = loggedInShiftedBack(Duration.ofDays(10), Duration.ofDays(8));
-
-        expectUnauthenticated(cookie);
-    }
-
-    @Test
     @DisplayName("T021 US1-6 FR-008 짝: 로그인 10일, 마지막 요청 6일 전인 세션은 200")
     void beforeIdleExpiryIs200() throws Exception {
         Cookie cookie = loggedInShiftedBack(Duration.ofDays(10), Duration.ofDays(6));
@@ -106,7 +90,7 @@ class SessionExpirySecurityTest {
     }
 
     @Test
-    @DisplayName("T021 FR-008 research R8: 절대 만료(31일, 어제) 쿠키의 /api/v1/me 401 응답은 세션 쿠키를 지운다")
+    @DisplayName("T021 US1-6 FR-008 SC-004 research R8: 절대 만료(31일, 어제) 쿠키의 /api/v1/me 401 응답은 세션 쿠키를 지운다")
     void absoluteExpiry401DeletesCookie() throws Exception {
         Cookie cookie = loggedInShiftedBack(Duration.ofDays(31), Duration.ofDays(1));
 
@@ -114,7 +98,7 @@ class SessionExpirySecurityTest {
     }
 
     @Test
-    @DisplayName("T021 FR-008 research R3: 유휴 만료(10일, 8일 전) 쿠키의 /api/v1/me 401 응답은 세션 쿠키를 지운다")
+    @DisplayName("T021 US1-6 FR-008 SC-004 research R3: 유휴 만료(10일, 8일 전) 쿠키의 /api/v1/me 401 응답은 세션 쿠키를 지운다")
     void idleExpiry401DeletesCookie() throws Exception {
         Cookie cookie = loggedInShiftedBack(Duration.ofDays(10), Duration.ofDays(8));
 
