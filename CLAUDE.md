@@ -34,7 +34,7 @@
 - 기능은 SpecKit으로 spec, plan, tasks를 만든다. 순서는 `/speckit-specify`, 필요하면 `/speckit-clarify`, `/speckit-plan`, `/speckit-tasks`이고, 마지막에 `/speckit-analyze`로 세 문서를 점검한다.
 - SpecKit 명령은 실행 전에 넘길 프롬프트 전문을 사용자에게 보여 주고 승인받는다.
 - 구현에는 `/speckit-implement`를 사용하지 않는다. 구현 전에 `specs/NNN-이름/checklists/`의 미완료 항목을 확인하고, tasks.md 순서대로 단계마다 검토를 거쳐 구현하며, 끝낸 작업은 tasks.md에 `[X]`로 표시한다. 코드가 처음 들어가는 기능은 무시 파일(`.gitignore` 등)도 확인한다. 기능을 마치기 전에 전체 테스트를 통과시키고, 기능 브랜치 전체를 spec, plan, tasks와 대조하는 최종 리뷰를 한다.
-- 기능을 마치기 전에 같은 브랜치에서 테스트 정리 단계를 거친다. 규칙은 [테스트 작성 규칙](docs/test-policy.md)을 따른다.
+- 기능을 마치기 전에 같은 브랜치에서 테스트 정리 단계를 거친다. 규칙은 [테스트 작성 규칙](docs/test-policy.md)을 따른다. 측정 명령과 절차는 `test-value` 스킬(`.claude/skills/test-value/SKILL.md`)을 참조한다.
 - `/speckit-plan`과 `/speckit-tasks`에 넘길 프롬프트에는 [테스트 작성 규칙](docs/test-policy.md)을 따르라는 문장을 입력한다(plan은 테스트 계층 배분 표, tasks는 테스트 작업의 계층과 대상 파일 표기).
 - SpecKit이 설치한 파일(`.specify/` 아래 템플릿, 스크립트, 워크플로, `.claude/skills/speckit-*`)은 고치지 않는다. constitution은 `/speckit-constitution`으로만 고친다. 프로젝트 규칙은 `docs/`와 이 문서에 둔다(2026-12-02 사용자 결정).
 - spec, plan, tasks 없이 하는 작업은 출시한 버전의 버그 수정(`hotfix/*`), 설정과 도구(`chore/*`), 문서(`docs/*`)뿐이다.
