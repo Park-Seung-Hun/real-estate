@@ -35,6 +35,7 @@ class Mutation:
     succeeding: frozenset  # 변이 후에도 통과한 테스트 클래스 FQN
     matrix: bool = True  # False면 행렬을 끈 실행의 항목이다(검출했는데 killingTests 대신 killingTest 하나만 있음)
     key: tuple = ()  # 같은 변이를 보고서 사이에서 알아보는 식별 키 (compare가 쓴다)
+    tests_run: int = 0  # 이 변이를 확인하려고 PIT가 실행한 테스트 수
 
 
 def _test_classes(text):
@@ -68,6 +69,7 @@ def read_mutations(path):
         mutations.append(Mutation(
             status=m.get("status", ""),
             detected=m.get("detected") == "true",
+            tests_run=int(m.get("numberOfTestsRun") or 0),
             mutated_class=m.findtext("mutatedClass", ""),
             method=m.findtext("mutatedMethod", ""),
             line=int(m.findtext("lineNumber") or 0),
