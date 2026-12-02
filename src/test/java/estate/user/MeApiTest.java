@@ -61,6 +61,19 @@ class MeApiTest {
     }
 
     @Test
+    @DisplayName("T058 US4-1 FR-017: 로그인 뒤 GET은 200이고 displayName, loginEmail, emailVerified가 구글 계정의 값과 같다")
+    void getReturnsThreeFields() throws Exception {
+        GoogleAccount account = account("get").withName("엄마");
+        Cookie cookie = login.login(account).requireSessionCookie();
+
+        mvc.perform(https(get("/api/v1/me")).cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("엄마"))
+                .andExpect(jsonPath("$.loginEmail").value(account.email()))
+                .andExpect(jsonPath("$.emailVerified").value(true));
+    }
+
+    @Test
     @DisplayName("T058 US4-2 FR-018: PATCH로 새 이름을 보내면 200이고 응답과 이어진 GET이 새 이름이며 이메일은 그대로다")
     void patchSavesNewName() throws Exception {
         GoogleAccount account = account("patch");
