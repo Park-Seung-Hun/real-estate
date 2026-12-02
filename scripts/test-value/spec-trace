@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""테스트 @DisplayName의 명세 ID(FR, SC, US 시나리오)를 현재 spec.md와 대조한다.
+
+사용법: spec-trace [--feature 001|002|003] [--tests-dir src/test/java/estate]
+종료 코드: 0 정상(명세에 없는 ID가 있어도 0), 1 명세나 테스트 폴더를 못 읽음, 2 사용법 오류.
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SPECS = {"001": "001-login", "002": "002-household-sharing", "003": "003-trade-collection"}
+PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003"}
+TEST_ANN = {"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"}
+LIMITS = (
+    "한계: 어노테이션은 같은 줄이 아니어도 괄호 짝으로 읽지만, 메서드에 붙은 어노테이션 묶음(어노테이션 사이에 "
+    "다른 코드가 없는 연속 구간)으로만 짝짓는다. @DisplayName 인자가 따옴표 문자열과 +가 아니면(텍스트 블록, 상수 "
+    "참조) 읽지 못한 것으로 세고, 클래스 DisplayName의 ID는 메서드의 ID 없음 판정에 쓰지 않는다. "
+    "시나리오 번호 목록은 '### User Story N' 아래 '**Acceptance Scenarios**:' 뒤의 줄머리 'M. '로 읽고, "
+    "스토리 단위 US2 같은 언급은 그 스토리의 시나리오를 덮은 것으로 치지 않는다. "
+    "spec_ids는 FR, SC, 시나리오의 합이다(스토리 제목 제외)."
+)
+
+TOKEN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"""(?:\\.|.)*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S
+)
+ANNOT = re.compile(r"@(?!interface\b)([\w.]+)")
+STRING = r'"((?:\\.|[^"\\])*)"'
+DISPLAY_ARG = re.compile(r'(?:value\s*=\s*)?"(?:\\.|[^"\\])*"(?:\s*\+\s*"(?:\\.|[^"\\])*")*', re.S)
+ID_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?:(\d{3})/)?(?:(FR|SC)-(\d+)|US(\d+)-(\d+)|US(\d+)(?![0-9]|-\d))(?![0-9A-Za-z])"
+)
+
+
+class Fail(Exception):
+    pass
+
+
+def blank(s):
+    return re.sub(r"[^\n]", " ", s)
+
+
+def strip_source(src):
+    """같은 길이의 두 문자열: 주석만 지운 것, 주석과 문자열 내용을 모두 지운 것."""
+    def no_comment(m):
+        t = m.group(0)
+        return blank(t) if t.startswith(("//", "/*")) else t
+
+    def no_string(m):
+        t = m.group(0)
+        if t.startswith(("//", "/*")):
+            return blank(t)
+        q = 3 if t.startswith('"""') else 1
+        return t[:q] + blank(t[q:-q]) + t[-q:]
+
+    return TOKEN.sub(no_comment, src), TOKEN.sub(no_string, src)
+
+
+def match_close(bl, i):
+    depth = 0
+    for j in range(i, len(bl)):
+        if bl[j] == "(":
+            depth += 1
+        elif bl[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(bl) - 1
+
+
+def rid(kind, a, b=None):
+    if kind in ("FR", "SC"):
+        return f"{kind}-{int(a):03d}"
+    return f"US{int(a)}" if b is None else f"US{int(a)}-{int(b)}"
+
+
+# ---------- spec.md ----------
+
+def parse_spec(path):
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as e:
+        raise Fail(f"명세 파일을 읽지 못함: {path}: {e}")
+    d = {"FR": {}, "SC": {}, "SCEN": {}, "STORY": {}}
+    story, in_acc = None, False
+    for ln in lines:
+        m = re.match(r"\s*[-*]\s+\*\*(FR|SC)-(\d+)\*\*\s*:?\s*(.*)", ln)
+        if m:
+            d[m.group(1)].setdefault(rid(m.group(1), m.group(2)), m.group(3).strip())
+            continue
+        if re.match(r"#{1,6}\s", ln):
+            m = re.match(r"###\s+User Story\s+(\d+)\b\s*-?\s*(.*)", ln)
+            story, in_acc = (int(m.group(1)), False) if m else (None, False)
+            if m:
+                d["STORY"][rid("US", story)] = m.group(2).strip()
+            continue
+        if story is not None and "**Acceptance Scenarios**" in ln:
+            in_acc = True
+            continue
+        if story is not None and in_acc:
+            m = re.match(r"\s*(\d+)\.\s+(.*)", ln)
+            if m:
+                d["SCEN"].setdefault(rid("US", story, m.group(1)), m.group(2).replace("**", "").strip())
+    return d
+
+
+# ---------- 테스트 소스 ----------
+
+def read_display(arg):
+    if not DISPLAY_ARG.fullmatch(arg.strip()):
+        return None
+    s = "".join(re.findall(STRING, arg, re.S))
+    return re.sub(r"\\(.)", lambda m: {"n": " ", "t": " "}.get(m.group(1), m.group(1)), s)
+
+
+def parse_test_file(src):
+    """(DisplayName 목록 [(줄, 문자열)], 읽지 못한 수, [메서드마다 DisplayName 문자열 또는 None])."""
+    nc, bl = strip_source(src)
+    anns, pos = [], 0
+    while True:
+        m = ANNOT.search(bl, pos)
+        if not m:
+            break
+        end, k = m.end(), m.end()
+        while k < len(bl) and bl[k].isspace():
+            k += 1
+        arg = ""
+        if k < len(bl) and bl[k] == "(":
+            close = match_close(bl, k)
+            arg, end = nc[k + 1 : close], close + 1
+        anns.append((m.start(), end, m.group(1).split(".")[-1], arg))
+        pos = end
+    blocks = []
+    for a in anns:
+        if blocks and not bl[blocks[-1][-1][1] : a[0]].strip():
+            blocks[-1].append(a)
+        else:
+            blocks.append([a])
+    displays, unreadable, methods = [], 0, []
+    for blk in blocks:
+        mine = None
+        for start, _, name, arg in blk:
+            if name == "DisplayName":
+                text = read_display(arg)
+                if text is None:
+                    unreadable += 1
+                else:
+                    displays.append((nc.count("\n", 0, start) + 1, text))
+                    mine = text
+        if any(a[2] in TEST_ANN for a in blk):
+            methods.append(mine)
+    return displays, unreadable, methods
+
+
+def refs_of(text):
+    out = []
+    for m in ID_RE.finditer(text):
+        prefix = m.group(1)
+        if m.group(2):
+            out.append((prefix, rid(m.group(2), m.group(3))))
+        elif m.group(4):
+            out.append((prefix, rid("US", m.group(4), m.group(5))))
+        else:
+            out.append((prefix, rid("US", m.group(6))))
+    return out
+
+
+def defined(spec, ident):
+    if ident.startswith(("FR", "SC")):
+        return ident in spec[ident[:2]]
+    return ident in spec["SCEN"] if "-" in ident else ident in spec["STORY"]
+
+
+def label(prefix, ident):
+    return f"{prefix}/{ident}" if prefix else ident
+
+
+def sort_key(ident):
+    return [int(x) for x in re.findall(r"\d+", ident)]
+
+
+# ---------- 본문 ----------
+
+def run(features, tests_dir):
+    specs = {f: parse_spec(ROOT / "specs" / name / "spec.md") for f, name in SPECS.items()}
+    if not tests_dir.is_dir():
+        raise Fail(f"테스트 폴더를 읽지 못함: {tests_dir}")
+    files = []  # (top, 표시 경로, displays, unreadable, methods)
+    for p in sorted(tests_dir.rglob("*.java")):
+        rel = p.relative_to(tests_dir)
+        top = rel.parts[0] if len(rel.parts) > 1 else "(루트)"
+        try:
+            shown = str(p.relative_to(ROOT))
+        except ValueError:
+            shown = str(p)
+        try:
+            disp, unread, meth = parse_test_file(p.read_text(encoding="utf-8"))
+        except OSError as e:
+            raise Fail(f"테스트 파일을 읽지 못함: {p}: {e}")
+        files.append((top, shown, disp, unread, meth))
+
+    summary = []
+    for f in features:
+        spec = specs[f]
+        own = [x for x in files if PACKAGE_FEATURE.get(x[0]) == f]
+        print(f"\n================ 기능 {f} ({SPECS[f]}) ================")
+        n_scen, n_fr, n_sc = len(spec["SCEN"]), len(spec["FR"]), len(spec["SC"])
+        print(f"명세 ID: FR {n_fr}, SC {n_sc}, 시나리오 {n_scen} (사용자 스토리 {len(spec['STORY'])}개)")
+
+        # 이 기능 명세를 가리킨 ID. 접두사가 있으면 접두사의 기능, 없으면 패키지의 기능.
+        hit = set()
+        for g in files:
+            if PACKAGE_FEATURE.get(g[0]) is None:
+                continue
+            for _, text in g[2]:
+                for prefix, ident in refs_of(text):
+                    if (prefix or PACKAGE_FEATURE[g[0]]) == f:
+                        hit.add(ident)
+        ok = {i for i in hit if defined(spec, i)}
+        print(
+            f"테스트가 가리킨 서로 다른 ID: {len(hit)} (명세에 정의됨 {len(ok)}, 명세에 없음 {len(hit) - len(ok)})"
+            f" / 덮인 요구사항: FR {sum(i in ok for i in spec['FR'])}/{n_fr},"
+            f" SC {sum(i in ok for i in spec['SC'])}/{n_sc}, 시나리오 {sum(i in ok for i in spec['SCEN'])}/{n_scen}"
+        )
+
+        print("\n[명세에 없는 ID를 가리키는 테스트] (DisplayName 단위)")
+        dangling = 0
+        for _, shown, disp, _, _ in own:
+            for line, text in disp:
+                miss = []
+                for prefix, ident in refs_of(text):
+                    target = specs.get(prefix or f)
+                    if target is None or not defined(target, ident):
+                        miss.append(label(prefix, ident))
+                if miss:
+                    dangling += 1
+                    name = re.sub(r"\s+", " ", text)[:80]
+                    print(f"  {shown}:{line} | {name} | 없는 ID: {', '.join(dict.fromkeys(miss))}")
+        if not dangling:
+            print("  없음")
+
+        print("\n[테스트가 없는 요구사항] (이 기능 패키지의 어떤 DisplayName도 가리키지 않음)")
+        uncovered = 0
+        for kind in ("FR", "SC", "SCEN"):
+            for ident in sorted(spec[kind], key=sort_key):
+                if ident not in ok:
+                    uncovered += 1
+                    print(f"  {ident}: {spec[kind][ident][:60]}")
+        if not uncovered:
+            print("  없음")
+
+        methods = [m for x in own for m in x[4]]
+        no_id = sum(1 for m in methods if not (m and refs_of(m)))
+        unread = sum(x[3] for x in own)
+        print(
+            f"\n[참고] @Test류 메서드 {len(methods)}개, DisplayName에 명세 ID가 없는 메서드 {no_id}개,"
+            f" 읽지 못한 DisplayName {unread}개"
+        )
+        summary.append(
+            f"feature={f} spec_ids={n_fr + n_sc + n_scen} dangling_displaynames={dangling} uncovered_requirements={uncovered}"
+        )
+
+    print("\n================ 수동 확인 목록 (특정 기능에 속하지 않는 패키지, 판정 없음) ================")
+    manual = sorted({x[0] for x in files if x[0] not in PACKAGE_FEATURE})
+    for top in manual:
+        grp = [x for x in files if x[0] == top]
+        ids = sorted(
+            {label(p, i) for x in grp for _, t in x[2] for p, i in refs_of(t)},
+            key=lambda s: (s[:2] not in ("FR", "SC", "US"), s[:2], sort_key(s)),
+        )
+        unread = sum(x[3] for x in grp)
+        print(f"{top} (파일 {len(grp)}개, 읽지 못한 DisplayName {unread}개): {', '.join(ids) if ids else '가리키는 ID 없음'}")
+    if not manual:
+        print("없음")
+
+    print("\n주의: 웹 테스트(web/)는 이번 범위가 아니라서, 화면 테스트가 확인하는 SC는 '테스트가 없는 요구사항'에 나올 수 있다.")
+    print()
+    for s in summary:
+        print(s)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="테스트 @DisplayName의 명세 ID를 spec.md와 대조한다.", epilog=LIMITS)
+    ap.add_argument("--feature", choices=list(SPECS), help="이 기능만 본다(기본은 세 기능 모두)")
+    ap.add_argument("--tests-dir", default="src/test/java/estate", help="상대 경로는 저장소 루트 기준")
+    a = ap.parse_args()
+    td = Path(a.tests_dir)
+    td = td if td.is_absolute() else ROOT / td
+    try:
+        run([a.feature] if a.feature else list(SPECS), td)
+    except Fail as e:
+        sys.stderr.write(f"spec-trace: {e}\n")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

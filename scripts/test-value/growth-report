@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""구간의 테스트 파일 증가량과 여러 파일에 같은 본문으로 복사된 헬퍼 메서드를 보고한다.
+
+사용법:
+  growth-report BASE HEAD
+  growth-report --merge COMMIT     BASE=COMMIT^1, HEAD=COMMIT
+  growth-report --root-to COMMIT   BASE=빈 트리, HEAD=COMMIT
+BASE에 ROOT를 쓰면 빈 트리다. 종료 코드: 0 정상, 1 git 실패, 2 사용법 오류.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TEST_ANN = {"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"}
+KEYWORDS = {"if", "for", "while", "switch", "catch", "synchronized", "try", "else"}
+MIN_BODY_LINES = 3
+
+# 주석, 텍스트 블록, 문자열, 문자 리터럴. 먼저 시작하는 토큰이 이긴다.
+TOKEN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"""(?:\\.|.)*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+    re.S,
+)
+ANNOT = re.compile(r"@(?!interface\b)[\w.]+")
+
+
+class GitError(Exception):
+    pass
+
+
+def git(*args, check=True):
+    p = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True)
+    if check and p.returncode != 0:
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        raise GitError(p.returncode)
+    return p.stdout.decode("utf-8", "replace")
+
+
+def blank(s):
+    return re.sub(r"[^\n]", " ", s)
+
+
+def strip_source(src):
+    """같은 길이의 두 문자열: 주석만 지운 것, 주석과 문자열 내용을 모두 지운 것."""
+    def no_comment(m):
+        t = m.group(0)
+        return blank(t) if t.startswith(("//", "/*")) else t
+
+    def no_string(m):
+        t = m.group(0)
+        if t.startswith(("//", "/*")):
+            return blank(t)
+        q = 3 if t.startswith('"""') else 1
+        return t[:q] + blank(t[q:-q]) + t[-q:]
+
+    return TOKEN.sub(no_comment, src), TOKEN.sub(no_string, src)
+
+
+def match_close(bl, i, open_c, close_c):
+    depth = 0
+    for j in range(i, len(bl)):
+        if bl[j] == open_c:
+            depth += 1
+        elif bl[j] == close_c:
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(bl) - 1
+
+
+def split_annotations(bl, hs, he):
+    """헤더 [hs, he)에서 어노테이션 구간 목록과 이름 집합."""
+    spans, names, pos = [], set(), hs
+    while True:
+        m = ANNOT.search(bl, pos, he)
+        if not m:
+            return spans, names
+        end = m.end()
+        k = end
+        while k < he and bl[k].isspace():
+            k += 1
+        if k < he and bl[k] == "(":
+            end = match_close(bl, k, "(", ")") + 1
+        spans.append((m.start(), end))
+        names.add(m.group(0).split(".")[-1].lstrip("@"))
+        pos = end
+
+
+def parse_methods(src):
+    """(이름, 시그니처, 본문, 어노테이션 이름 집합, 본문 줄 수) 목록. 중괄호 짝으로 본문을 찾는다."""
+    nc, bl = strip_source(src)
+    out, i, hs, n, pd = [], 0, 0, len(bl), 0
+    while i < n:
+        c = bl[i]
+        # 소괄호 안(어노테이션 인자의 {"a", "b"} 등)의 중괄호와 세미콜론은 본문 경계가 아니다
+        if c == "(":
+            pd += 1
+            i += 1
+            continue
+        if c == ")":
+            pd = max(0, pd - 1)
+            i += 1
+            continue
+        if pd > 0:
+            i += 1
+            continue
+        if c in ";}":
+            hs = i + 1
+            i += 1
+            continue
+        if c != "{":
+            i += 1
+            continue
+        spans, names = split_annotations(bl, hs, i)
+        keep, cur = [], hs
+        for a, b in spans:
+            keep.append((cur, a))
+            cur = b
+        keep.append((cur, i))
+        head_bl = "".join(bl[a:b] for a, b in keep).rstrip()
+        head_nc = "".join(nc[a:b] for a, b in keep)
+        if "=" not in head_bl and re.search(r"\b(class|interface|enum|record)\s+\w+", head_bl):
+            i += 1
+            hs = i
+            continue
+        end = match_close(bl, i, "{", "}")
+        t = re.sub(r"\s+throws\s+[\w.\s,<>?]+$", "", head_bl)
+        k = -1
+        if t.endswith(")"):
+            depth = 0
+            for k in range(len(t) - 1, -1, -1):
+                depth += (t[k] == ")") - (t[k] == "(")
+                if depth == 0:
+                    break
+        if k > 0 and "=" not in t[:k]:
+            m = re.search(r"(\w+)\s*$", t[:k])
+            if m and m.group(1) not in KEYWORDS:
+                body = nc[i + 1 : end]
+                lines = sum(1 for ln in body.splitlines() if ln.strip())
+                sig = re.sub(r"\s+", " ", head_nc).strip()
+                out.append((m.group(1), sig, re.sub(r"\s+", " ", body).strip(), names, lines))
+        i = end + 1
+        hs = i
+    return out
+
+
+def read_blobs(commit, paths):
+    p = subprocess.Popen(
+        ["git", "-C", str(ROOT), "cat-file", "--batch"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    req = "".join(f"{commit}:{x}\n" for x in paths).encode("utf-8")
+    out, err = p.communicate(req)
+    if p.returncode != 0:
+        sys.stderr.write(err.decode("utf-8", "replace"))
+        raise GitError(p.returncode)
+    res, pos = {}, 0
+    for x in paths:
+        nl = out.index(b"\n", pos)
+        head = out[pos:nl].split()
+        if len(head) != 3:
+            sys.stderr.write(f"git cat-file: {x} 를 읽지 못함\n")
+            raise GitError(1)
+        size = int(head[2])
+        res[x] = out[nl + 1 : nl + 1 + size].decode("utf-8", "replace")
+        pos = nl + 1 + size + 1
+    return res
+
+
+def find_groups(sources):
+    """sources: {경로: 소스}. 같은 (이름, 시그니처, 본문)이 서로 다른 파일 2개 이상인 그룹."""
+    files = defaultdict(set)
+    variants = defaultdict(set)
+    for path, src in sources.items():
+        for name, sig, body, anns, lines in parse_methods(src):
+            if anns & TEST_ANN or lines < MIN_BODY_LINES:
+                continue
+            files[(name, sig, body)].add(path)
+            variants[name].add((sig, body))
+    groups = []
+    for (name, sig, body), fs in files.items():
+        if len(fs) >= 2:
+            groups.append((name, sig, sorted(fs), len(variants[name]) - 1))
+    groups.sort(key=lambda g: (-len(g[2]), g[0], g[1]))
+    return groups
+
+
+def short(rev):
+    return git("log", "-1", "--format=%h %s", rev).strip()
+
+
+def count_lines(blobs):
+    return sum(len(s.splitlines()) for s in blobs.values())
+
+
+def ratio(a, b):
+    return "해당 없음" if b == 0 else f"{a / b:.2f}배"
+
+
+def report(base, head):
+    empty = git("hash-object", "-t", "tree", "/dev/null").strip()
+    if base == "ROOT":
+        base_rev, base_label = empty, "ROOT (빈 트리)"
+    else:
+        base_rev = git("rev-parse", "--verify", base + "^{commit}").strip()
+        base_label = short(base_rev)
+    head_rev = git("rev-parse", "--verify", head + "^{commit}").strip()
+    print("== 구간 ==")
+    print(f"BASE: {base_label}")
+    print(f"HEAD: {short(head_rev)}")
+
+    st = defaultdict(lambda: defaultdict(int))
+    for ln in git("diff", "-M", "--name-status", base_rev, head_rev, "--", "src/test").splitlines():
+        cols = ln.split("\t")
+        kind, path = cols[0][0], cols[-1]
+        if path.startswith("src/test/java/") and path.endswith(".java"):
+            st["java"][kind] += 1
+        elif path.startswith("src/test/resources/"):
+            st["res"][kind] += 1
+    print("\n== 테스트 파일 변화 (A 추가, M 수정, D 삭제, R 이름 변경) ==")
+    for label, key in (("src/test/java (.java)", "java"), ("src/test/resources", "res")):
+        d = st[key]
+        print(f"{label}: A={d['A']} M={d['M']} D={d['D']} R={d['R']}")
+    tot = {k: st["java"][k] + st["res"][k] for k in "AMDR"}
+    print(f"src/test 전체(java와 resources): A={tot['A']} M={tot['M']} D={tot['D']} R={tot['R']}")
+
+    added, deleted = {"src/test": 0, "src/main": 0}, {"src/test": 0, "src/main": 0}
+    for area in added:
+        for ln in git("diff", "-M", "--numstat", base_rev, head_rev, "--", area).splitlines():
+            a, d = ln.split("\t")[:2]
+            if a != "-":
+                added[area] += int(a)
+                deleted[area] += int(d)
+    print("\n== 줄 수 ==")
+    for area in added:
+        print(f"구간 {area}: 추가 {added[area]}줄, 삭제 {deleted[area]}줄")
+    print(f"구간 증가분 test/main 추가줄 비율: {ratio(added['src/test'], added['src/main'])}")
+
+    def tree_java(area):
+        ps = [p for p in git("ls-tree", "-r", "--name-only", head_rev, "--", area).splitlines() if p.endswith(".java")]
+        return read_blobs(head_rev, ps)
+
+    test_src = tree_java("src/test/java")
+    main_src = tree_java("src/main/java")
+    tl, ml = count_lines(test_src), count_lines(main_src)
+    print(f"HEAD 누적 src/test/java: {tl}줄, src/main/java: {ml}줄, test/main 비율: {ratio(tl, ml)}")
+
+    groups = find_groups(test_src)
+    print("\n== 복사된 헬퍼 메서드 (HEAD 시점 src/test/java, 같은 이름, 시그니처, 본문이 2개 이상 파일에) ==")
+    if not groups:
+        print("없음")
+    for name, sig, fs, other in groups:
+        print(f"\n{sig}")
+        print(f"  복사된 파일 수: {len(fs)}")
+        for f in fs[:5]:
+            print(f"    {f}")
+        if len(fs) > 5:
+            print(f"    외 {len(fs) - 5}개")
+        if other:
+            print(f"  같은 이름, 다른 본문: {other}종")
+
+    print(
+        f"\ntest_files_added={tot['A']} deleted={tot['D']} "
+        f"helper_groups={len(groups)} max_copies={max((len(g[2]) for g in groups), default=0)}"
+    )
+
+
+def main():
+    ap = argparse.ArgumentParser(description="구간의 테스트 파일 증가량과 복사된 헬퍼 메서드를 보고한다.")
+    ap.add_argument("revs", nargs="*", metavar="BASE HEAD", help="BASE는 ROOT 가능(빈 트리)")
+    ap.add_argument("--merge", metavar="COMMIT", help="BASE=COMMIT^1, HEAD=COMMIT")
+    ap.add_argument("--root-to", metavar="COMMIT", help="BASE=빈 트리, HEAD=COMMIT")
+    a = ap.parse_args()
+    if a.merge and a.root_to or ((a.merge or a.root_to) and a.revs):
+        ap.error("--merge, --root-to, BASE HEAD 중 하나만 쓴다")
+    if a.merge:
+        base, head = a.merge + "^1", a.merge
+    elif a.root_to:
+        base, head = "ROOT", a.root_to
+    elif len(a.revs) == 2:
+        base, head = a.revs
+    else:
+        ap.error("BASE HEAD 두 개, --merge COMMIT, --root-to COMMIT 중 하나가 필요하다")
+    try:
+        report(base, head)
+    except GitError:
+        sys.stderr.write("growth-report: git 명령이 실패했다(위 오류 원문 참고)\n")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

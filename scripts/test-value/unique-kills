@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""테스트 클래스별 고유 검출 수를 잰다. run은 하위 패키지로 나눠 PIT 행렬 실행을 돌리고, report는 그 보고서들을 합쳐 읽는다."""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # 저장소에 __pycache__ 가 남지 않게 한다
+from pitlib import ROOT, GradleTimeout, ReportError, read_mutations, report_path, run_gradle, status_counts
+
+FOOTER = ("PIT는 어노테이션, 설정, 필터 배선을 변이하지 않아 보안 배선 테스트는 0으로 나올 수 있습니다. "
+          "고유 검출 0은 지우거나 합칠 근거가 아닙니다.")
+
+
+def csv(text):
+    return [s.strip() for s in text.split(",") if s.strip()]
+
+
+def target_name(glob):
+    return re.sub(r"[^A-Za-z0-9_-]", "_", glob.removesuffix(".*").replace(".", "-"))
+
+
+def default_targets(root):
+    """(이름, glob 목록) 쌍. 하위 패키지마다 하나, 루트 패키지에 직접 놓인 클래스는 하나로 묶는다."""
+    pkg_dir = ROOT / "src" / "main" / "java" / root.replace(".", "/")
+    if not pkg_dir.is_dir():
+        print(f"{pkg_dir.relative_to(ROOT)} 폴더가 없습니다 (--root {root})", file=sys.stderr)
+        sys.exit(2)
+    targets = [(d.name, [f"{root}.{d.name}.*"]) for d in sorted(pkg_dir.iterdir()) if d.is_dir()]
+    direct = [f"{root}.{f.stem}{suffix}" for f in sorted(pkg_dir.glob("*.java"))
+              if f.stem not in ("package-info", "module-info") for suffix in ("", "$*")]
+    if direct:
+        targets.append(("_direct", direct))
+    if not targets:
+        print(f"{root} 아래에 변이 대상이 없습니다", file=sys.stderr)
+        sys.exit(2)
+    return targets
+
+
+def cmd_run(a):
+    if a.targets is not None and not csv(a.targets):
+        print("--targets에 대상 glob이 없습니다", file=sys.stderr)
+        return 2
+    targets = [(target_name(g), [g]) for g in csv(a.targets)] if a.targets else default_targets(a.root)
+    print("대상: " + ", ".join(f"{n}({len(g)}개 glob)" for n, g in targets))
+    tests = ",".join(csv(a.tests))
+    done = []
+    for name, globs in targets:
+        report = f"{a.name}-{name}"
+        print(f"\n== 대상 {name}: {','.join(globs)} ==", flush=True)
+        try:
+            rc = run_gradle(["pitest", "-PskipWeb", "-Ppit.matrix=true", f"-Ppit.pkg={','.join(globs)}",
+                             f"-Ppit.tests={tests}", f"-Ppit.name={report}"], limit_sec=a.limit_min * 60)
+        except GradleTimeout:
+            print(f"이 대상은 {a.limit_min:g}분을 넘었습니다. --targets로 더 잘게 나누세요: {','.join(globs)}", file=sys.stderr)
+            return 1
+        if rc != 0:
+            print(f"gradle이 실패했습니다 (종료 코드 {rc}): 대상 {name}", file=sys.stderr)
+            return 1
+        done.append(report_path(report))
+    print("\n끝난 보고서:")
+    for p in done:
+        print(f"  {p}")
+    print(f"다음으로 합쳐 보려면: unique-kills report {' '.join(str(p) for p in done)} [--tests-dir src/test/java/<패키지 경로>]")
+    return 0
+
+
+def test_fqns(tests_dir):
+    d = Path(tests_dir)
+    if not d.is_dir() and (ROOT / d).is_dir():
+        d = ROOT / d
+    if not d.is_dir():
+        print(f"--tests-dir {tests_dir} 폴더가 없습니다", file=sys.stderr)
+        sys.exit(2)
+    fqns = set()
+    for f in d.rglob("*.java"):
+        m = re.search(r"^\s*package\s+([\w.]+)\s*;", f.read_text(encoding="utf-8"), re.M)
+        fqns.add(f"{m.group(1)}.{f.stem}" if m else f.stem)
+    return fqns
+
+
+def cmd_report(a):
+    mutations = []
+    for x in dict.fromkeys(str(Path(x).resolve()) for x in a.xml):  # 같은 파일을 두 번 주면 한 번만 읽는다
+        try:
+            mutations += read_mutations(x)
+        except ReportError as e:
+            print(f"보고서를 읽을 수 없습니다: {e}", file=sys.stderr)
+            return 1
+    detected = sum(m.detected for m in mutations)
+    no_list = sum(1 for m in mutations if not m.matrix)
+    if detected and no_list == detected:
+        print("보고서를 쓸 수 없습니다: 검출한 변이에 killingTests가 없습니다. fullMutationMatrix를 끈 실행"
+              "(mutate-changed 등)의 XML이라 고유 검출을 셀 수 없습니다. unique-kills run 으로 만든 보고서를 주세요", file=sys.stderr)
+        return 1
+    if no_list:
+        print(f"주의: 검출한 변이 {no_list}건에 killingTests가 없어(행렬을 끈 실행 섞임) 고유 검출을 셀 수 없습니다", file=sys.stderr)
+    print(f"변이 수: {len(mutations)}")
+    print(f"검출 수: {detected}")
+    print("상태별: " + ", ".join(f"{s}={n}" for s, n in status_counts(mutations).items()))
+    empty_kill = sum(1 for m in mutations if m.detected and m.matrix and not m.killing)
+    if empty_kill:
+        print(f"주의: 검출했지만 killingTests가 비어 있는 변이 {empty_kill}건(시간 초과 등)은 아래 표에 들어가지 않습니다")
+
+    killed = {}  # 클래스 -> [검출 수, 고유 검출 수]
+    for m in mutations:
+        for c in m.killing:
+            row = killed.setdefault(c, [0, 0])
+            row[0] += 1
+            row[1] += len(m.killing) == 1
+    ran = {c for m in mutations for c in m.killing | m.succeeding}
+    rows = sorted(killed.items(), key=lambda kv: (kv[1][1], kv[1][0], kv[0]))
+
+    print("\n테스트 클래스별 (고유 검출 오름차순)")
+    print(f"  {'검출':>5} {'고유':>5}  클래스")
+    for c, (n, u) in rows:
+        print(f"  {n:>5} {u:>5}  {c}")
+
+    print("\nA. 고유 검출 0이지만 검출은 하는 클래스 (다른 클래스도 같은 변이를 잡는다는 뜻일 뿐입니다)")
+    for c, (_, u) in rows:
+        if u == 0:
+            print(f"  {c}")
+
+    print("\nB. 어떤 변이도 검출하지 않은 클래스")
+    print("  B1. 변이 대상 코드를 실행했으나 검출 0")
+    for c in sorted(ran - killed.keys()):
+        print(f"    {c}")
+    print("  B2. 이 측정 범위에서 실행되지 않음")
+    if a.tests_dir:
+        for c in sorted(test_fqns(a.tests_dir) - ran):
+            print(f"    {c}")
+    else:
+        print("    (--tests-dir를 주면 기준 목록과 비교해 채웁니다)")
+
+    print(f"\n{FOOTER}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="하위 패키지별로 PIT 행렬 실행")
+    r.add_argument("--root", required=True, help="나눌 루트 패키지 (예 estate.user)")
+    r.add_argument("--tests", default="estate.*", help="실행할 테스트 glob (기본 estate.*)")
+    r.add_argument("--name", default="uk", help="보고서 폴더 접두어: build/reports/pitest-<name>-<대상> (기본 uk)")
+    r.add_argument("--targets", help="수동 분할: 대상 glob들(쉼표). 하나씩 따로 실행한다")
+    r.add_argument("--limit-min", type=float, default=30, help="대상 하나의 시간 상한(분, 기본 30)")
+    r.set_defaults(fn=cmd_run)
+    p = sub.add_parser("report", help="보고서들을 합쳐 고유 검출 표를 낸다")
+    p.add_argument("xml", nargs="+", help="mutations.xml 경로들")
+    p.add_argument("--tests-dir", help="테스트 소스 폴더 (예 src/test/java/estate/user). 주면 실행되지 않은 클래스를 B2에 넣는다")
+    p.set_defaults(fn=cmd_report)
+    a = ap.parse_args()
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""바뀐 main 클래스(또는 --classes로 지정한 대상)만 PIT로 변이 검증한다. 행렬은 끈다(기능마다 도는 게이트)."""
+import argparse
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True  # 저장소에 __pycache__ 가 남지 않게 한다
+from pitlib import NAMED_STATUSES, ROOT, ReportError, read_mutations, report_path, run_gradle, status_counts
+
+MAIN_SRC = "src/main/java/"
+
+
+def git(*args):
+    r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8")
+    if r.returncode != 0:
+        print(f"git {' '.join(args)} 실패: {r.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    return r.stdout
+
+
+def changed_class_globs(base):
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+                      capture_output=True).returncode != 0:
+        print(f"git 참조 '{base}' 를 찾을 수 없습니다", file=sys.stderr)
+        sys.exit(2)
+    merge_base = git("merge-base", base, "HEAD").strip()
+    # 병합 기준점부터 작업 트리까지(커밋, 스테이징, 수정) 추가 또는 수정된 파일. 이름 바꿈은 삭제와 추가로 본다
+    paths = set(git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=AM", merge_base, "--", MAIN_SRC).split("\0"))
+    paths |= set(git("ls-files", "-z", "--others", "--exclude-standard", "--", MAIN_SRC).split("\0"))
+    globs = []
+    for p in sorted(paths):
+        if p.endswith(".java") and not p.endswith(("package-info.java", "module-info.java")):
+            fqn = p[len(MAIN_SRC):-len(".java")].replace("/", ".")
+            globs += [fqn, fqn + "$*"]
+    return merge_base, globs
+
+
+def csv(text):
+    return ",".join(s.strip() for s in text.split(",") if s.strip())
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", default="develop/v1", help="비교 기준 git 참조 (기본 develop/v1)")
+    ap.add_argument("--classes", help="변이 대상 glob(쉼표로 여러 개). 주면 diff를 보지 않는다")
+    ap.add_argument("--tests", default="estate.*", help="실행할 테스트 glob (기본 estate.*)")
+    ap.add_argument("--name", default="changed", help="보고서 폴더 build/reports/pitest-<name> (기본 changed)")
+    ap.add_argument("--threads", type=int)
+    ap.add_argument("--timeout", type=int, help="변이당 시간 초과 ms. 통합 테스트는 크게 둔다 (기본 30000)")
+    a = ap.parse_args()
+
+    if a.classes is not None:
+        pkg = csv(a.classes)
+        if not pkg:
+            print("--classes에 대상 glob이 없습니다", file=sys.stderr)
+            return 2
+    else:
+        merge_base, globs = changed_class_globs(a.base)
+        if not globs:
+            print(f"바뀐 main 클래스가 없습니다 (기준 {a.base}, 병합 기준점 {merge_base[:7]}). PIT를 실행하지 않습니다")
+            return 0
+        pkg = ",".join(globs)
+        print(f"바뀐 main 클래스 {len(globs) // 2}개 (기준 {a.base}, 병합 기준점 {merge_base[:7]})")
+
+    args = ["pitest", "-PskipWeb", "-Ppit.matrix=false", f"-Ppit.pkg={pkg}", f"-Ppit.tests={csv(a.tests)}", f"-Ppit.name={a.name}"]
+    if a.threads:
+        args.append(f"-Ppit.threads={a.threads}")
+    if a.timeout:
+        args.append(f"-Ppit.timeout={a.timeout}")
+    rc = run_gradle(args)
+    if rc != 0:
+        print(f"gradle이 실패했습니다 (종료 코드 {rc})", file=sys.stderr)
+        return 1
+
+    try:
+        mutations = read_mutations(report_path(a.name))
+    except ReportError as e:
+        print(f"보고서를 읽을 수 없습니다: {e}", file=sys.stderr)
+        return 1
+
+    counts = status_counts(mutations)
+    detected = sum(m.detected for m in mutations)
+    other = sum(n for s, n in counts.items() if s not in NAMED_STATUSES)
+    print(f"\n변이 수: {len(mutations)}")
+    print("상태별: " + ", ".join(f"{s}={n}" for s, n in counts.items()))
+    print(f"검출 수: {detected} (검출 비율 {detected / len(mutations):.1%}, 분모는 전체 변이)")
+    missed = sorted((m for m in mutations if not m.detected), key=lambda m: (m.mutated_class, m.line, m.mutator))
+    if missed:
+        print("\n검출되지 않은 변이:")
+        for m in missed:
+            print(f"  {m.status}  {m.mutated_class}.{m.method}  줄 {m.line}  {m.mutator}")
+    if counts["TIMED_OUT"]:
+        print("\n시간 초과는 검출로 세어집니다. --timeout을 올려 다시 돌려 보세요")
+    print(f"\nmutations={len(mutations)} detected={detected} survived={counts['SURVIVED']} "
+          f"no_coverage={counts['NO_COVERAGE']} timed_out={counts['TIMED_OUT']} other={other}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
