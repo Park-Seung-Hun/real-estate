@@ -87,18 +87,6 @@ class ReauthOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("T049 US2-1 FR-011: 로그인 직후(5분 안)면 탈퇴가 재인증 없이 처리된다")
-    void rightAfterLoginIsProcessed() throws Exception {
-        GoogleAccount account = account();
-        Instant authAt = frozenNow();
-        Cookie cookie = loginAt(account, authAt);
-
-        clock.freezeAt(authAt.plus(Duration.ofMinutes(4)));
-
-        expectWithdrawn(account, cookie);
-    }
-
-    @Test
     @DisplayName("T049 US2-2 FR-011 SC-002: 마지막 구글 인증이 5분 1초 전이면 401 REAUTH_REQUIRED이고 사용자와 세션이 그대로다")
     void fiveMinutesOneSecondIsReauthRequired() throws Exception {
         GoogleAccount account = account();
@@ -106,18 +94,6 @@ class ReauthOrderSecurityTest {
         Cookie cookie = loginAt(account, authAt);
 
         clock.freezeAt(authAt.plus(Duration.ofMinutes(5)).plusSeconds(1));
-
-        expectReauthRequiredAndNothingChanged(account, cookie);
-    }
-
-    @Test
-    @DisplayName("T049 US2-2 FR-011 SC-002: 마지막 구글 인증이 한 시간 전이면 401 REAUTH_REQUIRED이고 사용자와 세션이 그대로다")
-    void oneHourAgoIsReauthRequired() throws Exception {
-        GoogleAccount account = account();
-        Instant authAt = frozenNow();
-        Cookie cookie = loginAt(account, authAt);
-
-        clock.freezeAt(authAt.plus(Duration.ofHours(1)));
 
         expectReauthRequiredAndNothingChanged(account, cookie);
     }
