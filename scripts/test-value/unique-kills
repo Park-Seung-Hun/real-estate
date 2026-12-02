@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""테스트 클래스별 고유 검출 수를 잰다. run은 하위 패키지로 나눠 PIT 행렬 실행을 돌리고, report는 그 보고서들을 합쳐 읽는다."""
+"""테스트 클래스별 고유 검출 수를 잰다. run은 하위 패키지로 나눠 PIT 행렬 실행을 돌리고, report는 그 보고서들을 합쳐 읽는다. compare는 정리 전후 보고서를 변이별로 비교해 검출 손실을 찾는다."""
 import argparse
 import re
 import sys
@@ -49,8 +49,9 @@ def cmd_run(a):
         report = f"{a.name}-{name}"
         print(f"\n== 대상 {name}: {','.join(globs)} ==", flush=True)
         try:
+            extra = [f"-Ppit.timeout={a.timeout}"] if a.timeout else []
             rc = run_gradle(["pitest", "-PskipWeb", "-Ppit.matrix=true", f"-Ppit.pkg={','.join(globs)}",
-                             f"-Ppit.tests={tests}", f"-Ppit.name={report}"], limit_sec=a.limit_min * 60)
+                             f"-Ppit.tests={tests}", f"-Ppit.name={report}", *extra], limit_sec=a.limit_min * 60)
         except GradleTimeout:
             print(f"이 대상은 {a.limit_min:g}분을 넘었습니다. --targets로 더 잘게 나누세요: {','.join(globs)}", file=sys.stderr)
             return 1
@@ -136,6 +137,66 @@ def cmd_report(a):
     return 0
 
 
+def read_all(paths):
+    """XML들을 합쳐 읽는다(같은 파일은 한 번만). 읽을 수 없으면 None."""
+    mutations = []
+    for x in dict.fromkeys(str(Path(x).resolve()) for x in paths):
+        try:
+            mutations += read_mutations(x)
+        except ReportError as e:
+            print(f"보고서를 읽을 수 없습니다: {e}", file=sys.stderr)
+            return None
+    return mutations
+
+
+def print_list(ms):
+    for m in ms:
+        print(f"  {m.mutated_class} {m.method} {m.line}줄 {m.mutator}")
+
+
+def cmd_compare(a):
+    before, after = read_all(a.before), read_all(a.after)
+    if before is None or after is None:
+        return 1
+    # 키가 같은 변이가 한쪽에 여럿이어도 하나씩 짝지어 센다(검출한 쪽을 먼저 짝지어 인자 순서와 무관하게 한다)
+    bs, fs = {}, {}
+    for d, ms in ((bs, before), (fs, after)):
+        for m in ms:
+            d.setdefault(m.key, []).append(m)
+    lost, gained, only_b, only_a = [], [], [], []
+    for k in list(bs) + [k for k in fs if k not in bs]:
+        bl = sorted(bs.get(k, []), key=lambda m: not m.detected)
+        al = sorted(fs.get(k, []), key=lambda m: not m.detected)
+        n = min(len(bl), len(al))
+        only_b += bl[n:]
+        only_a += al[n:]
+        for mb, ma in zip(bl[:n], al[:n]):
+            if mb.detected and not ma.detected:
+                lost.append((mb, ma))
+            elif not mb.detected and ma.detected:
+                gained.append((mb, ma))
+    print(f"변이 수: 전 {len(before)}, 후 {len(after)}")
+    print(f"검출 수: 전 {sum(m.detected for m in before)}, 후 {sum(m.detected for m in after)}")
+    print("\n정리 전에 검출했지만 정리 뒤 검출하지 못한 변이 (검출 손실)")
+    if not lost:
+        print("  없음")
+    for mb, ma in lost:
+        print(f"  {mb.mutated_class} {mb.method} {mb.line}줄 {mb.mutator}: 전 {mb.status}, 후 {ma.status}")
+    print(f"\n정리 전에 검출하지 못했지만 뒤에 검출한 변이: {len(gained)}건")
+    for mb, ma in gained:
+        print(f"  {mb.mutated_class} {mb.method} {mb.line}줄 {mb.mutator}: 전 {mb.status}, 후 {ma.status}")
+    print(f"\n한쪽에만 있는 변이: 전에만 {len(only_b)}건, 후에만 {len(only_a)}건")
+    for label, ms in (("전에만", only_b), ("후에만", only_a)):
+        if ms:
+            print(f" {label} (앞 10건)")
+            print_list(ms[:10])
+    if only_b or only_a:
+        print("  운영 코드나 대상 범위가 전후로 같은지 확인하세요")
+    print(f"\nbefore={len(before)} after={len(after)} lost={len(lost)} gained={len(gained)} "
+          f"only_before={len(only_b)} only_after={len(only_a)}")
+    return 3 if lost or only_b or only_a else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -145,11 +206,16 @@ def main():
     r.add_argument("--name", default="uk", help="보고서 폴더 접두어: build/reports/pitest-<name>-<대상> (기본 uk)")
     r.add_argument("--targets", help="수동 분할: 대상 glob들(쉼표). 하나씩 따로 실행한다")
     r.add_argument("--limit-min", type=float, default=30, help="대상 하나의 시간 상한(분, 기본 30)")
+    r.add_argument("--timeout", type=int, help="변이당 시간 초과 ms (기본 30000)")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="보고서들을 합쳐 고유 검출 표를 낸다")
     p.add_argument("xml", nargs="+", help="mutations.xml 경로들")
     p.add_argument("--tests-dir", help="테스트 소스 폴더 (예 src/test/java/estate/user). 주면 실행되지 않은 클래스를 B2에 넣는다")
     p.set_defaults(fn=cmd_report)
+    c = sub.add_parser("compare", help="정리 전후 보고서를 변이별로 비교해 검출 손실을 찾는다")
+    c.add_argument("--before", nargs="+", required=True, help="정리 전 mutations.xml 경로들")
+    c.add_argument("--after", nargs="+", required=True, help="정리 후 mutations.xml 경로들")
+    c.set_defaults(fn=cmd_compare)
     a = ap.parse_args()
     return a.fn(a)
 
