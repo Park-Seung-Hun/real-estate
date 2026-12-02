@@ -69,6 +69,22 @@ tasks.test {
     finalizedBy(tasks.jacocoTestReport)
 }
 
+// 테스트 코드의 복사 블록(PMD CPD). 식별자와 리터럴이 달라도 같은 구조를 잡는다. scripts/test-value/dup-report 가 부른다
+val cpdTool: Configuration by configurations.creating
+dependencies {
+    cpdTool("net.sourceforge.pmd:pmd-cli:7.30.0")
+    cpdTool("net.sourceforge.pmd:pmd-java:7.30.0")
+}
+tasks.register<JavaExec>("cpd") {
+    classpath = cpdTool
+    mainClass = "net.sourceforge.pmd.cli.PmdCli"
+    args(
+        "cpd", "--language", "java", "--ignore-literals", "--ignore-identifiers", "--dir", "src/test/java",
+        "--minimum-tokens", providers.gradleProperty("cpd.min").getOrElse("80"),
+        "--format", "csv_with_linecount_per_file", "--no-fail-on-violation",
+    )
+}
+
 // PIT 변이 검증. 대상은 -Ppit.pkg(필수, 쉼표로 여럿), -Ppit.tests, -Ppit.name, -Ppit.threads, -Ppit.timeout, -Ppit.matrix 로 정한다.
 // 직접 부르지 않고 scripts/test-value 를 거친다. 통합 테스트는 변이마다 컨텍스트를 다시 띄우므로 timeout을 크게 둔다
 // (기본 4초에서는 시간 초과가 검출로 세어져 검출 비율이 부풀었다)

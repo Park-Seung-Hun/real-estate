@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""여러 테스트 파일에 걸친 복사 블록을 보고한다(PMD CPD). growth-report가 보는 '본문 전체가 같은 메서드'보다 넓게
+부분 블록까지, 식별자와 리터럴이 달라도 잡는다. 파일 안에서만 반복되는 블록은 개수만 센다. 임계값은 없고 보고만 한다."""
+import argparse
+import csv
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--min-tokens", type=int, default=80, help="복사로 볼 최소 토큰 수 (기본 80)")
+    a = ap.parse_args()
+    if a.min_tokens < 20:
+        print("--min-tokens는 20 이상이어야 합니다(너무 작으면 CPD가 끝나지 않습니다)", file=sys.stderr)
+        return 2
+    run = subprocess.run([str(ROOT / "gradlew"), "-q", "cpd", f"-Pcpd.min={a.min_tokens}"],
+                         cwd=ROOT, capture_output=True, text=True)
+    if run.returncode != 0:
+        print(run.stderr, file=sys.stderr)
+        print(f"gradle이 실패했습니다 (종료 코드 {run.returncode})", file=sys.stderr)
+        return 1
+    rows = list(csv.reader(line for line in run.stdout.splitlines() if line[:1].isdigit() or line.startswith("tokens")))
+    if not rows or rows[0][0] != "tokens":
+        print("CPD 출력을 읽지 못했습니다", file=sys.stderr)
+        return 1
+    cross, within = [], 0
+    for row in rows[1:]:
+        # 토큰 수, 발생 수, 그리고 발생마다 (시작 줄, 줄 수, 파일)
+        occurrences = [(Path(row[i + 2]).relative_to(ROOT).as_posix(), row[i], row[i + 1]) for i in range(2, len(row), 3)]
+        if len({o[0] for o in occurrences}) > 1:
+            cross.append((int(row[0]), occurrences))
+        else:
+            within += 1
+    for tokens, occurrences in sorted(cross, key=lambda c: -c[0]):
+        print(f"\n{tokens} 토큰")
+        for path, start, count in occurrences:
+            print(f"  {path}:{start} ({count}줄)")
+    print(f"\ncross_file_blocks={len(cross)} within_file_blocks={within} min_tokens={a.min_tokens}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
