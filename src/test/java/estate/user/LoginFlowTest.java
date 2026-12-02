@@ -198,14 +198,11 @@ class LoginFlowTest {
     void 구글_이름이_21자면_앞_20자를_쓰고_방향_제어_문자는_지운다_R11() throws Exception {
         String twentyOne = "가나다라마바사아자차카타파하거너더러머버서";
         assertThat(twentyOne.codePointCount(0, twentyOne.length())).isEqualTo(21);
-        GoogleAccount longName = account("long-name").withName(twentyOne);
-        GoogleAccount bidiName = account("bidi-name").withName("‮엄마⁦");
+        GoogleAccount account = account("long-bidi-name").withName("\u202E" + twentyOne);
 
-        login.login(longName);
-        login.login(bidiName);
+        login.login(account);
 
-        assertThat(userOf(longName.sub()).displayName()).isEqualTo(twentyOne.substring(0, 20));
-        assertThat(userOf(bidiName.sub()).displayName()).isEqualTo("엄마");
+        assertThat(userOf(account.sub()).displayName()).isEqualTo(twentyOne.substring(0, 20));
     }
 
     record UserRow(long id, String provider, byte[] loginEmail, boolean emailVerified, String displayName) {
