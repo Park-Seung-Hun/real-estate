@@ -1,5 +1,6 @@
 package estate.user;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
@@ -25,7 +26,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -245,11 +245,4 @@ class LoginFlowTest {
     }
 
     /** LoginClient와 같은 https 요청(Secure 쿠키를 주고받으려면 https여야 함). */
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
-    }
 }

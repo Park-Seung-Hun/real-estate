@@ -1,5 +1,6 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -26,7 +27,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.FakeGoogleServer;
 import estate.support.GoogleAccount;
@@ -244,13 +244,5 @@ class SessionExpirySecurityTest {
     private static GoogleAccount account() {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("expiry-" + id, "expiry-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

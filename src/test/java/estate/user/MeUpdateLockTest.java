@@ -1,5 +1,6 @@
 package estate.user;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -80,12 +81,7 @@ class MeUpdateLockTest {
         String before = storedName();
         boolean verifiedBefore = storedVerified();
         try (HouseholdLock lock = HouseholdLock.holdingUser(dataSource, person.userId())) {
-            sent = executor.submit(() -> mvc.perform(patch("/api/v1/me").secure(true)
-                            .with(request -> {
-                                request.setScheme("https");
-                                request.setServerPort(443);
-                                return request;
-                            })
+            sent = executor.submit(() -> mvc.perform(https(patch("/api/v1/me"))
                             .header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie())
                             .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
                             .content("{\"displayName\":\"잠금 뒤 이름\"}")).andReturn());

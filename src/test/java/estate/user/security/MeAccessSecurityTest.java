@@ -1,5 +1,7 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
+import static estate.support.ProblemExpectations.expectUnauthenticated;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -25,7 +27,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
@@ -277,22 +278,8 @@ class MeAccessSecurityTest {
         return prefix + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static void expectUnauthenticated(ResultActions actions) throws Exception {
-        actions.andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     private static GoogleAccount account(String tag) {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("me-access-" + tag + "-" + id, "me-access-" + tag + "-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

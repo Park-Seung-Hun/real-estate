@@ -1,5 +1,6 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -71,14 +72,6 @@ class OriginCheckSecurityTest {
     private String displayName(GoogleAccount account) {
         return jdbc.sql("select coalesce(display_name, '<null>') from \"user\" where provider_subject = :s")
                 .param("s", account.sub()).query(String.class).single();
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 
     private static MockHttpServletRequestBuilder request(HttpMethod method, String path, String body) {

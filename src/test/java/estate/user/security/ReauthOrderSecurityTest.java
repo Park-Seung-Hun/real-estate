@@ -1,5 +1,7 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
+import static estate.support.ProblemExpectations.expectUnauthenticated;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,7 +38,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
@@ -380,12 +381,6 @@ class ReauthOrderSecurityTest {
                 .andExpect(jsonPath("$.code").value("REAUTH_REQUIRED"));
     }
 
-    private static void expectUnauthenticated(ResultActions actions) throws Exception {
-        actions.andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    }
-
     private long userIdOf(Cookie cookie) {
         return Long.parseLong(sessions.rowOf(idOf(cookie)).principalName());
     }
@@ -413,13 +408,5 @@ class ReauthOrderSecurityTest {
     private static GoogleAccount account() {
         String id = UUID.randomUUID().toString();
         return GoogleAccount.of("reauth-order-" + id, "reauth-order-" + id + "@example.com");
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }
