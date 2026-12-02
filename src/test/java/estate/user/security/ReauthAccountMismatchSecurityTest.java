@@ -145,6 +145,24 @@ class ReauthAccountMismatchSecurityTest {
         }
     }
 
+    @Test
+    @DisplayName("001/FR-013 001/US2-4 001/FR-007: 다른 계정 재인증에서 옛 세션 삭제가 실패하면 /reauth-failed로 가고 옛 세션이 남으며 새 세션 행과 쿠키가 없다")
+    void mismatchWithFailedOldSessionDeleteGoesToReauthFailed() throws Exception {
+        GoogleAccount current = account("current");
+        GoogleAccount other = account("other");
+        Cookie oldCookie = login.login(current).requireSessionCookie();
+        String oldId = idOf(oldCookie);
+        sessions.failDeleteOf(oldId);
+
+        LoginClient.Result r = login.login(other, "/withdraw", "reauth", oldCookie);
+
+        assertThat(r.location()).isEqualTo("/reauth-failed");
+        assertThat(LoginClient.cookie(r.callback(), LoginClient.SESSION_COOKIE)).as("새 세션 쿠키가 없어야 한다").isNull();
+        assertThat(sessions.exists(oldId)).isTrue();
+        assertThat(sessions.count()).as("새 세션 행이 없어야 한다").isEqualTo(1);
+        assertThat(userCount(other)).isZero();
+    }
+
     private void expectUnauthenticated(Cookie cookie) throws Exception {
         mvc.perform(https(get("/api/v1/me")).cookie(cookie))
                 .andExpect(status().isUnauthorized())

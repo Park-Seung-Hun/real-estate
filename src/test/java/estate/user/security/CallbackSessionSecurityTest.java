@@ -1,6 +1,9 @@
 package estate.user.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -143,5 +146,28 @@ class CallbackSessionSecurityTest {
         assertThat(sessions.count()).isEqualTo(1);
         assertThat(sessions.exists(oldId)).isTrue();
         assertThat(sessions.rowsOfUser(userId)).extracting(SessionRows.Row::sessionId).containsExactly(oldId);
+    }
+
+    // Strict 쿠키를 지키는 브라우저는 콜백에 세션 쿠키를 싣지 않는다. 그렇지 않은 클라이언트에서 콜백 필터의
+    // 세션 전략이 옛 세션을 바꾸지 않는지 지키는 회귀 방지다(research R4, 결정 기록 0013)
+    @Test
+    @DisplayName("001/FR-007 001/US1-4: 옛 세션 쿠키가 실린 콜백이 실패해 롤백되면 옛 세션 행이 같은 ID로 남고 옛 쿠키가 계속 유효하다")
+    void failedCallbackCarryingOldCookieKeepsOldSession() throws Exception {
+        GoogleAccount account = newAccount();
+        Cookie oldCookie = login.login(account).requireSessionCookie();
+        String oldId = SessionRows.idOfCookie(oldCookie.getValue());
+        sessions.failDeleteOf(oldId);
+
+        FakeGoogleServer.reset();
+        FakeGoogleServer.willReturn(account);
+        MvcResult start = login.start("/", null, oldCookie);
+        MvcResult callback = login.callback(start, login.authorize(start, account), oldCookie);
+
+        assertThat(callback.getResponse().getRedirectedUrl()).isEqualTo("/login-failed");
+        // 삭제 쿠키도 없어야 브라우저가 옛 쿠키를 계속 가진다
+        assertThat(LoginClient.setCookieHeaders(callback, LoginClient.SESSION_COOKIE)).isEmpty();
+        assertThat(sessions.count()).isEqualTo(1);
+        assertThat(sessions.exists(oldId)).isTrue();
+        mvc.perform(https(get("/api/v1/me")).cookie(oldCookie)).andExpect(status().isOk());
     }
 }
