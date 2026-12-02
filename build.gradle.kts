@@ -1,6 +1,8 @@
 plugins {
     java
+    jacoco
     id("org.springframework.boot") version "4.1.2"
+    id("info.solidsoft.pitest") version "1.19.0"
 }
 
 group = "estate"
@@ -48,6 +50,42 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// 테스트 가치 측정(scripts/test-value). 임계값과 빌드 실패 조건은 두지 않는다.
+// JaCoCo는 아무 테스트도 실행하지 않는 운영 코드를 찾는 보고서다. ./gradlew test 한 번으로 build/reports/jacoco/test 에 만든다
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+tasks.jacocoTestReport {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+tasks.test {
+    finalizedBy(tasks.jacocoTestReport)
+}
+
+// PIT 변이 검증. 대상은 -Ppit.pkg(필수, 쉼표로 여럿), -Ppit.tests, -Ppit.name, -Ppit.threads, -Ppit.timeout, -Ppit.matrix 로 정한다.
+// 직접 부르지 않고 scripts/test-value 를 거친다. 통합 테스트는 변이마다 컨텍스트를 다시 띄우므로 timeout을 크게 둔다
+// (기본 4초에서는 시간 초과가 검출로 세어져 검출 비율이 부풀었다)
+pitest {
+    pitestVersion = "1.30.2"
+    junit5PluginVersion = "1.2.3"
+    // -Ppit.pkg가 없으면 PIT가 프로젝트 전체를 대상으로 잡아 몇 시간을 돌므로 미리 실패시킨다
+    targetClasses = providers.gradleProperty("pit.pkg")
+        .orElse(providers.provider<String> { throw GradleException("-Ppit.pkg 가 필요합니다. 예: -Ppit.pkg=estate.user.domain.*") })
+        .map { v -> v.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet().also { if (it.isEmpty()) throw GradleException("-Ppit.pkg 가 비어 있습니다") } }
+    targetTests = providers.gradleProperty("pit.tests").map { it.split(",").toSet() }.orElse(setOf("estate.*"))
+    outputFormats = setOf("XML", "HTML")
+    fullMutationMatrix = providers.gradleProperty("pit.matrix").map { it.toBoolean() }.orElse(false)
+    threads = providers.gradleProperty("pit.threads").map { it.toInt() }.orElse(2)
+    timeoutConstInMillis = providers.gradleProperty("pit.timeout").map { it.toInt() }.orElse(30000)
+    timestampedReports = false
+    reportDir = layout.buildDirectory.dir(providers.gradleProperty("pit.name").map { "reports/pitest-$it" }.orElse("reports/pitest"))
 }
 
 val webDir = layout.projectDirectory.dir("web")
