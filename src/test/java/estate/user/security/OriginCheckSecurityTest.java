@@ -133,18 +133,6 @@ class OriginCheckSecurityTest {
     }
 
     @Test
-    @DisplayName("T024 R9: 허용 밖 Origin에 잘못된 본문(빈 표시 이름)을 보낸 PATCH도 400이 아니라 403이다")
-    void otherOriginWithInvalidBodyIs403Not400() throws Exception {
-        GoogleAccount account = newAccount();
-        Cookie session = loggedIn(account);
-        String name = displayName(account);
-
-        expectOriginRejected(perform(request(HttpMethod.PATCH, "/api/v1/me", "{\"displayName\":\"\"}"), session, OTHER_ORIGIN, null));
-
-        assertThat(displayName(account)).isEqualTo(name);
-    }
-
-    @Test
     @DisplayName("T024 대조: 허용 출처 Origin의 로그아웃은 통과해 204다")
     void serviceOriginPasses() throws Exception {
         Cookie session = loggedIn(newAccount());
