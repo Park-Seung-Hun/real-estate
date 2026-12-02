@@ -34,6 +34,7 @@ class Mutation:
     killing: frozenset  # 검출한 테스트 클래스 FQN
     succeeding: frozenset  # 변이 후에도 통과한 테스트 클래스 FQN
     matrix: bool = True  # False면 행렬을 끈 실행의 항목이다(검출했는데 killingTests 대신 killingTest 하나만 있음)
+    key: tuple = ()  # 같은 변이를 보고서 사이에서 알아보는 식별 키 (compare가 쓴다)
 
 
 def _test_classes(text):
@@ -43,6 +44,12 @@ def _test_classes(text):
         if m:
             found.add(m.group(1))
     return frozenset(found)
+
+
+def _child_texts(m, name):
+    """<indexes>, <blocks> 같은 요소는 텍스트가 자식 요소(<index>, <block>)에 있어 자식 텍스트를 쉼표로 잇는다. 요소가 없거나 비면 빈 문자열."""
+    e = m.find(name)
+    return "" if e is None else ",".join(c.text or "" for c in e)
 
 
 def read_mutations(path):
@@ -68,6 +75,8 @@ def read_mutations(path):
             killing=_test_classes(m.findtext("killingTests")),
             succeeding=_test_classes(m.findtext("succeedingTests")),
             matrix=m.get("detected") != "true" or m.find("killingTests") is not None,
+            key=(m.findtext("mutatedClass", ""), m.findtext("mutatedMethod", ""), m.findtext("methodDescription", ""),
+                 m.findtext("lineNumber", ""), m.findtext("mutator", ""), _child_texts(m, "indexes"), _child_texts(m, "blocks")),
         ))
     if not mutations:
         raise ReportError(f"{path}: 변이가 0건입니다")
