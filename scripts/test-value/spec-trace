@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """테스트 @DisplayName의 명세 ID(FR, SC, US 시나리오)를 현재 spec.md와 대조한다.
 
-사용법: spec-trace [--feature 001|002|003] [--tests-dir src/test/java/estate]
+사용법: spec-trace [--feature 001|002|003|004] [--tests-dir src/test/java/estate]
 종료 코드: 0 정상(명세에 없는 ID가 있어도 0), 1 명세나 테스트 폴더를 못 읽음, 2 사용법 오류.
 """
 import argparse
@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SPECS = {"001": "001-login", "002": "002-household-sharing", "003": "003-trade-collection"}
-PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003"}
+SPECS = {"001": "001-login", "002": "002-household-sharing", "003": "003-trade-collection", "004": "004-interest-listings"}
+PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003", "listing": "004", "screen": "004"}
 TEST_ANN = {"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"}
 LIMITS = (
     "한계: 어노테이션은 같은 줄이 아니어도 괄호 짝으로 읽지만, 메서드에 붙은 어노테이션 묶음(어노테이션 사이에 "
@@ -282,7 +282,7 @@ def run(features, tests_dir):
 
 def main():
     ap = argparse.ArgumentParser(description="테스트 @DisplayName의 명세 ID를 spec.md와 대조한다.", epilog=LIMITS)
-    ap.add_argument("--feature", choices=list(SPECS), help="이 기능만 본다(기본은 세 기능 모두)")
+    ap.add_argument("--feature", choices=list(SPECS), help="이 기능만 본다(기본은 모든 기능)")
     ap.add_argument("--tests-dir", default="src/test/java/estate", help="상대 경로는 저장소 루트 기준")
     a = ap.parse_args()
     td = Path(a.tests_dir)
