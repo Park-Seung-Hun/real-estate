@@ -27,6 +27,7 @@ public class TestSupportConfiguration {
         return registry -> {
             registry.add("spring.security.oauth2.client.provider.google.issuer-uri", FakeGoogleServer::issuer);
             registry.add("estate.oidc.allowed-issuers[0]", FakeGoogleServer::issuer);
+            registry.add("estate.oidc.allowed-issuers[1]", () -> "accounts.google.com");
         };
     }
 
