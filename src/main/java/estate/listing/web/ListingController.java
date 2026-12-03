@@ -1,11 +1,15 @@
 package estate.listing.web;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import estate.common.web.PathIds;
 import estate.household.authz.Access;
 import estate.household.authz.HouseholdMembership;
 import estate.household.authz.Permission;
@@ -27,5 +31,28 @@ class ListingController {
     @ResponseStatus(HttpStatus.CREATED)
     ListingService.ListingDetail register(HouseholdMembership membership, @RequestBody(required = false) String body) {
         return listings.register(membership.householdId(), body);
+    }
+
+    @PutMapping("/api/v1/household/listings/{listingId}")
+    @Access(Permission.LISTING_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void update(@PathVariable String listingId, HouseholdMembership membership,
+            @RequestBody(required = false) String body) {
+        listings.update(membership.householdId(), PathIds.parse(listingId), body);
+    }
+
+    @PutMapping("/api/v1/household/listings/{listingId}/status")
+    @Access(Permission.LISTING_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void changeStatus(@PathVariable String listingId, HouseholdMembership membership,
+            @RequestBody(required = false) String body) {
+        listings.changeStatus(membership.householdId(), PathIds.parse(listingId), body);
+    }
+
+    @DeleteMapping("/api/v1/household/listings/{listingId}")
+    @Access(Permission.LISTING_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@PathVariable String listingId, HouseholdMembership membership) {
+        listings.delete(membership.householdId(), PathIds.parse(listingId));
     }
 }

@@ -39,6 +39,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -56,6 +57,7 @@ import estate.support.SessionRows;
  * 숫자 표기(92000.0, 84.970000, 1e400)가 직렬화 도구를 거치며 바뀌지 않게 본문은 JSON 문자열을 직접 쓴다.
  * 등록할 단지는 요청 전에 관심 단지가 아니다. 400 뒤 관심 단지 행이 없음이 뜻을 가지게, 같은 단지의 올바른 등록이 관심 단지 행을 만드는 것을 같은 테스트에서 확인한다.
  * 오늘은 주입한 Clock(테스트 시작 시각에 멈춤)을 Asia/Seoul로 바꾼 날짜다(research R10).
+ * T048 B6(수정과 상태 변경 몫): contracts UpdateListing, UpdateStatus와 research R8 표. 거절 뒤에는 매물 행의 암호문 바이트까지 그대로인지 본다.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -79,16 +81,21 @@ class ListingBodySecurityTest {
     static final String RETRY = "잠시 후 다시 시도해 주세요.";
     static final String UNKNOWN_FIELD = "알 수 없는 필드가 있습니다.";
     static final String UNREADABLE_BODY = "요청 본문을 읽을 수 없습니다.";
-    static final Map<String, String> FIELD_DETAILS = Map.of(
-            "#/complexId", RETRY,
-            "#/dong", "동은 1자 이상 20자 이하로 입력해 주세요.",
-            "#/ho", "호는 20자 이하로 입력해 주세요.",
-            "#/exclusiveArea", "전용면적은 1.00부터 999.99까지 입력해 주세요.",
-            "#/address", "주소는 1자 이상 100자 이하로 입력해 주세요.",
-            "#/visitAt", "방문 일시를 날짜와 시각으로 입력해 주세요.",
-            "#/askingPrice", "호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.",
-            "#/priceSource", "호가 출처를 목록에서 골라 주세요.",
-            "#/checkedOn", "호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.");
+    static final Map<String, String> FIELD_DETAILS = Map.ofEntries(
+            Map.entry("#/complexId", RETRY),
+            Map.entry("#/dong", "동은 1자 이상 20자 이하로 입력해 주세요."),
+            Map.entry("#/ho", "호는 20자 이하로 입력해 주세요."),
+            Map.entry("#/exclusiveArea", "전용면적은 1.00부터 999.99까지 입력해 주세요."),
+            Map.entry("#/address", "주소는 1자 이상 100자 이하로 입력해 주세요."),
+            Map.entry("#/visitAt", "방문 일시를 날짜와 시각으로 입력해 주세요."),
+            Map.entry("#/askingPrice", "호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요."),
+            Map.entry("#/priceSource", "호가 출처를 목록에서 골라 주세요."),
+            Map.entry("#/checkedOn", "호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요."),
+            Map.entry("#/version", RETRY),
+            Map.entry("#/status", RETRY));
+
+    /** contracts ListingStatus의 enum. */
+    static final List<String> STATUSES = List.of("검토 중", "보류", "포기", "계약");
 
     /** contracts PriceSource의 enum. */
     static final List<String> PRICE_SOURCES = List.of("네이버 부동산", "호갱노노", "KB부동산", "직방", "중개사무소", "기타");
@@ -329,23 +336,325 @@ class ListingBodySecurityTest {
         assertThat(rowCounts()).isEqualTo(List.of(1L, 1L, 1L));
     }
 
+    @Test
+    @DisplayName("T048 B6 004/FR-018 US4-4: 수정의 경계 안의 값(버전 0, 동 20자, 호 비움과 null과 없음과 20자, 주소 100자, 면적 1.00, 999.99, 999.994, 59.9832, 방문 일시 null과 없음과 지난 시각)은 204이고 앞뒤 공백을 뺀 값과 반올림한 면적으로 저장되며 버전이 1이 되고 상태와 호가는 그대로다")
+    void acceptsUpdateBoundaryValues() throws Exception {
+        String dong20 = "가".repeat(19) + "동";
+        String ho20 = "가".repeat(19) + "호";
+        String address100 = "주".repeat(99) + "소";
+        List<Accept> cases = List.of(
+                new Accept("기본(버전 0)", validUpdate(0), "61.25"),
+                new Accept("동 20자와 앞뒤 공백", with(validUpdate(0), "dong", q("  " + dong20 + "  ")), "61.25"),
+                new Accept("동 20 코드 포인트(UTF-16 40자)", with(validUpdate(0), "dong", q("𠀀".repeat(20))), "61.25"),
+                new Accept("호 없음", with(validUpdate(0), "ho", ABSENT), "61.25"),
+                new Accept("호 null", with(validUpdate(0), "ho", "null"), "61.25"),
+                new Accept("호 빈 문자열", with(validUpdate(0), "ho", q("")), "61.25"),
+                new Accept("호 공백만", with(validUpdate(0), "ho", q("   ")), "61.25"),
+                new Accept("호 20자와 앞뒤 공백", with(validUpdate(0), "ho", q(" " + ho20 + " ")), "61.25"),
+                new Accept("주소 100자와 앞뒤 공백", with(validUpdate(0), "address", q("  " + address100 + "  ")), "61.25"),
+                new Accept("면적 1.00", with(validUpdate(0), "exclusiveArea", "1.00"), "1.00"),
+                new Accept("면적 0.995는 1.00", with(validUpdate(0), "exclusiveArea", "0.995"), "1.00"),
+                new Accept("면적 999.99", with(validUpdate(0), "exclusiveArea", "999.99"), "999.99"),
+                new Accept("면적 999.994는 999.99", with(validUpdate(0), "exclusiveArea", "999.994"), "999.99"),
+                new Accept("면적 59.9832는 59.98", with(validUpdate(0), "exclusiveArea", "59.9832"), "59.98"),
+                new Accept("면적 뒤쪽 0만 많은 61.250000", with(validUpdate(0), "exclusiveArea", "61.250000"), "61.25"),
+                new Accept("방문 일시 null", with(validUpdate(0), "visitAt", "null"), "61.25"),
+                new Accept("방문 일시 없음", with(validUpdate(0), "visitAt", ABSENT), "61.25"),
+                new Accept("방문 일시 지난 시각", with(validUpdate(0), "visitAt", q("2020-03-01T09:05")), "61.25"));
+
+        // 매번 새 매물(호와 방문 일시가 있고 면적 84.97, 버전 0)을 고쳐 비우기와 바뀐 값이 드러나게 한다
+        for (Accept c : cases) {
+            long id = registered();
+            expectUpdated(c.label(), id, c.body(), c.storedArea(), update(id, json(c.body())));
+        }
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-018 research R8: 수정 본문의 필드마다 경계 밖, 다른 JSON 타입, 필수 필드 없음과 version 없음, -1, 문자열, 실수, long 범위 밖은 400 VALIDATION_FAILED이고 그 필드의 pointer와 R8 문구이며 매물과 호가가 바뀌지 않고, 올바른 본문은 204")
+    void rejectsEachUpdateField() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        List<Reject> cases = new ArrayList<>();
+        sharedFieldValues().forEach((field, values) -> values.forEach(v -> cases.add(reject(validUpdate(0), field, v))));
+        for (String v : List.of(ABSENT, "-1", q("0"), "0.0", "1.5", "true", "null", "[0]", "{\"v\": 0}", "9223372036854775808")) {
+            cases.add(reject(validUpdate(0), "version", v));
+        }
+        for (Reject c : cases) {
+            expectUnchanged(c, update(id, c.body()), id, before);
+        }
+
+        // 짝: 같은 매물에 지금 버전의 올바른 본문은 204다(위 400이 입력 때문이다)
+        assertThat(update(id, json(validUpdate(0))).getResponse().getStatus()).isEqualTo(204);
+        assertThat(snapshot(id)).isNotEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-014 research R8: 수정 본문의 여러 필드가 틀리면 본문의 필드 순서와 상관없이 R8 표의 순서(동, 호, 전용면적, 주소, 방문 일시, 버전)에서 처음 걸린 필드 하나만 errors에 담는다")
+    void reportsFirstUpdateFieldInTableOrder() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        String bad21 = q("가".repeat(21));
+        List<Reject> cases = List.of(
+                multi(validUpdate(0), "#/dong", Map.of("dong", q(""), "ho", bad21, "version", "-1")),
+                multi(validUpdate(0), "#/ho", Map.of("ho", bad21, "exclusiveArea", "0", "version", q("0"))),
+                multi(validUpdate(0), "#/exclusiveArea", Map.of("exclusiveArea", "0", "address", q(""), "version", ABSENT)),
+                multi(validUpdate(0), "#/address", Map.of("address", q(""), "visitAt", q("2026-12-06"), "version", "-1")),
+                multi(validUpdate(0), "#/visitAt", Map.of("visitAt", q("2026-12-06"), "version", "null")));
+        for (Reject c : cases) {
+            expectUnchanged(c, update(id, c.body()), id, before);
+        }
+
+        assertThat(update(id, reversedJson(validUpdate(0))).getResponse().getStatus()).as("필드 순서를 뒤집은 올바른 본문").isEqualTo(204);
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-014 research R8: 수정 본문의 알 수 없는 필드와 등록에만 있는 필드(complexId, askingPrice, priceSource, checkedOn)는 400 #와 알 수 없는 필드 문구이고, 깨진 JSON, 빈 본문, 객체가 아닌 본문은 400 #와 본문을 읽을 수 없다는 문구이며 매물이 바뀌지 않는다")
+    void rejectsUpdateBodyShape() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        String valid = json(validUpdate(0));
+        String open = valid.substring(0, valid.length() - 1);
+        List<Reject> cases = List.of(
+                new Reject("알 수 없는 필드", open + ", \"memoMarker\": \"x\"}", "#", UNKNOWN_FIELD),
+                new Reject("값이 null인 알 수 없는 필드", open + ", \"brokerMarker\": null}", "#", UNKNOWN_FIELD),
+                new Reject("complexId", open + ", \"complexId\": " + complex + "}", "#", UNKNOWN_FIELD),
+                new Reject("askingPrice", open + ", \"askingPrice\": 92000}", "#", UNKNOWN_FIELD),
+                new Reject("priceSource", open + ", \"priceSource\": " + q("직방") + "}", "#", UNKNOWN_FIELD),
+                new Reject("checkedOn", open + ", \"checkedOn\": " + q(today.toString()) + "}", "#", UNKNOWN_FIELD),
+                new Reject("status", open + ", \"status\": " + q("보류") + "}", "#", UNKNOWN_FIELD),
+                new Reject("깨진 JSON", open, "#", UNREADABLE_BODY),
+                new Reject("빈 본문", "", "#", UNREADABLE_BODY),
+                new Reject("배열 본문", "[" + valid + "]", "#", UNREADABLE_BODY),
+                new Reject("문자열 본문", q("textMarker"), "#", UNREADABLE_BODY),
+                new Reject("숫자 본문", "0", "#", UNREADABLE_BODY),
+                new Reject("true 본문", "true", "#", UNREADABLE_BODY),
+                new Reject("null 본문", "null", "#", UNREADABLE_BODY));
+        for (Reject c : cases) {
+            MvcResult result = update(id, c.body());
+            expectUnchanged(c, result, id, before);
+            assertThat(text(result)).as(c.label() + " 응답에 보낸 이름과 값").doesNotContain("memoMarker").doesNotContain("brokerMarker")
+                    .doesNotContain("textMarker");
+        }
+
+        assertThat(update(id, valid).getResponse().getStatus()).isEqualTo(204);
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-019 research R8: version은 상한이 없어 지금 값과 다른 아주 큰 정수(4294967296, 32비트로 자르면 0)는 400이 아니라 409 LISTING_MODIFIED이고 매물이 바뀌지 않으며, 지금 버전은 204")
+    void hugeVersionIsConflict() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        assertThat(readListing(id).path("version").intValue()).isZero();
+
+        expectProblem(update(id, json(with(validUpdate(0), "version", "4294967296"))), "version 4294967296", 409,
+                ResponseOrderSecurityTest.LISTING_MODIFIED);
+        assertThat(snapshot(id)).isEqualTo(before);
+
+        assertThat(update(id, json(validUpdate(0))).getResponse().getStatus()).isEqualTo(204);
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-017 US4-2: 상태 넷(보류, 포기, 계약, 검토 중)은 각각 204이고 저장되며 버전이 하나씩 오르고 동, 호, 주소, 호가는 그대로다")
+    void acceptsEachStatus() throws Exception {
+        long id = registered();
+        JsonNode original = readListing(id);
+        List<String> order = List.of("보류", "포기", "계약", "검토 중");
+        assertThat(order).containsExactlyInAnyOrderElementsOf(STATUSES);
+
+        for (int i = 0; i < order.size(); i++) {
+            String status = order.get(i);
+            MvcResult result = changeStatus(id, json(Map.of("status", q(status))));
+            assertThat(result.getResponse().getStatus()).as(status).isEqualTo(204);
+            assertThat(text(result)).as(status + " 응답 본문 없음").isEmpty();
+            JsonNode read = readListing(id);
+            assertThat(read.path("status").asString()).as(status).isEqualTo(status);
+            assertThat(read.path("version").intValue()).as(status + " 버전").isEqualTo(i + 1);
+            for (String field : List.of("dong", "ho", "exclusiveArea", "address", "visitAt", "askingPrice")) {
+                assertThat(read.path(field)).as(status + " 뒤 " + field).isEqualTo(original.path(field));
+            }
+        }
+        assertThat(jdbc.sql("select status from listing where id = :id").param("id", id).query(String.class).single()).isEqualTo("검토 중");
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-017 US4-2 research R8: 상태 변경 본문의 목록 밖 값, 다른 JSON 타입, status 없음은 400 #/status이고, 알 수 없는 필드(version 포함)는 400 #, 깨진 JSON, 빈 본문, 객체가 아닌 본문은 400 #이며 매물이 바뀌지 않고, 올바른 본문은 204")
+    void rejectsStatusBody() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        Map<String, String> valid = Map.of("status", q("보류"));
+        List<Reject> cases = new ArrayList<>();
+        for (String v : List.of(q("검토중"), q(" 보류"), q("완료"), q(""), "1", "true", "null", "[" + q("보류") + "]",
+                "{\"v\": " + q("보류") + "}", ABSENT)) {
+            cases.add(reject(valid, "status", v));
+        }
+        String validJson = json(valid);
+        String open = validJson.substring(0, validJson.length() - 1);
+        cases.addAll(List.of(
+                new Reject("version", open + ", \"version\": 0}", "#", UNKNOWN_FIELD),
+                new Reject("알 수 없는 필드", open + ", \"memoMarker\": \"x\"}", "#", UNKNOWN_FIELD),
+                new Reject("깨진 JSON", open, "#", UNREADABLE_BODY),
+                new Reject("빈 본문", "", "#", UNREADABLE_BODY),
+                new Reject("배열 본문", "[" + validJson + "]", "#", UNREADABLE_BODY),
+                new Reject("문자열 본문", q("보류"), "#", UNREADABLE_BODY),
+                new Reject("null 본문", "null", "#", UNREADABLE_BODY)));
+        for (Reject c : cases) {
+            expectUnchanged(c, changeStatus(id, c.body()), id, before);
+        }
+
+        assertThat(changeStatus(id, validJson).getResponse().getStatus()).isEqualTo(204);
+        assertThat(readListing(id).path("status").asString()).isEqualTo("보류");
+    }
+
+    @Test
+    @DisplayName("T048 B6 004/FR-017 004/FR-018 research R8 실서버: 수정과 상태 변경의 대표 경우(동 21자, 문자열 version, version -1, 알 수 없는 필드, 깨진 JSON, 빈 본문, 목록 밖 상태)는 400 problem+json이고 R8 문구, MockMvc 본문과 같으며 매물이 바뀌지 않고, 올바른 본문은 204")
+    void rejectsUpdateAndStatusOnRealServer() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        String session = person.cookie().getValue();
+        String valid = json(validUpdate(0));
+        String validStatus = json(Map.of("status", q("보류")));
+        String item = PATH + "/" + id;
+        record Sent(String path, Reject reject) {
+        }
+        List<Sent> cases = List.of(
+                new Sent(item, reject(validUpdate(0), "dong", q("가".repeat(20) + "qzdongMarker"))),
+                new Sent(item, reject(validUpdate(0), "version", q("0"))),
+                new Sent(item, reject(validUpdate(0), "version", "-1")),
+                new Sent(item, new Reject("알 수 없는 필드", valid.substring(0, valid.length() - 1) + ", \"memoMarker\": \"x\"}", "#", UNKNOWN_FIELD)),
+                new Sent(item, new Reject("깨진 JSON", valid.substring(0, valid.length() - 1), "#", UNREADABLE_BODY)),
+                new Sent(item, new Reject("빈 본문", "", "#", UNREADABLE_BODY)),
+                new Sent(item + "/status", reject(Map.of("status", q("보류")), "status", q("완료"))),
+                new Sent(item + "/status", new Reject("상태 빈 본문", "", "#", UNREADABLE_BODY)));
+
+        for (Sent s : cases) {
+            Reject c = s.reject();
+            JsonNode body = expectProblem(realPut(session, s.path(), c.body()), c.label(), 400, validation(c.pointer(), c.detail()));
+            MvcResult mock = put(s.path(), c.body());
+            assertThat(mock.getResponse().getStatus()).as(c.label()).isEqualTo(400);
+            assertThat(JSON.readTree(text(mock))).as("%s의 MockMvc 본문과 같다", c.label()).isEqualTo(body);
+            assertThat(snapshot(id)).as(c.label() + " 뒤 매물").isEqualTo(before);
+        }
+
+        assertThat(realPut(session, item, valid).statusCode()).isEqualTo(204);
+        assertThat(realPut(session, item + "/status", validStatus).statusCode()).isEqualTo(204);
+        assertThat(readListing(id).path("version").intValue()).isEqualTo(2);
+    }
+
+    /** 올바른 수정 본문(필드 이름과 JSON 원문). 등록 본문(valid())과 모든 값이 다르고, 필드 순서는 research R8 표의 순서다. */
+    private static Map<String, String> validUpdate(int version) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("dong", q("수정동"));
+        body.put("ho", q("수정호"));
+        body.put("exclusiveArea", "61.25");
+        body.put("address", q("수정 주소 5-6"));
+        body.put("visitAt", q("2026-12-20T09:15"));
+        body.put("version", String.valueOf(version));
+        return body;
+    }
+
+    /** 올바른 본문으로 등록한 매물 번호. */
+    private long registered() throws Exception {
+        MvcResult result = register(json(valid()));
+        assertThat(result.getResponse().getStatus()).as("등록").isEqualTo(201);
+        return JSON.readTree(text(result)).path("listingId").longValue();
+    }
+
+    /** 매물 행(암호문 바이트 포함)과 그 호가 행을 한 문자열로. 거절한 요청 뒤 같아야 한다. */
+    private String snapshot(long id) {
+        return jdbc.sql("""
+                        select encode(dong, 'hex') || '|' || coalesce(encode(ho, 'hex'), '-') || '|' || exclusive_area::text || '|'
+                               || coalesce(visit_at::text, '-') || '|' || encode(address, 'hex') || '|' || status || '|' || version || '|'
+                               || (select string_agg(amount || ' ' || source || ' ' || checked_on, ',' order by id)
+                                   from asking_price where listing_id = l.id)
+                        from listing l where id = :id""")
+                .param("id", id).query(String.class).single();
+    }
+
+    /** 204, 본문 없음. 조회 응답과 저장된 행이 보낸 값(앞뒤 공백을 뺀 문자열, 비운 호와 방문 일시는 null, 반올림한 면적)이고 버전 1, 상태와 호가는 등록 그대로다. */
+    private void expectUpdated(String label, long id, Map<String, String> body, String storedArea, MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).as(label + " 상태").isEqualTo(204);
+        assertThat(text(result)).as(label + " 응답 본문 없음").isEmpty();
+        String dong = storedText(body, "dong");
+        String ho = storedText(body, "ho");
+        String address = storedText(body, "address");
+        String visitAt = storedText(body, "visitAt");
+
+        JsonNode read = readListing(id);
+        assertThat(read.path("dong").asString()).as(label + " dong").isEqualTo(dong);
+        if (ho == null) {
+            assertThat(read.path("ho").isNull()).as(label + " ho는 null").isTrue();
+        } else {
+            assertThat(read.path("ho").asString()).as(label + " ho").isEqualTo(ho);
+        }
+        assertThat(read.path("exclusiveArea").decimalValue()).as(label + " exclusiveArea").isEqualByComparingTo(storedArea);
+        assertThat(read.path("address").asString()).as(label + " address").isEqualTo(address);
+        if (visitAt == null) {
+            assertThat(read.path("visitAt").isNull()).as(label + " visitAt은 null").isTrue();
+        } else {
+            assertThat(read.path("visitAt").asString()).as(label + " visitAt").isEqualTo(visitAt);
+        }
+        assertThat(read.path("status").asString()).as(label).isEqualTo("검토 중");
+        assertThat(read.path("version").intValue()).as(label + " 버전").isEqualTo(1);
+
+        record Row(int dongBytes, Integer hoBytes, String area, int addressBytes, Timestamp visitAt, int version) {
+        }
+        Row row = jdbc.sql("""
+                        select octet_length(dong), octet_length(ho), exclusive_area::text, octet_length(address), visit_at, version
+                        from listing where id = :id""")
+                .param("id", id)
+                .query((rs, n) -> new Row(rs.getInt(1), (Integer) rs.getObject(2), rs.getString(3), rs.getInt(4), rs.getTimestamp(5),
+                        rs.getInt(6)))
+                .single();
+        assertThat(row.dongBytes()).as(label + " 동 암호문 길이").isEqualTo(cipherLength(dong));
+        assertThat(row.hoBytes()).as(label + " 호 암호문 길이(비움은 null)").isEqualTo(ho == null ? null : cipherLength(ho));
+        assertThat(row.area()).as(label + " 저장된 면적").isEqualTo(storedArea);
+        assertThat(row.addressBytes()).as(label + " 주소 암호문 길이").isEqualTo(cipherLength(address));
+        assertThat(row.visitAt() == null ? null : row.visitAt().toInstant()).as(label + " 방문 일시(한국 시간)")
+                .isEqualTo(visitAt == null ? null : LocalDateTime.parse(visitAt).atZone(SEOUL).toInstant());
+        assertThat(row.version()).as(label).isEqualTo(1);
+        assertThat(jdbc.sql("select amount || '|' || source || '|' || checked_on::text from asking_price where listing_id = :id")
+                .param("id", id).query(String.class).list()).as(label + " 호가는 그대로")
+                .containsExactly("92000|직방|" + today);
+    }
+
+    private void expectUnchanged(Reject c, MvcResult result, long id, String before) throws Exception {
+        expectProblem(result, c.label(), 400, validation(c.pointer(), c.detail()));
+        assertThat(snapshot(id)).as(c.label() + " 뒤 매물과 호가").isEqualTo(before);
+    }
+
+    private JsonNode readListing(long id) throws Exception {
+        MvcResult read = mvc.perform(https(get(PATH + "/" + id)).cookie(person.cookie())).andReturn();
+        assertThat(read.getResponse().getStatus()).as("조회").isEqualTo(200);
+        return JSON.readTree(text(read));
+    }
+
+    private MvcResult update(long id, String body) throws Exception {
+        return put(PATH + "/" + id, body);
+    }
+
+    private MvcResult changeStatus(long id, String body) throws Exception {
+        return put(PATH + "/" + id + "/status", body);
+    }
+
+    private MvcResult put(String path, String body) throws Exception {
+        return mvc.perform(https(MockMvcRequestBuilders.put(path)).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+    }
+
+    private HttpResponse<String> realPut(String session, String path, String body) throws Exception {
+        return server.send(HttpRequest.newBuilder(server.url(path)).timeout(Duration.ofSeconds(30))
+                .PUT(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .header("Origin", ORIGIN).header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .header("Cookie", LoginClient.SESSION_COOKIE + "=" + session));
+    }
+
     /** 필드마다 경계 밖, 다른 JSON 타입, 없음. 다른 필드는 모두 올바르다. */
     private List<Reject> fieldRejections() {
         String c = String.valueOf(complex);
         List<Reject> cases = new ArrayList<>();
         add(cases, "complexId", "0", "-1", q(c), c + ".0", "true", "null", "[" + c + "]", "{\"id\": " + c + "}",
                 "9223372036854775808", ABSENT);
-        add(cases, "dong", q(""), q("   "), q("가".repeat(20) + "동"), q("  " + "가".repeat(20) + "동  "), q("𠀀".repeat(21)),
-                "101", "true", "null", "[" + q("가짜동") + "]", "{\"v\": " + q("가짜동") + "}", ABSENT);
-        add(cases, "ho", q("가".repeat(20) + "호"), q(" " + "가".repeat(20) + "호 "), q("𠀀".repeat(21)), "1203", "true",
-                "[" + q("가짜호") + "]", "{\"v\": " + q("가짜호") + "}");
-        add(cases, "exclusiveArea", "0.994", "999.995", "84.97501", "84.970000000000000000001", "0", "-84.97", "1000",
-                q("84.97"), "true", "null", "[84.97]", "{\"v\": 84.97}", ABSENT);
-        add(cases, "address", q(""), q("   "), q("주".repeat(100) + "소"), q(" " + "주".repeat(100) + "소 "), "123", "true", "null",
-                "[" + q("예시동 123-4") + "]", "{\"v\": " + q("예시동 123-4") + "}", ABSENT);
-        add(cases, "visitAt", q("2026-12-06T14:30:00"), q("2026-12-06T14:30+09:00"), q("2026-12-06T14:30Z"), q("2026-12-06"),
-                q("2026-12-06 14:30"), q("2026-13-06T14:30"), q(""), "202612061430", "true", "[" + q("2026-12-06T14:30") + "]",
-                "{\"v\": " + q("2026-12-06T14:30") + "}");
+        sharedFieldValues().forEach((field, values) -> add(cases, field, values.toArray(String[]::new)));
         add(cases, "askingPrice", "0", "10000000", "-1", "1.5", "92000.0", q("92000"), "true", "null", "[92000]", "{\"v\": 92000}",
                 "9223372036854775808", "-9223372036854775809", ABSENT);
         add(cases, "priceSource", q("네이버"), q("부동산앱"), q(""), "1", "true", "null", "[" + q("직방") + "]",
@@ -356,6 +665,23 @@ class ListingBodySecurityTest {
         return cases;
     }
 
+    /** 등록과 수정이 같은 규칙으로 받는 필드(research R8 표의 순서)의 경계 밖, 다른 JSON 타입, 없음. */
+    private static Map<String, List<String>> sharedFieldValues() {
+        Map<String, List<String>> values = new LinkedHashMap<>();
+        values.put("dong", List.of(q(""), q("   "), q("가".repeat(20) + "동"), q("  " + "가".repeat(20) + "동  "), q("𠀀".repeat(21)),
+                "101", "true", "null", "[" + q("가짜동") + "]", "{\"v\": " + q("가짜동") + "}", ABSENT));
+        values.put("ho", List.of(q("가".repeat(20) + "호"), q(" " + "가".repeat(20) + "호 "), q("𠀀".repeat(21)), "1203", "true",
+                "[" + q("가짜호") + "]", "{\"v\": " + q("가짜호") + "}"));
+        values.put("exclusiveArea", List.of("0.994", "999.995", "84.97501", "84.970000000000000000001", "0", "-84.97", "1000",
+                q("84.97"), "true", "null", "[84.97]", "{\"v\": 84.97}", ABSENT));
+        values.put("address", List.of(q(""), q("   "), q("주".repeat(100) + "소"), q(" " + "주".repeat(100) + "소 "), "123", "true", "null",
+                "[" + q("예시동 123-4") + "]", "{\"v\": " + q("예시동 123-4") + "}", ABSENT));
+        values.put("visitAt", List.of(q("2026-12-06T14:30:00"), q("2026-12-06T14:30+09:00"), q("2026-12-06T14:30Z"), q("2026-12-06"),
+                q("2026-12-06 14:30"), q("2026-13-06T14:30"), q(""), "202612061430", "true", "[" + q("2026-12-06T14:30") + "]",
+                "{\"v\": " + q("2026-12-06T14:30") + "}"));
+        return values;
+    }
+
     private void add(List<Reject> cases, String field, String... values) {
         for (String value : values) {
             cases.add(reject(field, value));
@@ -363,13 +689,21 @@ class ListingBodySecurityTest {
     }
 
     private Reject reject(String field, String value) {
+        return reject(valid(), field, value);
+    }
+
+    private static Reject reject(Map<String, String> base, String field, String value) {
         String pointer = "#/" + field;
-        return new Reject(field + " " + value, json(with(valid(), field, value)), pointer, FIELD_DETAILS.get(pointer));
+        return new Reject(field + " " + value, json(with(base, field, value)), pointer, FIELD_DETAILS.get(pointer));
     }
 
     /** 여러 필드를 바꾸고 본문의 필드 순서를 뒤집는다. */
     private Reject multi(String pointer, Map<String, String> changes) {
-        Map<String, String> body = valid();
+        return multi(valid(), pointer, changes);
+    }
+
+    private static Reject multi(Map<String, String> base, String pointer, Map<String, String> changes) {
+        Map<String, String> body = base;
         for (Map.Entry<String, String> change : changes.entrySet()) {
             body = with(body, change.getKey(), change.getValue());
         }

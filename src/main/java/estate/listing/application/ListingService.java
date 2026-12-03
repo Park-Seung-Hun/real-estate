@@ -23,7 +23,7 @@ import estate.listing.domain.Listing;
 import estate.listing.domain.ListingColumns;
 import estate.listing.domain.ListingRepository;
 
-/** 매물 등록과 조회(research R2, R3, R6). 매물의 동, 호, 주소는 로그에 쓰지 않는다. */
+/** 매물 등록, 조회, 수정, 상태 변경, 삭제(research R2, R3, R5, R6, R7). 매물의 동, 호, 주소는 로그에 쓰지 않는다. */
 @Service
 public class ListingService {
 
@@ -97,13 +97,61 @@ public class ListingService {
     public ListingDetail find(long householdId, long listingId) {
         Listing listing = listings.findByHouseholdIdAndId(householdId, listingId)
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
-        if (!interestRows.existsById(new InterestComplex.Key(householdId, listing.getComplexId()))) {
-            throw new ProblemException(ProblemCode.COMPLEX_NOT_INTEREST);
-        }
+        requireInterest(householdId, listing.getComplexId());
         // 호가 없는 매물은 없다. 비었으면 매물을 읽은 뒤 삭제가 커밋된 것이다
         AskingPrice price = prices.findFirstByListingIdOrderByCheckedOnDescIdDesc(listingId)
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
         return detail(listing, price);
+    }
+
+    /** 매물 행 잠금, 본문 검증, 관심 단지, 버전 확인 순서다(research R3, R5). 호가는 바꾸지 않는다. */
+    @Transactional
+    public void update(long householdId, long listingId, String body) {
+        long complexId = lock(householdId, listingId);
+        ListingBodies.UpdateListing request = bodies.update(body);
+        requireInterest(householdId, complexId);
+        // 잠금 뒤에 처음 읽어야 앞선 트랜잭션이 커밋한 값이다
+        Listing listing = listings.getReferenceById(listingId);
+        // 본문 값은 long이다. int로 좁히면 범위 밖 값이 지금 버전과 같아질 수 있다
+        if (request.version() != listing.getVersion()) {
+            throw new ProblemException(ProblemCode.LISTING_MODIFIED);
+        }
+        listing.update(columns.encryptDong(listingId, request.dong()), columns.encryptHo(listingId, request.ho()),
+                request.exclusiveArea(), columns.encryptAddress(listingId, request.address()), request.visitAt());
+    }
+
+    /** 버전을 비교하지 않는다. 버전은 올려 그사이 열린 수정 화면의 저장이 409가 되게 한다(research R5). */
+    @Transactional
+    public void changeStatus(long householdId, long listingId, String body) {
+        long complexId = lock(householdId, listingId);
+        ListingBodies.UpdateStatus request = bodies.status(body);
+        requireInterest(householdId, complexId);
+        listings.getReferenceById(listingId).changeStatus(request.status());
+    }
+
+    /** 호가와 매물만 삭제하고 관심 단지는 남긴다(research R7). */
+    @Transactional
+    public void delete(long householdId, long listingId) {
+        requireInterest(householdId, lock(householdId, listingId));
+        // 007이 다른 구성원의 임장 기록 거절과 기록 삭제를, 010이 방문 알림 발송 기록 삭제를 넣는 자리
+        jdbc.sql("delete from asking_price where listing_id = :id").param("id", listingId).update();
+        jdbc.sql("delete from listing where id = :id").param("id", listingId).update();
+    }
+
+    /** 매물 행을 잠그고 단지 번호를 돌려준다. 다른 가구의 매물과 없는 매물은 같은 404다. 가구 행은 잠그지 않는다. */
+    private long lock(long householdId, long listingId) {
+        return jdbc.sql("select complex_id from listing where id = :id and household_id = :householdId for update")
+                .param("id", listingId)
+                .param("householdId", householdId)
+                .query(Long.class)
+                .optional()
+                .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
+    }
+
+    private void requireInterest(long householdId, long complexId) {
+        if (!interestRows.existsById(new InterestComplex.Key(householdId, complexId))) {
+            throw new ProblemException(ProblemCode.COMPLEX_NOT_INTEREST);
+        }
     }
 
     private ListingDetail detail(Listing listing, AskingPrice price) {

@@ -2,6 +2,7 @@ package estate.listing.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
@@ -46,6 +47,7 @@ import estate.support.HouseholdLock;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
@@ -61,6 +63,8 @@ import estate.support.SessionRows;
  * T038 B5(등록 몫): 가구 삭제와 매물 등록, 관심 단지 빼기와 매물 등록, 가구 삭제의 매물 행 잠금(research R6, R7, FR-022).
  * 가구 삭제는 잠금 연결이 흉내 내지 않고 실제 API(재인증 대상이라 로그인 직후, 시계를 옮기지 않음)로 보낸다.
  * 403 NO_HOUSEHOLD 본문은 MockMvc와 실제 서버(RANDOM_PORT) 둘 다로 본다.
+ * T048 B5(수정 몫): 매물 수정과 수정, 상태 변경, 매물 삭제, 가구 삭제가 매물 행 잠금에서 줄 서는 순서(research R5, R6, R7).
+ * 매물 행을 다른 연결이 먼저 잡고, 먼저 보낼 요청이 기다리는 것을 확인한 뒤 다음 요청을 보내 줄 선 순서를 정한다.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -359,6 +363,129 @@ class LockOrderSecurityTest {
         assertThat(listingRows(w.householdA())).isEmpty();
         assertThat(rowsOf(w.householdA())).isEmpty();
         assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("T048 B5 004/FR-019 R5 R6: 다른 연결이 매물 행을 잡은 동안 같은 버전의 수정 두 건이 줄 서면 먼저 줄 선 수정이 204, 뒤의 수정이 409 LISTING_MODIFIED이고 먼저 처리된 값과 버전 1이 남는다(수정의 매물 행 for update를 지우면 둘 다 버전 0을 읽어 204가 되어 실패)")
+    void queuedSameVersionUpdatesKeepFirst() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> first;
+        Future<MvcResult> second;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            first = submit(() -> mvc.perform(update(w.ownerA(), listing, "가짜동V101", 0)).andReturn());
+            lock.awaitWaiting(1);
+            second = submit(() -> mvc.perform(update(w.memberA(), listing, "가짜동V202", 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(first.isDone()).as("매물 행 잠금이 있는 동안 수정이 끝나면 안 된다").isFalse();
+            assertThat(second.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(first.get(10, TimeUnit.SECONDS), 204);
+        ResponseOrderSecurityTest.expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
+        JsonNode read = read(w.ownerA(), listing);
+        assertThat(read.path("dong").asString()).as("먼저 처리된 수정의 값이 남는다").isEqualTo("가짜동V101");
+        assertThat(read.path("version").intValue()).as("수정 한 번만 버전을 올린다").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T048 B5 004/FR-017 004/FR-019 R5 R6: 다른 연결이 매물 행을 잡은 동안 상태 변경 뒤에 같은 버전의 수정이 줄 서면 상태 변경이 204, 수정이 409 LISTING_MODIFIED이고 바뀐 상태와 원래 동이 남는다(수정의 매물 행 for update를 지우면 수정이 버전 0을 읽어 204가 되어 실패)")
+    void updateAfterStatusChangeConflicts() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> statusChange;
+        Future<MvcResult> edit;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            statusChange = submit(() -> mvc.perform(status(w.memberA(), listing, "보류")).andReturn());
+            lock.awaitWaiting(1);
+            edit = submit(() -> mvc.perform(update(w.ownerA(), listing, "가짜동V303", 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(statusChange.isDone()).as("매물 행 잠금이 있는 동안 상태 변경이 끝나면 안 된다").isFalse();
+            assertThat(edit.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(statusChange.get(10, TimeUnit.SECONDS), 204);
+        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
+        JsonNode read = read(w.ownerA(), listing);
+        assertThat(read.path("status").asString()).isEqualTo("보류");
+        assertThat(read.path("dong").asString()).as("수정의 값은 저장되지 않는다").isEqualTo("가짜동P101");
+        assertThat(read.path("version").intValue()).as("상태 변경이 버전을 올린다").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T048 B5 004/FR-021 R6 R7: 다른 연결이 매물 행을 잡은 동안 매물 삭제 뒤에 수정이 줄 서면 삭제가 204, 수정이 404 NOT_FOUND이고 매물과 호가 행이 없다(수정의 매물 행 for update를 지우면 수정이 지워지기 전 행을 읽어 404가 아니게 되어 실패)")
+    void updateAfterListingDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> edit;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(write(delete(LISTINGS + "/" + listing), w.memberA())).andReturn());
+            lock.awaitWaiting(1);
+            edit = submit(() -> mvc.perform(update(w.ownerA(), listing, "가짜동V404", 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 삭제가 끝나면 안 된다").isFalse();
+            assertThat(edit.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
+        assertThat(priceCount(listing)).as("호가 행이 없다").isZero();
+    }
+
+    @Test
+    @DisplayName("T048 B5 004/FR-022 R6 R7: 가구 삭제 API가 매물 행 잠금을 기다리는 동안 온 수정은 그 뒤에 줄 서고, 가구 삭제 204 뒤 수정은 404 NOT_FOUND이며 매물, 호가, 가구 행이 없다(수정의 매물 행 for update를 지우면 수정이 지워지기 전 행을 읽어 404가 아니게 되어 실패)")
+    void updateAfterHouseholdDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> edit;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            edit = submit(() -> mvc.perform(update(w.memberA(), listing, "가짜동V505", 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(edit.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(priceCount(listing)).isZero();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    /** 매물 수정 요청. 동과 버전만 바꾸고 나머지는 경계 안의 가짜 값이다. */
+    private MockHttpServletRequestBuilder update(Person person, long listingId, String dong, int version) {
+        String body = JSON.writeValueAsString(JSON.createObjectNode().put("dong", dong).put("ho", "가짜호0202").put("exclusiveArea", 59.98)
+                .put("address", "가짜주소 8-8").put("visitAt", "2026-12-06T14:30").put("version", version));
+        return ListingWrite.UPDATE.mock(String.valueOf(listingId), body).cookie(person.cookie());
+    }
+
+    private MockHttpServletRequestBuilder status(Person person, long listingId, String status) {
+        String body = JSON.writeValueAsString(JSON.createObjectNode().put("status", status));
+        return ListingWrite.STATUS.mock(String.valueOf(listingId), body).cookie(person.cookie());
+    }
+
+    /** 매물 조회가 200이고 그 본문을 준다. */
+    private JsonNode read(Person person, long listingId) throws Exception {
+        MvcResult result = mvc.perform(write(get(LISTINGS + "/" + listingId), person)).andReturn();
+        expectStatus(result, 200);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     /** 관심 단지를 API로 추가하고 매물 하나를 API로 등록한다. 매물과 첫 호가가 있음을 확인하고 매물 번호를 준다. */

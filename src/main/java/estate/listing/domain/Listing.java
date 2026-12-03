@@ -72,12 +72,23 @@ public class Listing {
         this.status = ListingStatus.REVIEWING;
     }
 
-    public long getId() {
-        return id;
+    /** 값을 바꾸고 버전을 올린다. 호출하는 쪽이 행을 잠그고 버전을 확인한다(research R5). */
+    public void update(byte[] dong, byte[] ho, BigDecimal exclusiveArea, byte[] address, Instant visitAt) {
+        this.dong = dong;
+        this.ho = ho;
+        this.exclusiveArea = exclusiveArea;
+        this.address = address;
+        this.visitAt = visitAt;
+        version++;
     }
 
-    public long getHouseholdId() {
-        return householdId;
+    public void changeStatus(ListingStatus status) {
+        this.status = status;
+        version++;
+    }
+
+    public long getId() {
+        return id;
     }
 
     public long getComplexId() {
