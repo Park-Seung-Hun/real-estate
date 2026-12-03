@@ -310,7 +310,7 @@ async function expectSent(body: object) {
 }
 
 describe('매물 등록 화면(US3-1, FR-013)', () => {
-  it('US3-1: 단지 상세에서 매물 등록을 누르면 입력란과 처음 값이 보이고 중개사 전화번호 입력란이 없다', async () => {
+  it('US3-1, 004/SC-003: 단지 상세에서 매물 등록을 누르면 입력란과 처음 값이 보이고 중개사 전화번호 입력란이 없다', async () => {
     server()
     openAt(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: SUBMIT }))
@@ -404,7 +404,7 @@ describe('매물 등록 화면(US3-1, FR-013)', () => {
 })
 
 describe('저장과 매물 상세로 이동(US3-2, US3-4)', () => {
-  it('US3-2, US3-4: 방문 일시를 비우고 저장하면 null을 보내고 매물 상세가 열리며 뒤로 가면 단지 상세다', async () => {
+  it('US3-2, US3-4, 004/SC-003: 방문 일시를 비우고 저장하면 null을 보내고 매물 상세가 열리며 뒤로 가면 단지 상세다', async () => {
     server({ listing: listingOf({ visitAt: null }) })
     openAt(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: SUBMIT }))

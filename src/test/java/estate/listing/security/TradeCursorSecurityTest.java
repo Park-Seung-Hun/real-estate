@@ -76,7 +76,7 @@ class TradeCursorSecurityTest {
     }
 
     @Test
-    @DisplayName("T025 B10 FR-006 SC-007: limit을 1부터 25까지와 50으로 바꿔 끝까지 이어 받아도 거래 번호가 계약일과 번호의 내림차순 그대로 겹치거나 빠지지 않고, 마지막 페이지에서만 nextCursor가 null이다")
+    @DisplayName("T025 B10 FR-006 004/SC-007: limit을 1부터 25까지와 50으로 바꿔 끝까지 이어 받아도 거래 번호가 계약일과 번호의 내림차순 그대로 겹치거나 빠지지 않고, 마지막 페이지에서만 nextCursor가 null이다")
     void pagesCoverAllWithoutOverlap() throws Exception {
         Standard s = complexes.standard(freezeToday());
         List<Integer> limits = new ArrayList<>(IntStream.rangeClosed(1, 25).boxed().toList());
@@ -142,7 +142,7 @@ class TradeCursorSecurityTest {
     }
 
     @Test
-    @DisplayName("T025 B10 FR-006 SC-007: 첫 페이지를 받은 뒤 더 늦은 계약일 거래와 커서와 같은 계약일의 새 거래를 넣어도 다음 페이지는 남은 5건 그대로이고, 새로 연 목록에는 두 거래가 있다")
+    @DisplayName("T025 B10 FR-006 004/SC-007: 첫 페이지를 받은 뒤 더 늦은 계약일 거래와 커서와 같은 계약일의 새 거래를 넣어도 다음 페이지는 남은 5건 그대로이고, 새로 연 목록에는 두 거래가 있다")
     void insertBetweenPagesDoesNotRepeat() throws Exception {
         LocalDate today = freezeToday();
         Standard s = complexes.standard(today);

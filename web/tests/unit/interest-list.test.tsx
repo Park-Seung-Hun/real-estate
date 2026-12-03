@@ -158,8 +158,8 @@ function namesIn(sheet: ReturnType<typeof within>) {
     .flatMap((button: HTMLElement) => candidates.filter((c) => (button.textContent ?? '').includes(c.name)).map((c) => c.name))
 }
 
-describe('첫 화면(US1-1, SC-001)', () => {
-  it('US1-1, FR-002: 가구 있음이면 다른 입력 없이 /가 관심 단지 목록이고 목록을 한 번 요청하며 버튼 셋이 있다', async () => {
+describe('첫 화면(US1-1)', () => {
+  it('US1-1, FR-002, 004/SC-001: 가구 있음이면 다른 입력 없이 /가 관심 단지 목록이고 목록을 한 번 요청하며 버튼 셋이 있다', async () => {
     server()
     openAt('/')
     await screen.findByText('예시마을 가단지')
@@ -390,7 +390,7 @@ describe('가족 초대 화면(US1-10, US1-11)', () => {
       texts: ['보낸 초대', '11월 18일 만듦, 3일 남음'],
     },
     { label: 'member', household: asMember, invitations: [], shown: ['가구 나가기'], hidden: ['초대 링크 만들기', '가구 삭제'], texts: [] },
-  ])('US1-10, SC-001: [$label] 가족 초대 버튼 한 번으로 /household에 002의 내용이 보이고 로그아웃은 목록에만 있다', async ({ household, invitations, shown, hidden, texts }) => {
+  ])('US1-10, 004/SC-001: [$label] 가족 초대 버튼 한 번으로 /household에 002의 내용이 보이고 로그아웃은 목록에만 있다', async ({ household, invitations, shown, hidden, texts }) => {
     server({ household, invitations })
     openAt('/')
     await screen.findByRole('heading', { name: HOME })

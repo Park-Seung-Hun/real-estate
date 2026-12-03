@@ -5,7 +5,7 @@
  * 면적은 접근성 이름 "면적"인 `<select>`, 거래 한 줄은 한 요소의 글자 전체다. 추가와 빼기는 204 뒤에 상세를 다시 읽는다.
  * 늦은 응답, 401, 403은 complex-detail-security.test.tsx가 본다. 매물 항목은 US3 몫이다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
 import {
@@ -15,6 +15,7 @@ import {
   mockApi,
   networkError,
   noContent,
+  noInterestComplexes,
   type Reply,
   serverError,
   settle,
@@ -118,16 +119,19 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-type Options = Partial<Detail> & { detail?: Outcome; trades?: TradesRoute }
+type Options = Partial<Detail> & { detail?: Outcome; trades?: TradesRoute; list?: Reply }
 
 /** 관심 단지 여부를 갖는 서버 흉내. 추가와 빼기는 요청을 받은 순간 상태를 바꾼다. */
-function server({ detail, trades = standardTrades, ...initial }: Options = {}) {
+function server({ detail, trades = standardTrades, list, ...initial }: Options = {}) {
   const state: Detail = { areas: [59.9, 84.97, 114], interest: false, remaining: 0, ...initial }
   api = mockApi((call) => {
     if (call.method === 'GET' && call.path === '/api/v1/me') return me
     if (call.method === 'GET' && call.path === '/api/v1/household') return members
     if (call.method === 'GET' && call.path === LIST_PATH) {
-      return { status: 200, body: { interestComplexes: [{ complexId: ID, name: NAME, listingCount: 0, latestTrade: null }] } }
+      return list ?? { status: 200, body: { interestComplexes: [{ complexId: ID, name: NAME, listingCount: 0, latestTrade: null }] } }
+    }
+    if (call.method === 'GET' && call.path === '/api/v1/complexes') {
+      return { status: 200, body: { complexes: [{ complexId: ID, name: NAME, remainingListingCount: 0 }] } }
     }
     if (call.method === 'GET' && call.path === DETAIL_PATH) return detail ?? detailOf(state)
     if (call.method === 'GET' && call.path === TRADES_PATH) {
@@ -200,7 +204,7 @@ describe('면적과 실거래 목록(US2-1~US2-5)', () => {
     expect(tradeQueries()).toEqual([{ area: '59.9', limit: '20' }])
   })
 
-  it('US2-2, FR-006: 20건과 더 보기가 보이고, 누르면 나머지 5건이 순서대로 이어 붙고 더 보기가 사라진다', async () => {
+  it('US2-2, FR-006, 004/SC-007: 20건과 더 보기가 보이고, 누르면 나머지 5건이 순서대로 이어 붙고 더 보기가 사라진다', async () => {
     server()
     await openDetail()
     expect(shownRows()).toEqual(rowsOf(1, 20))
@@ -533,6 +537,22 @@ describe('이동', () => {
     await settle()
     // 매물 등록 화면의 요청은 US3의 몫이다
     api.unmatched.length = 0
+  })
+
+  it('004/SC-002: 관심 단지가 없을 때 단지 추가 시트에서 단지 누르기와 추가 누르기 두 번으로 관심 단지가 된다', async () => {
+    server({ list: noInterestComplexes })
+    openAt('/')
+    fireEvent.click(await screen.findByRole('button', { name: '단지 추가' }))
+    const sheet = within(await screen.findByRole('dialog', { name: '단지 추가' }))
+
+    fireEvent.click(await sheet.findByText(NAME))
+    fireEvent.click(await screen.findByRole('button', { name: ADD }))
+    await screen.findByRole('button', { name: REMOVE })
+    await settle()
+    expectInterestView()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(window.location.pathname).toBe(PAGE)
+    expect(callsOf('PUT', INTEREST_PATH)).toHaveLength(1)
   })
 
   it('목록에서 단지를 누르면 단지 상세에 도착해 이름과 거래가 보인다', async () => {
