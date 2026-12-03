@@ -233,7 +233,7 @@ class ListingRegisterTest {
     }
 
     @Test
-    @DisplayName("US3-5 FR-015 SC-003: 첫 호가 저장이 실패하면 매물, 호가, 관심 단지 행이 하나도 남지 않고, 실패 원인을 없애면 같은 본문이 201이다")
+    @DisplayName("US3-5 FR-015 004/SC-003: 첫 호가 저장이 실패하면 매물, 호가, 관심 단지 행이 하나도 남지 않고, 실패 원인을 없애면 같은 본문이 201이다")
     void priceFailureLeavesNothing() throws Exception {
         long complex = complexes.complex("예시마을 1단지");
         Map<String, Object> request = body(complex);
