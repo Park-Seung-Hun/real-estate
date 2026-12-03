@@ -28,6 +28,8 @@ import {
   settle,
   unauthenticated,
   watchNavigation,
+  leaveToHome,
+  once,
 } from './api-mock'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -198,16 +200,6 @@ function server(initial: { interest: boolean }, routes: Partial<Record<Target, (
   return { state, handler }
 }
 
-/** 처음 한 번만 reply, 그 뒤는 기본 응답 */
-function once(reply: Reply | ((s: State) => Reply)) {
-  let used = false
-  return (s: State): Outcome => {
-    if (used) return undefined
-    used = true
-    return typeof reply === 'function' ? reply(s) : reply
-  }
-}
-
 /** 첫 화면의 관심 단지 목록에서 단지를 눌러 단지 상세를 연다. */
 async function openDetail() {
   window.history.replaceState(null, '', '/')
@@ -227,14 +219,6 @@ async function reach(target: Target) {
   }
   await waitFor(() => expect(hold.held).toBe(true))
   return hold
-}
-
-/** 브라우저 뒤로 가기로 첫 화면(관심 단지 목록)에 돌아간다. */
-async function leaveToHome() {
-  act(() => window.history.back())
-  await screen.findByRole('heading', { name: HOME })
-  await settle()
-  expect(window.location.pathname).toBe('/')
 }
 
 /** 단지 상세의 내용(절 제목, 거래 줄, 추가와 빼기, 더 보기)이 없다. */
@@ -418,7 +402,7 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(규칙 2)', () => {
     // 다른 탭에서 가구가 삭제되었다. 그 요청을 받은 순간부터 목록도 403이다
     api = mockApi(
       server(interestAt(target), {
-        [target]: once((s) => {
+        [target]: once((s: State) => {
           s.household = noHousehold
           return noHousehold
         }),

@@ -28,6 +28,7 @@ import {
   settle,
   unauthenticated,
   watchNavigation,
+  once,
 } from './api-mock'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -118,16 +119,6 @@ function server(routes: Record<string, (s: State) => Outcome> = {}) {
     return undefined
   }
   return { state, handler }
-}
-
-/** 처음 한 번만 reply, 그 뒤는 기본 응답 */
-function once(reply: Reply | ((s: State) => Reply)) {
-  let used = false
-  return (s: State): Outcome => {
-    if (used) return undefined
-    used = true
-    return typeof reply === 'function' ? reply(s) : reply
-  }
 }
 
 /** 첫 화면을 열어 관심 단지 목록이 그려진 뒤 단지 추가를 누른다(시트 요청이 나간다). */

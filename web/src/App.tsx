@@ -72,6 +72,18 @@ function ListingDetailRoute(props: Omit<Parameters<typeof ListingDetailPage>[0],
   )
 }
 
+function ListingEditRoute(props: Omit<Parameters<typeof ListingFormPage>[0], 'complexId' | 'listingId'>) {
+  const { complexId, listingId } = useParams()
+  return (
+    <ListingFormPage
+      key={`${complexId}/${listingId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      {...props}
+    />
+  )
+}
+
 function Shell() {
   const navigate = useNavigate()
   const [session, setSession] = useState<Session>('loading')
@@ -296,6 +308,16 @@ function Shell() {
           element={
             session === 'household' ? (
               <ListingDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId/edit"
+          element={
+            session === 'household' ? (
+              <ListingEditRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
             ) : (
               home
             )

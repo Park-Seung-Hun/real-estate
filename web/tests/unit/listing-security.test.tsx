@@ -1,0 +1,484 @@
+/**
+ * T051 B11(매물 몫): 매물 상세와 매물 수정 화면의 네 요청(매물 조회, 수정, 상태 변경, 삭제)의 404, 409, 401, 403과 늦은 응답
+ * (spec FR-012, FR-021, research R11, 002 research R14).
+ * 공개 표면: 매물 상세 `/complexes/:complexId/listings/:listingId`, 매물 수정 `.../edit`. 둘 다 `GET /api/v1/household/listings/{id}`로 읽는다.
+ * 상태 변경은 매물 상세의 라벨 "상태" select를 고르면 `PUT .../status`, 수정은 "매물 저장"을 누르면 `PUT .../{id}`,
+ * 삭제는 "매물 삭제"가 연 role="dialog" 창의 "삭제"를 누르면 `DELETE .../{id}`다.
+ * 이 파일이 보는 규칙:
+ * 1. 404는 "이미 삭제된 매물입니다."를 보이고(매물 내용, 입력란, 확인 창은 감춤) 2초 뒤 경로의 단지 상세로 replace. 2초 안에 떠나면 옮기지 않는다.
+ * 2. 409 COMPLEX_NOT_INTEREST는 문구 없이 바로 경로의 단지 상세로 replace.
+ * 3. 매물 조회의 complexId가 경로의 단지 번호와 다르면 매물의 단지 번호로 주소를 replace(수정 화면이면 /edit 유지).
+ * 4. 401은 로그인 화면, 403 NO_HOUSEHOLD는 가구 목록 다시 읽기. 화면을 떠난 뒤 와도 같은 로그인 세션이면 처리한다.
+ * 5. 그 밖의 응답은 화면을 떠난 뒤에 오면 버린다.
+ * 매물 화면은 첫 화면(`/`) 다음 기록에 둔 주소로 연다. 그래서 브라우저 뒤로 가기가 "화면을 떠남"이고, replace 이동이면 뒤로 가기가 첫 화면이다.
+ * 2초 이동은 진짜 타이머로 기다린다.
+ */
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  type ApiCall,
+  holdNext,
+  leaveToHome,
+  me,
+  members,
+  mockApi,
+  noContent,
+  noHousehold,
+  once,
+  type Reply,
+  serverError,
+  settle,
+  unauthenticated,
+  watchNavigation,
+} from './api-mock'
+import { ADDRESS, complexNotInterest, detailReady, EDIT, editReady, notFound, openAt, PRICE_LINE, wait } from './listing-page'
+
+const LOGIN = 'Google 계정으로 로그인'
+const LOGOUT = '로그아웃'
+const NO_HOUSEHOLD = '아직 가구가 없습니다.'
+const CREATE = '가구 만들기'
+const HOME = '관심 단지'
+const TRADES = '최근 실거래'
+const RETRY = '잠시 후 다시 시도해 주세요.'
+const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
+const DELETED = '이미 삭제된 매물입니다.'
+const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
+const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
+const SAVE = '매물 저장'
+const DELETE = '매물 삭제'
+const RELOAD = '다시 불러오기'
+const HOUSEHOLD_PATH = '/api/v1/household'
+const LIST_PATH = '/api/v1/household/interest-complexes'
+
+// 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
+const ID = 11
+const NAME = '예시마을 1단지'
+const OTHER_ID = 12
+const OTHER_NAME = '예시마을 2단지'
+const LISTING_ID = 501
+const PAGE = `/complexes/${ID}`
+const LISTING_PAGE = `${PAGE}/listings/${LISTING_ID}`
+const EDIT_PAGE = `${LISTING_PAGE}/edit`
+const LISTING_PATH = `/api/v1/household/listings/${LISTING_ID}`
+const STATUS_PATH = `${LISTING_PATH}/status`
+const NAMES: Record<number, string> = { [ID]: NAME, [OTHER_ID]: OTHER_NAME }
+
+const listingOf = (complexId: number): Reply => ({
+  status: 200,
+  body: {
+    listingId: LISTING_ID,
+    complexId,
+    complexName: NAMES[complexId],
+    dong: '101동',
+    ho: '1203호',
+    exclusiveArea: 84.97,
+    address: ADDRESS,
+    visitAt: '2026-12-06T14:30',
+    status: '검토 중',
+    version: 3,
+    askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
+  },
+})
+const complexOf = (complexId: number, interest: boolean): Reply => ({
+  status: 200,
+  body: {
+    complexId,
+    name: NAMES[complexId],
+    address: ADDRESS,
+    areas: [59.98, 84.97],
+    interest,
+    listings: interest ? [] : null,
+    remainingListingCount: interest ? 0 : 1,
+  },
+})
+const listingModified: Reply = {
+  status: 409,
+  body: {
+    type: 'https://example.com/problems/listing-modified',
+    title: '다른 구성원이 먼저 수정했습니다',
+    status: 409,
+    detail: '매물을 다시 불러온 뒤 수정해 주세요.',
+    code: 'LISTING_MODIFIED',
+  },
+}
+
+type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
+type Target = 'read' | 'update' | 'status' | 'delete'
+const REQUESTS: Record<Target, [string, string]> = {
+  read: ['GET', LISTING_PATH],
+  update: ['PUT', LISTING_PATH],
+  status: ['PUT', STATUS_PATH],
+  delete: ['DELETE', LISTING_PATH],
+}
+
+let navigation: ReturnType<typeof watchNavigation>
+let api: ReturnType<typeof mockApi>
+
+beforeEach(() => {
+  navigation = watchNavigation()
+  sessionStorage.clear()
+  localStorage.clear()
+})
+
+afterEach(async () => {
+  cleanup()
+  await navigation.stop()
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+  localStorage.clear()
+  expect(navigation.attempts).toEqual([])
+  expect(api.unmatched).toEqual([])
+})
+
+const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
+const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, method, path))
+const callsTo = (target: Target) => callsOf(...REQUESTS[target])
+const householdReads = () => callsOf('GET', HOUSEHOLD_PATH)
+const bodyText = () => document.body.textContent ?? ''
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const statusSelect = () => screen.getByRole('combobox', { name: '상태' }) as HTMLSelectElement
+const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+const holdTarget = (target: Target) => holdNext(...REQUESTS[target])
+/** 매물과 단지 자료 요청. 떠난 화면의 후속 요청을 센다. */
+const isListingOrComplex = (c: ApiCall) => c.path.startsWith('/api/v1/household/listings') || c.path.startsWith('/api/v1/complexes')
+
+type State = { session: boolean; household: Reply; interest: boolean }
+
+/**
+ * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회가 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204다.
+ */
+function server(routes: Partial<Record<Target, (s: State) => Outcome>> = {}) {
+  const state: State = { session: true, household: members, interest: true }
+  const handler = (call: ApiCall): Outcome => {
+    if (is(call, 'POST', '/api/v1/logout')) {
+      state.session = false
+      return noContent
+    }
+    if (!state.session) return unauthenticated
+    if (is(call, 'GET', '/api/v1/me')) return me
+    if (is(call, 'GET', HOUSEHOLD_PATH)) return state.household
+    if (state.household === noHousehold) return noHousehold
+    const target = (Object.keys(REQUESTS) as Target[]).find((t) => is(call, ...REQUESTS[t]))
+    const route = target && routes[target]
+    const routed = route ? route(state) : undefined
+    if (routed !== undefined) return routed
+    if (target === 'read') return listingOf(ID)
+    if (target) return noContent
+    if (call.method !== 'GET') return undefined
+    if (call.path === LIST_PATH) {
+      return {
+        status: 200,
+        body: { interestComplexes: state.interest ? [{ complexId: ID, name: NAME, listingCount: 1, latestTrade: null }] : [] },
+      }
+    }
+    const complexId = Number(/^\/api\/v1\/complexes\/(\d+)$/.exec(call.path)?.[1])
+    if (NAMES[complexId]) return complexOf(complexId, complexId !== ID || state.interest)
+    if (/^\/api\/v1\/complexes\/\d+\/trades$/.test(call.path)) return { status: 200, body: { items: [], nextCursor: null } }
+    return undefined
+  }
+  return { state, handler }
+}
+
+type Case = { label: string; target: Target; page: string }
+const cases: Case[] = [
+  { label: '매물 상세의 매물 조회', target: 'read', page: LISTING_PAGE },
+  { label: '매물 수정의 매물 조회', target: 'read', page: EDIT_PAGE },
+  { label: '상태 변경', target: 'status', page: LISTING_PAGE },
+  { label: '매물 저장', target: 'update', page: EDIT_PAGE },
+  { label: '매물 삭제', target: 'delete', page: EDIT_PAGE },
+]
+const readCases = cases.filter((c) => c.target === 'read')
+
+/** 대상 요청이 나가 붙잡힐 때까지 진행한다. */
+async function reach({ target, page }: Case) {
+  const hold = holdTarget(target)
+  openAt(page)
+  if (target === 'status') {
+    await detailReady('검토 중')
+    fireEvent.change(statusSelect(), { target: { value: '보류' } })
+  } else if (target === 'update') {
+    await editReady()
+    press(SAVE)
+  } else if (target === 'delete') {
+    await editReady()
+    press(DELETE)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '삭제' }))
+  }
+  await waitFor(() => expect(hold.held).toBe(true))
+  expect(callsTo(target)).toHaveLength(1)
+  return hold
+}
+
+/** 뒤로 가기가 첫 화면이다. 매물 화면이 기록에 남지 않았다(replace 이동). */
+async function expectBackIsHome() {
+  act(() => window.history.back())
+  await screen.findByRole('heading', { name: HOME })
+  expect(window.location.pathname).toBe('/')
+}
+
+/** 매물 내용, 입력란, 확인 창, 매물 버튼이 없다. */
+function expectNoListing() {
+  for (const text of ['101동 1203호', PRICE_LINE, DELETE_WARNING]) expect(bodyText()).not.toContain(text)
+  expect(document.querySelectorAll('input, select, textarea')).toHaveLength(0)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  for (const name of [EDIT, SAVE, DELETE, RELOAD]) expect(screen.queryByRole('button', { name })).toBeNull()
+}
+
+/** 다른 오류 문구가 없다. */
+function expectNoOtherMessages() {
+  for (const text of [RETRY, SAVE_FAILED, MODIFIED]) expect(bodyText()).not.toContain(text)
+}
+
+/** 로그인 화면뿐이다. 가구 없음 화면, 관심 단지 목록, 매물 화면이 없다. */
+async function expectOnlyLoginScreen() {
+  await settle()
+  screen.getByRole('link', { name: LOGIN })
+  expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+  expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
+  expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
+  expectNoListing()
+  for (const text of [NAME, DELETED, 'user1@example.com']) expect(bodyText()).not.toContain(text)
+}
+
+describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research R11)', () => {
+  it.each(cases)(
+    '004/US4-8, 004/US4-9, 004/FR-021: $label 의 404면 문구를 보이고 1초 안에는 그대로이며 2초 뒤 경로의 단지 상세로 replace 한다',
+    async (c) => {
+      api = mockApi(server({ [c.target]: once(notFound) }).handler)
+      const hold = await reach(c)
+      act(() => hold.release())
+      await screen.findByText(DELETED)
+      expectNoListing()
+      expectNoOtherMessages()
+
+      // 문구가 보인 뒤 곧바로 옮기지 않는다
+      await wait(1000)
+      expect(window.location.pathname).toBe(c.page)
+      screen.getByText(DELETED)
+
+      await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 2000 })
+      await screen.findByRole('heading', { name: TRADES })
+      expect(bodyText()).not.toContain(DELETED)
+      expect(callsTo(c.target)).toHaveLength(1)
+      await expectBackIsHome()
+    },
+    10_000,
+  )
+
+  it.each(cases)(
+    '004/US4-8, 004/US4-9, 004/FR-021: $label 의 404 뒤 2초 안에 화면을 떠나면 단지 상세로 옮기지 않는다',
+    async (c) => {
+      api = mockApi(server({ [c.target]: once(notFound) }).handler)
+      const hold = await reach(c)
+      act(() => hold.release())
+      await screen.findByText(DELETED)
+      await leaveToHome()
+
+      await wait(2500)
+      expect(window.location.pathname).toBe('/')
+      screen.getByRole('heading', { name: HOME })
+      expect(screen.queryByRole('heading', { name: TRADES })).toBeNull()
+      expect(bodyText()).not.toContain(DELETED)
+    },
+    10_000,
+  )
+})
+
+describe('409 COMPLEX_NOT_INTEREST(004/US4-10, 004/FR-012, research R11)', () => {
+  it.each(cases)('004/US4-10, 004/FR-012: $label 의 409면 문구 없이 바로 경로의 단지 상세로 replace 한다', async (c) => {
+    // 화면이 매물을 읽은 뒤 다른 구성원이 그 단지를 관심 단지에서 뺐다
+    api = mockApi(
+      server({
+        [c.target]: once((s: State) => {
+          s.interest = false
+          return complexNotInterest
+        }),
+      }).handler,
+    )
+    const hold = await reach(c)
+    act(() => hold.release())
+    // 404의 2초 대기 없이 바로 옮긴다
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 1000 })
+    await screen.findByRole('button', { name: '임장 후보로 추가' })
+    await settle()
+    expect(window.location.pathname).toBe(PAGE)
+    expect(bodyText()).not.toContain(DELETED)
+    expectNoOtherMessages()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    for (const name of [EDIT, SAVE, DELETE, RELOAD]) expect(screen.queryByRole('button', { name })).toBeNull()
+    await expectBackIsHome()
+  })
+})
+
+describe('경로의 단지 번호와 매물의 단지가 다름(004/FR-012, research R11)', () => {
+  it.each(readCases)('004/FR-012: $label 의 complexId가 경로와 다르면 매물의 단지 번호로 주소를 replace 한다', async (c) => {
+    api = mockApi(server({ read: () => listingOf(OTHER_ID) }).handler)
+    openAt(c.page)
+    const moved = c.page.replace(PAGE, `/complexes/${OTHER_ID}`)
+    await waitFor(() => expect(window.location.pathname).toBe(moved))
+    if (c.page === EDIT_PAGE) {
+      await editReady()
+      // 수정 화면의 단지 이름과 면적 목록은 매물의 단지에서 읽는다
+      expect(callsOf('GET', `/api/v1/complexes/${OTHER_ID}`)).not.toHaveLength(0)
+    } else {
+      await detailReady('검토 중')
+    }
+    await screen.findByText(OTHER_NAME)
+    expect(window.location.pathname).toBe(moved)
+    expect(bodyText()).not.toContain(NAME)
+    expect(bodyText()).not.toContain(DELETED)
+    await expectBackIsHome()
+  })
+})
+
+describe('401 UNAUTHENTICATED(004/US4-11, research R11)', () => {
+  it.each(cases)('004/US4-11: $label 의 401이면 로그인 화면이고 가구 목록을 다시 읽지 않는다', async (c) => {
+    api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
+    const hold = await reach(c)
+    const reads = householdReads().length
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+    // 403처럼 다시 읽기 신호로 다루지 않는다
+    expect(householdReads()).toHaveLength(reads)
+  })
+
+  it.each(cases)('004/US4-11: $label 의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async (c) => {
+    api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
+    const hold = await reach(c)
+    await leaveToHome()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+    expect(callsTo(c.target)).toHaveLength(1)
+  })
+})
+
+describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', () => {
+  it.each(cases)('004/FR-023: $label 의 403 뒤 다시 읽은 목록이 가구 있음이면 가구 없음 화면이 되지 않는다', async (c) => {
+    // 그 요청을 받은 순간에는 가구가 없었고, 다시 읽기 전에 다른 탭에서 가구를 다시 만든 경우다
+    api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
+    const hold = await reach(c)
+    await settle()
+    const reads = householdReads().length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+    act(() => hold.release())
+
+    // 다시 읽는 요청이 나가고, 그 응답이 오기 전에는 가구 없음 화면도 로그인 화면도 아니다
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads()).toHaveLength(reads + 1)
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => reread.release())
+    await settle()
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+    expect(bodyText()).not.toContain(DELETED)
+    // 403은 goHome 신호라 첫 화면을 연다(research R11, 002 research R14)
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+  })
+
+  it.each(cases)('004/FR-023: $label 의 403 뒤 다시 읽은 목록도 403이면 가구 없음 화면이다', async (c) => {
+    // 다른 탭에서 가구가 삭제되었다. 그 요청을 받은 순간부터 목록도 403이다
+    api = mockApi(
+      server({
+        [c.target]: once((s: State) => {
+          s.household = noHousehold
+          return noHousehold
+        }),
+      }).handler,
+    )
+    const hold = await reach(c)
+    const at = api.calls.length
+    act(() => hold.release())
+    await screen.findByText(NO_HOUSEHOLD)
+    await settle()
+    // 가구 없음 화면은 403을 받은 뒤 다시 읽은 목록이 정한 것이다
+    expect(api.calls.slice(at).some((call) => is(call, 'GET', HOUSEHOLD_PATH))).toBe(true)
+    expectNoListing()
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+  })
+
+  it.each(cases)('004/FR-023: $label 의 403이 첫 화면으로 돌아간 뒤 오면 목록을 다시 읽고 첫 화면을 내리지 않는다', async (c) => {
+    api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
+    const hold = await reach(c)
+    await leaveToHome()
+    const reads = householdReads().length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+
+    act(() => hold.release())
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads()).toHaveLength(reads + 1)
+    expect(window.location.pathname).toBe('/')
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+
+    act(() => reread.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+  })
+
+  it.each(cases)('004/FR-023: 로그아웃 뒤 늦게 온 $label 403은 로그인 화면을 바꾸지 않고 목록도 다시 읽지 않는다', async (c) => {
+    api = mockApi(server({ [c.target]: () => noHousehold }).handler)
+    const hold = await reach(c)
+    await leaveToHome()
+    press(LOGOUT)
+    await screen.findByRole('link', { name: LOGIN })
+    await settle()
+    const reads = householdReads().length
+
+    act(() => hold.release())
+    await expectOnlyLoginScreen()
+    expect(householdReads()).toHaveLength(reads)
+    expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)
+  })
+})
+
+const lateReplies = cases.flatMap((c) => [
+  { ...c, reply: '성공', outcome: undefined as Reply | undefined },
+  { ...c, reply: '404', outcome: notFound },
+  { ...c, reply: '409 COMPLEX_NOT_INTEREST', outcome: complexNotInterest },
+  { ...c, reply: '500', outcome: serverError },
+  ...(c.target === 'read' ? [{ ...c, reply: '다른 단지의 매물', outcome: listingOf(OTHER_ID) }] : []),
+  ...(c.target === 'update' ? [{ ...c, reply: '409 LISTING_MODIFIED', outcome: listingModified }] : []),
+])
+
+describe('화면을 떠난 뒤 온 응답(004/FR-012, 004/FR-021, research R11)', () => {
+  it.each(lateReplies)(
+    '004/FR-012, 004/FR-021: $label 의 $reply 응답이 첫 화면으로 돌아간 뒤 오면 첫 화면 그대로다',
+    async ({ outcome, ...c }) => {
+      api = mockApi(server(outcome ? { [c.target]: once(outcome) } : {}).handler)
+      const hold = await reach(c)
+      await leaveToHome()
+      // 풀기 전에는 응답이 오지 않아 화면이 첫 화면이다
+      expect(hold.held).toBe(true)
+      await settle()
+      expect(window.location.pathname).toBe('/')
+      const at = api.calls.length
+
+      act(() => hold.release())
+      // 404의 2초 이동까지 기다린다
+      await (outcome === notFound ? wait(2500) : settle())
+      expect(window.location.pathname).toBe('/')
+      screen.getByRole('heading', { name: HOME })
+      expect(screen.queryByRole('heading', { name: TRADES })).toBeNull()
+      expect(bodyText()).not.toContain(DELETED)
+      expectNoOtherMessages()
+      expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+      // 떠난 화면의 후속 요청(성공 뒤 매물 다시 읽기, 수정 화면의 단지 조회)이 나가지 않는다
+      expect(api.calls.slice(at).filter(isListingOrComplex)).toEqual([])
+    },
+    10_000,
+  )
+})

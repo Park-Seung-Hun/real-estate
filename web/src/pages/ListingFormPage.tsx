@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate } from 'react-router'
-import { ApiError, createListing, getComplex, isNoHousehold, isUnauthenticated } from '../api/client'
-import type { ComplexDetail, PriceSource } from '../api/client'
+import { useLocation, useNavigate } from 'react-router'
+import {
+  ApiError,
+  createListing,
+  deleteListing,
+  getComplex,
+  getListing,
+  isListingModified,
+  updateListing,
+} from '../api/client'
+import type { ComplexDetail, Listing, PriceSource } from '../api/client'
 import { formatArea } from '../format'
-
-type Handlers = { snapshot: () => () => boolean; onNoHousehold: () => void; onUnauthenticated: () => void }
+import { useListingErrors } from './useListingErrors'
+import type { Handlers } from './useListingErrors'
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
@@ -77,100 +85,203 @@ function validate(values: Values, badVisitAt: boolean): Errors {
   return Object.fromEntries(FIELDS.filter((field) => !valid[field]).map((field) => [field, MESSAGES[field]]))
 }
 
-// 단지가 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다.
+// 수정 모드에서 저장된 값. 호가 셋은 수정하지 않아 비워 둔다.
+const savedValues = (listing: Listing, areas: number[]): Values => {
+  const listed = areas.includes(listing.exclusiveArea)
+  return {
+    dong: listing.dong,
+    ho: listing.ho ?? '',
+    area: listed ? String(listing.exclusiveArea) : CUSTOM,
+    customArea: listed ? '' : String(listing.exclusiveArea),
+    askingPrice: '',
+    priceSource: '',
+    checkedOn: '',
+    address: listing.address,
+    visitAt: listing.visitAt ?? '',
+  }
+}
+
+const PRICE_FIELDS: Field[] = ['askingPrice', 'priceSource', 'checkedOn']
+
+// 단지나 매물이 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다. listingId가 있으면 수정 모드다.
 export function ListingFormPage({
   complexId,
-  snapshot,
-  onNoHousehold,
-  onUnauthenticated,
-}: { complexId: number } & Handlers) {
+  listingId,
+  ...handlers
+}: { complexId: number; listingId?: number } & Handlers) {
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const editing = listingId !== undefined
+  const detailPath = `/complexes/${complexId}/listings/${listingId}`
   const [detail, setDetail] = useState<ComplexDetail | null>(null)
   const [values, setValues] = useState<Values | null>(null)
   const [errors, setErrors] = useState<Errors>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const mounted = useRef(true)
+  // 수정 모드에서 읽은 version, 동시 수정 충돌, 삭제 확인 창
+  const [version, setVersion] = useState(0)
+  const [conflict, setConflict] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const { gone, mounted, onError, onListingError } = useListingErrors(complexId, handlers)
   const sending = useRef(false)
   const visitAtInput = useRef<HTMLInputElement>(null)
 
-  // 401과 403 NO_HOUSEHOLD는 화면을 떠난 뒤에 와도 같은 로그인 세션이면 처리한다. show는 화면이 남아 있을 때만 부른다(research R11).
-  const onError = (same: () => boolean, error: unknown, show: () => void) => {
-    if (isUnauthenticated(error)) {
-      if (same()) onUnauthenticated()
-      return
-    }
-    if (isNoHousehold(error) && same()) onNoHousehold()
-    if (mounted.current) show()
-  }
-
-  useEffect(() => {
-    mounted.current = true
-    const same = snapshot()
-    getComplex(complexId).then(
+  // 단지를 읽어 입력란을 채운다. saved가 있으면 수정 모드다.
+  const fill = (id: number, saved?: Listing) => {
+    const same = handlers.snapshot()
+    getComplex(id).then(
       (next) => {
         if (!mounted.current) return
-        // 관심 단지가 아니면 등록 화면을 방문 기록에 남기지 않고 단지 상세로 간다.
+        // 관심 단지가 아니면 입력 화면을 방문 기록에 남기지 않고 단지 상세로 간다.
         if (!next.interest) {
-          navigate(`/complexes/${complexId}`, { replace: true })
+          navigate(`/complexes/${id}`, { replace: true })
           return
         }
         setDetail(next)
-        setValues({
-          dong: '',
-          ho: '',
-          area: next.areas.length > 0 ? String(next.areas[0]) : CUSTOM,
-          customArea: '',
-          askingPrice: '',
-          priceSource: '',
-          checkedOn: seoulToday(),
-          address: next.address,
-          visitAt: '',
+        setValues(
+          saved
+            ? savedValues(saved, next.areas)
+            : {
+                dong: '',
+                ho: '',
+                area: next.areas.length > 0 ? String(next.areas[0]) : CUSTOM,
+                customArea: '',
+                askingPrice: '',
+                priceSource: '',
+                checkedOn: seoulToday(),
+                address: next.address,
+                visitAt: '',
+              },
+        )
+        if (!saved) return
+        setVersion(saved.version)
+        setErrors({})
+        setFailure(null)
+        setConflict(false)
+        sending.current = false
+        setSaving(false)
+      },
+      (error) => onError(same, error, () => loadFailed()),
+    )
+  }
+
+  const loadFailed = () => {
+    sending.current = false
+    setSaving(false)
+    setFailure(RETRY)
+  }
+
+  const load = () => {
+    if (listingId === undefined) {
+      fill(complexId)
+      return
+    }
+    const same = handlers.snapshot()
+    getListing(listingId).then(
+      (listing) => {
+        if (!mounted.current) return
+        // 주소의 단지 번호가 매물의 단지와 다르면 주소를 바꾼다.
+        if (listing.complexId !== complexId) {
+          navigate(`/complexes/${listing.complexId}/listings/${listingId}/edit`, { replace: true, state })
+          return
+        }
+        fill(listing.complexId, listing)
+      },
+      (error) => onListingError(same, error, loadFailed),
+    )
+  }
+
+  useEffect(load, [])
+
+  const reload = () => {
+    if (sending.current) return
+    sending.current = true
+    setSaving(true)
+    setFailure(null)
+    load()
+  }
+
+  // 저장과 삭제는 응답 전에 한 번만 보낸다.
+  const send = <T,>(request: () => Promise<T>, done: (result: T) => void, failed: (error: unknown) => void) => {
+    sending.current = true
+    setSaving(true)
+    const same = handlers.snapshot()
+    request().then(
+      (result) => {
+        if (mounted.current) done(result)
+      },
+      (error) => {
+        sending.current = false
+        const report = editing ? onListingError : onError
+        report(same, error, () => {
+          setSaving(false)
+          failed(error)
         })
       },
-      (error) => onError(same, error, () => setFailure(RETRY)),
     )
-    return () => {
-      mounted.current = false
+  }
+
+  const saveFailed = (error: unknown) => {
+    if (isListingModified(error)) {
+      setConflict(true)
+      return
     }
-  }, [])
+    if (!(error instanceof ApiError) || error.status !== 400) {
+      setFailure(SAVE_FAILED)
+      return
+    }
+    const field = FIELDS.find((name) => error.pointer === `#/${name}`)
+    if (field) setErrors({ [field]: MESSAGES[field] })
+    else setFailure(RETRY)
+  }
 
   const submit = (event: FormEvent, current: Values) => {
     event.preventDefault()
     if (sending.current) return
     setFailure(null)
     const invalid = validate(current, visitAtInput.current?.validity.badInput ?? false)
+    if (editing) PRICE_FIELDS.forEach((field) => delete invalid[field])
     setErrors(invalid)
     if (Object.keys(invalid).length > 0) return
-    sending.current = true
-    setSaving(true)
-    const same = snapshot()
-    createListing({
-      complexId,
+    const input = {
       dong: current.dong.trim(),
       ho: current.ho.trim() || null,
       exclusiveArea: Number(areaText(current)),
       address: current.address.trim(),
       visitAt: current.visitAt || null,
-      askingPrice: Number(current.askingPrice),
-      priceSource: current.priceSource as PriceSource,
-      checkedOn: current.checkedOn,
-    }).then(
-      ({ listingId }) => {
-        if (mounted.current) navigate(`/complexes/${complexId}/listings/${listingId}`, { replace: true })
-      },
-      (error) => {
-        sending.current = false
-        onError(same, error, () => {
-          setSaving(false)
-          if (!(error instanceof ApiError) || error.status !== 400) {
-            setFailure(SAVE_FAILED)
-            return
-          }
-          const field = FIELDS.find((name) => error.pointer === `#/${name}`)
-          if (field) setErrors({ [field]: MESSAGES[field] })
-          else setFailure(RETRY)
-        })
+    }
+    if (listingId !== undefined) {
+      send(
+        () => updateListing(listingId, { ...input, version }),
+        // 매물 상세에서 열었으면 기록의 매물 상세로 돌아간다(research R11).
+        () => (state?.fromDetail ? navigate(-1) : navigate(detailPath, { replace: true })),
+        saveFailed,
+      )
+      return
+    }
+    send(
+      () =>
+        createListing({
+          complexId,
+          ...input,
+          askingPrice: Number(current.askingPrice),
+          priceSource: current.priceSource as PriceSource,
+          checkedOn: current.checkedOn,
+        }),
+      (created) => navigate(`/complexes/${complexId}/listings/${created.listingId}`, { replace: true }),
+      saveFailed,
+    )
+  }
+
+  const remove = (id: number) => {
+    if (sending.current) return
+    setFailure(null)
+    send(
+      () => deleteListing(id),
+      () => navigate(`/complexes/${complexId}`, { replace: true }),
+      () => {
+        setConfirming(false)
+        setFailure(RETRY)
       },
     )
   }
@@ -192,7 +303,7 @@ export function ListingFormPage({
 
     return (
       <>
-        <h1>매물 등록</h1>
+        <h1>{editing ? '매물 수정' : '매물 등록'}</h1>
         <p>{detail.name}</p>
         <form noValidate onSubmit={(e) => submit(e, values)}>
           <label htmlFor="dong">동</label>
@@ -217,22 +328,26 @@ export function ListingFormPage({
             </>
           )}
           {message('exclusiveArea')}
-          <label htmlFor="askingPrice">호가(만원)</label>
-          <input {...control('askingPrice', 'askingPrice')} type="text" inputMode="numeric" />
-          {message('askingPrice')}
-          <label htmlFor="priceSource">호가 출처</label>
-          <select {...control('priceSource', 'priceSource')} className="select">
-            <option value="" />
-            {SOURCES.map((source) => (
-              <option key={source} value={source}>
-                {source === '중개사무소' ? '중개사무소(방문이나 전화)' : source}
-              </option>
-            ))}
-          </select>
-          {message('priceSource')}
-          <label htmlFor="checkedOn">호가 확인 날짜</label>
-          <input {...control('checkedOn', 'checkedOn')} type="date" />
-          {message('checkedOn')}
+          {!editing && (
+            <>
+              <label htmlFor="askingPrice">호가(만원)</label>
+              <input {...control('askingPrice', 'askingPrice')} type="text" inputMode="numeric" />
+              {message('askingPrice')}
+              <label htmlFor="priceSource">호가 출처</label>
+              <select {...control('priceSource', 'priceSource')} className="select">
+                <option value="" />
+                {SOURCES.map((source) => (
+                  <option key={source} value={source}>
+                    {source === '중개사무소' ? '중개사무소(방문이나 전화)' : source}
+                  </option>
+                ))}
+              </select>
+              {message('priceSource')}
+              <label htmlFor="checkedOn">호가 확인 날짜</label>
+              <input {...control('checkedOn', 'checkedOn')} type="date" />
+              {message('checkedOn')}
+            </>
+          )}
           <label htmlFor="address">주소</label>
           <input {...control('address', 'address')} type="text" />
           {message('address')}
@@ -240,20 +355,57 @@ export function ListingFormPage({
           <input {...control('visitAt', 'visitAt')} ref={visitAtInput} type="datetime-local" />
           {message('visitAt')}
           <button className="button" type="submit" disabled={saving}>
-            매물 등록
+            {editing ? '매물 저장' : '매물 등록'}
           </button>
         </form>
+        {conflict && (
+          <>
+            <p>다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.</p>
+            <button className="button" type="button" disabled={saving} onClick={reload}>
+              다시 불러오기
+            </button>
+          </>
+        )}
+        {editing && (
+          <button className="button" type="button" disabled={saving} onClick={() => setConfirming(true)}>
+            매물 삭제
+          </button>
+        )}
+        {editing && confirming && (
+          <div className="sheet-backdrop">
+            <div className="sheet" role="dialog" aria-modal="true" aria-label="매물 삭제">
+              <p>매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.</p>
+              <button className="button" type="button" disabled={saving} onClick={() => remove(listingId)}>
+                삭제
+              </button>
+              {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
+              <button className="button" type="button" disabled={saving} onClick={() => setConfirming(false)}>
+                취소
+              </button>
+            </div>
+          </div>
+        )}
       </>
     )
   }
 
   return (
     <>
-      <button className="button" type="button" onClick={() => navigate(`/complexes/${complexId}`)}>
+      <button
+        className="button"
+        type="button"
+        onClick={() => navigate(editing ? detailPath : `/complexes/${complexId}`)}
+      >
         {'<'}
       </button>
-      {form()}
-      {failure && <p>{failure}</p>}
+      {gone ? (
+        <p>이미 삭제된 매물입니다.</p>
+      ) : (
+        <>
+          {form()}
+          {failure && <p>{failure}</p>}
+        </>
+      )}
     </>
   )
 }
