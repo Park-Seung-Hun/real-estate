@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -48,7 +49,7 @@ import estate.support.SessionRows;
 /**
  * T036 B7: 매물의 동, 호, 주소 암호화와 로그(research R9, 결정 기록 0012, FR-026, SC-008, US3-7).
  * 가짜 평문은 다른 값과 겹치지 않는 눈에 띄는 문자열이다. 매물 둘(A, B)의 값을 서로 다르게 두어 어느 쪽 평문이 새는지도 가린다.
- * 수정 요청 몫은 T048에서 추가한다.
+ * T048 B7(수정 몫): 수정 뒤 열 바이트와 수정, 검증 실패, 버전 충돌 요청의 로그.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -192,6 +193,97 @@ class ListingCryptoSecurityTest {
                 assertThat(text(r)).as("%s %s 응답", r.getRequest().getMethod(), r.getRequest().getRequestURI()).doesNotContain(plain);
             }
         }
+    }
+
+    @Test
+    @DisplayName("T048 B7 004/FR-026 research R9: 매물 A를 B의 동, 호, 주소로 수정하면 204이고 listing의 dong, ho, address 바이트에 A와 B 평문의 UTF-8 바이트가 없으며 조회는 B의 원문이다")
+    void updatedColumnsHaveNoPlaintext() throws Exception {
+        long id = registered(A);
+
+        assertThat(update(id, updateBody(B, "0")).getResponse().getStatus()).as("수정").isEqualTo(204);
+
+        record Cipher(byte[] dong, byte[] ho, byte[] address) {
+        }
+        Cipher cipher = jdbc.sql("select dong, ho, address from listing where id = :id").param("id", id)
+                .query((rs, n) -> new Cipher(rs.getBytes(1), rs.getBytes(2), rs.getBytes(3))).single();
+        for (byte[] column : List.of(cipher.dong(), cipher.ho(), cipher.address())) {
+            assertThat(column).as("암호문 열").isNotNull();
+            for (String plain : ALL_PLAIN) {
+                assertThat(containsBytes(column, plain.getBytes(StandardCharsets.UTF_8))).as("열 바이트에 %s의 UTF-8 바이트", plain).isFalse();
+            }
+        }
+
+        // 짝: 새 값으로 다시 암호화되어 같은 행 번호로 복호화된다
+        JsonNode read = readOk(id);
+        assertThat(read.path("dong").asString()).isEqualTo(B.dong());
+        assertThat(read.path("ho").asString()).isEqualTo(B.ho());
+        assertThat(read.path("address").asString()).isEqualTo(B.address());
+    }
+
+    @Test
+    @DisplayName("T048 B7 004/FR-026 SC-008 research R9: 수정(204), 검증 실패(400), 버전 충돌(409) 요청(MockMvc, 실제 서버)의 로그와 오류 응답에 가짜 동, 호, 주소가 없다")
+    void noPlaintextInUpdateLogsOrErrors(CapturedOutput output) throws Exception {
+        long id = registered(A);
+        assertThat(update(id, updateBody(B, "0")).getResponse().getStatus()).as("수정").isEqualTo(204);
+        List<String> errorBodies = new ArrayList<>();
+
+        String valid = updateBody(B, "1");
+        String[][] rejected = {
+                {updateBody(new Plain(B.dong() + "가".repeat(20), B.ho(), B.address()), "1"), "#/dong"},
+                {updateBody(new Plain(B.dong(), B.ho() + "가".repeat(20), B.address()), "1"), "#/ho"},
+                {updateBody(new Plain(B.dong(), B.ho(), B.address() + "가".repeat(100)), "1"), "#/address"},
+                {valid.replace("\"dong\": " + q(B.dong()), "\"dong\": [" + q(B.dong()) + "]"), "#/dong"},
+                {updateBody(B, "\"1\""), "#/version"},
+                {valid.substring(0, valid.length() - 1) + ", \"memo\": " + q(A.address()) + "}", "#"},
+                {valid.substring(0, valid.length() - 1), "#"},
+        };
+        for (String[] c : rejected) {
+            MvcResult r = update(id, c[0]);
+            assertThat(r.getResponse().getStatus()).as(c[0]).isEqualTo(400);
+            assertThat(JSON.readTree(text(r)).path("errors").path(0).path("pointer").asString()).as(c[0]).isEqualTo(c[1]);
+            errorBodies.add(text(r));
+        }
+        MvcResult conflict = update(id, updateBody(A, "0"));
+        assertThat(conflict.getResponse().getStatus()).as("지난 버전의 수정").isEqualTo(409);
+        errorBodies.add(text(conflict));
+
+        // 같은 세션으로 실서버에도 검증 실패와 충돌 요청을 보내 그 로그까지 붙잡는다
+        RealServerClient server = new RealServerClient(port);
+        for (String[] c : List.of(new String[] {rejected[0][0], "400"}, new String[] {rejected[6][0], "400"},
+                new String[] {updateBody(A, "0"), "409"})) {
+            HttpResponse<String> real = server.send(HttpRequest.newBuilder(server.url(PATH + "/" + id))
+                    .PUT(HttpRequest.BodyPublishers.ofString(c[0], StandardCharsets.UTF_8))
+                    .header("Origin", ORIGIN).header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .header("Cookie", LoginClient.SESSION_COOKIE + "=" + person.cookie().getValue()));
+            assertThat(real.statusCode()).as("실서버 " + c[0]).isEqualTo(Integer.parseInt(c[1]));
+            errorBodies.add(real.body());
+        }
+        assertThat(readOk(id).path("dong").asString()).as("거절한 요청 뒤 B의 값이 남는다").isEqualTo(B.dong());
+
+        String marker = "listing-crypto-update-marker-" + UUID.randomUUID();
+        LoggerFactory.getLogger(ListingCryptoSecurityTest.class).warn(marker);
+        String all = output.getAll();
+        assertThat(all).as("로그 출력을 붙잡고 있다").contains(marker);
+        for (String plain : ALL_PLAIN) {
+            assertThat(all).as("로그 출력").doesNotContain(plain);
+        }
+        for (String body : errorBodies) {
+            for (String plain : ALL_PLAIN) {
+                assertThat(body).as("오류 응답").doesNotContain(plain);
+            }
+        }
+    }
+
+    private MvcResult update(long id, String body) throws Exception {
+        return mvc.perform(https(put(PATH + "/" + id)).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+    }
+
+    /** 올바른 수정 본문(version은 JSON 원문). */
+    private static String updateBody(Plain plain, String version) {
+        return """
+                {"dong": %s, "ho": %s, "exclusiveArea": 59.98, "address": %s, "visitAt": "2026-12-20T09:15", "version": %s}""".formatted(
+                q(plain.dong()), q(plain.ho()), q(plain.address()), version);
     }
 
     /** MockMvc는 error dispatch를 하지 않아 빠져나간 예외가 그대로 던져진다. 그 메시지와 원인 사슬(스택 추적 전체)에 가짜 평문이 없다. */

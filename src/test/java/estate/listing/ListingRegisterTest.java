@@ -39,6 +39,7 @@ import estate.support.Complexes;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
@@ -424,18 +425,8 @@ class ListingRegisterTest {
         assertRows(1, 1, 1);
     }
 
-    /** 필수 값만 담은 올바른 등록 본문. 방문 일시는 없다. */
     private static Map<String, Object> body(long complexId) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("complexId", complexId);
-        body.put("dong", "101동");
-        body.put("ho", "1203호");
-        body.put("exclusiveArea", new BigDecimal("84.97"));
-        body.put("address", "예시동 123-4");
-        body.put("askingPrice", 92000);
-        body.put("priceSource", "네이버 부동산");
-        body.put("checkedOn", "2026-11-30");
-        return body;
+        return ListingWrite.createBody(complexId);
     }
 
     private static Map<String, Object> unit(long complexId, String dong, String ho, String area) {

@@ -43,15 +43,6 @@ class AccessAnnotationSecurityTest {
 
     static final Path CONTRACT_004 = Path.of("specs/004-interest-listings/contracts/openapi.yaml");
 
-    /**
-     * 임시 목록: 004 계약 연산 가운데 아직 핸들러가 없는 것(T008). 핸들러를 만드는 작업이 그 연산을 지우고(T021 둘, T032 넷, T042 둘, T052 셋),
-     * T062에서 목록을 지운다.
-     */
-    static final Set<String> PENDING_004 = Set.of(
-            "put /api/v1/household/listings/{listingId}",
-            "put /api/v1/household/listings/{listingId}/status",
-            "delete /api/v1/household/listings/{listingId}");
-
     /** 계약 연산 하나. extensions는 x-로 시작하는 필드. */
     record Operation(Path contract, String method, String path, Map<String, Object> extensions) {
         String key() {
@@ -74,20 +65,12 @@ class AccessAnnotationSecurityTest {
     }
 
     @Test
-    @DisplayName("T008 B11 B9 research R2 FR-025 FR-026: 계약의 /api/ 경로와 메서드마다 핸들러가 있다(아직 만들지 않은 004 연산은 PENDING_004와 정확히 같다)")
+    @DisplayName("T008 B11 B9 research R2 FR-025 FR-026: 계약의 /api/ 경로와 메서드마다 핸들러가 있다")
     void everyContractOperationHasHandler() throws IOException {
         List<Operation> operations = contractOperations();
         List<String> missing = operations.stream().filter(op -> handlerFor(op).isEmpty()).map(Operation::key).toList();
 
-        Set<String> earlier = new TreeSet<>();
-        operations.stream().filter(op -> !op.contract().equals(CONTRACT_004)).forEach(op -> earlier.add(op.key()));
-        Set<String> in004 = new TreeSet<>();
-        operations.stream().filter(op -> op.contract().equals(CONTRACT_004)).forEach(op -> in004.add(op.key()));
-        assertThat(in004).as("PENDING_004는 004 계약의 연산만 담는다").containsAll(PENDING_004);
-        assertThat(earlier).as("PENDING_004에 001, 002 계약의 연산이 없다").doesNotContainAnyElementsOf(PENDING_004);
-
-        // 목록에 있는데 핸들러가 생겨도, 목록에 없는데 핸들러가 없어도 실패한다
-        assertThat(missing).as("핸들러가 없는 계약 연산").containsExactlyInAnyOrderElementsOf(PENDING_004);
+        assertThat(missing).as("핸들러가 없는 계약 연산").isEmpty();
     }
 
     @Test
