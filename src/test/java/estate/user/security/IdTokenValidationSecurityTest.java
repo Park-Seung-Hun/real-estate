@@ -3,7 +3,10 @@ package estate.user.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -89,6 +92,31 @@ class IdTokenValidationSecurityTest {
         assertLoggedIn(r.callback());
     }
 
+    @Test
+    @DisplayName("ADR 0013: iss가 허용 목록의 스킴 없는 값 accounts.google.com인 토큰은 로그인된다")
+    void schemelessGoogleIssuerLogsIn() throws Exception {
+        GoogleAccount account = newAccount();
+
+        LoginClient.Result r = login.loginWithIdToken(account,
+                nonce -> FakeGoogleServer.forgedIdToken(account, nonce).issuer("accounts.google.com").build());
+
+        assertThat(FakeGoogleServer.pendingCount()).isZero();
+        assertLoggedIn(r.callback());
+    }
+
+    @Test
+    @DisplayName("ADR 0013: iss가 허용 목록 값과 스킴 대소문자만 달라도 거절한다")
+    void issuerWithUppercaseSchemeIsRejected() throws Exception {
+        GoogleAccount account = newAccount();
+        String issuer = FakeGoogleServer.issuer().replaceFirst("^http", "HTTP");
+
+        LoginClient.Result r = login.loginWithIdToken(account,
+                nonce -> FakeGoogleServer.forgedIdToken(account, nonce).issuer(issuer).build());
+
+        assertThat(FakeGoogleServer.pendingCount()).isZero();
+        assertRejected(r.callback());
+    }
+
     @ParameterizedTest(name = "T022 {0}: /login-failed, 세션 없음")
     @MethodSource("forgedTokens")
     void invalidIdTokenIsRejected(String reason, UnaryOperator<ForgedIdToken> change) throws Exception {
@@ -147,5 +175,52 @@ class IdTokenValidationSecurityTest {
         clock.advance(Duration.ofMinutes(11));
 
         assertRejected(login.callback(start, query));
+    }
+
+    @Test
+    @DisplayName("ADR 0013: 성공한 콜백은 임시 값 쿠키를 지운다")
+    void successfulCallbackDeletesLoginCookie() throws Exception {
+        GoogleAccount account = newAccount();
+        FakeGoogleServer.willReturn(account);
+        MvcResult start = login.start("/", null, null);
+
+        MvcResult callback = login.callback(start, login.authorize(start));
+
+        assertLoggedIn(callback);
+        assertLoginCookieDeleted(callback);
+    }
+
+    @Test
+    @DisplayName("ADR 0013: state 위조로 거절된 콜백도 임시 값 쿠키를 지운다")
+    void rejectedCallbackDeletesLoginCookie() throws Exception {
+        GoogleAccount account = newAccount();
+        FakeGoogleServer.willReturn(account);
+        MvcResult start = login.start("/", null, null);
+        Map<String, String> query = new HashMap<>(login.authorize(start));
+        query.put("state", "forged-" + query.get("state"));
+
+        MvcResult callback = login.callback(start, query);
+
+        assertRejected(callback);
+        assertLoginCookieDeleted(callback);
+    }
+
+    // __Host- 접두사 쿠키는 삭제 줄도 Secure와 Path=/가 있어야 브라우저가 받는다
+    private static void assertLoginCookieDeleted(MvcResult callback) {
+        List<String> lines = LoginClient.setCookieHeaders(callback, LoginClient.LOGIN_COOKIE);
+        assertThat(lines).hasSize(1);
+        assertThat(lines.getFirst()).startsWith(LoginClient.LOGIN_COOKIE + "=;");
+        assertThat(lines.getFirst().split(";")).extracting(String::trim).contains("Max-Age=0", "Secure", "Path=/");
+    }
+
+    @Test
+    @DisplayName("ADR 0013: 로그인 시작마다 임시 값 쿠키의 AES-GCM nonce(앞 12바이트)가 다르다")
+    void loginCookieNonceDiffersPerStart() throws Exception {
+        assertThat(loginCookieNonce()).isNotEqualTo(loginCookieNonce());
+    }
+
+    private byte[] loginCookieNonce() throws Exception {
+        String value = LoginClient.cookie(login.start("/", null, null), LoginClient.LOGIN_COOKIE).getValue();
+        return Arrays.copyOf(Base64.getUrlDecoder().decode(value), 12);
     }
 }

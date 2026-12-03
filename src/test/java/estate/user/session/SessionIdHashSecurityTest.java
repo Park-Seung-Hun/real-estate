@@ -22,7 +22,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import estate.support.FakeGoogleServer;
 import estate.support.GoogleAccount;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
@@ -109,6 +112,25 @@ class SessionIdHashSecurityTest {
         assertThat(attributes).noneMatch(a -> a.startsWith("domain"));
         assertThat(attributes).filteredOn(a -> a.startsWith("max-age=")).hasSize(1);
         assertThat(attributes).filteredOn(a -> a.startsWith("path=")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("ADR 0013: https가 아닌 콜백 요청(프록시 뒤)에서도 세션 쿠키에 Secure가 붙는다")
+    void sessionCookieIsSecureOnPlainHttpRequest() throws Exception {
+        FakeGoogleServer.willReturn(account());
+        MvcResult start = login.start("/", null, null);
+        MockHttpServletRequestBuilder callback = get("/login/oauth2/code/google")
+                .cookie(LoginClient.startCookies(start).toArray(new Cookie[0]));
+        login.authorize(start).forEach(callback::queryParam);
+
+        MvcResult result = mvc.perform(callback).andReturn();
+
+        assertThat(result.getRequest().isSecure()).isFalse();
+        assertThat(result.getRequest().getScheme()).isEqualTo("http");
+        assertThat(result.getResponse().getRedirectedUrl()).isEqualTo("/");
+        List<String> lines = LoginClient.setCookieHeaders(result, LoginClient.SESSION_COOKIE);
+        assertThat(lines).hasSize(1);
+        assertThat(lines.getFirst().split(";")).extracting(String::trim).contains("Secure");
     }
 
     private static GoogleAccount account() {
