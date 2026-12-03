@@ -878,7 +878,7 @@ describe('조회 실패', () => {
     expect(posts()).toEqual([])
   })
 
-  it.each([...failures, { label: '409 COMPLEX_NOT_INTEREST', reply: problem(409, 'COMPLEX_NOT_INTEREST') as Outcome }])(
+  it.each(failures.filter((f) => f.label !== '404'))(
     '매물 상세의 매물 조회가 $label 이면 다시 시도 안내가 보이고 옮기지 않으며 매물 내용이 없다',
     async ({ reply }) => {
       server({

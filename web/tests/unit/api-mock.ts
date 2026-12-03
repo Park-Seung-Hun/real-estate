@@ -1,5 +1,6 @@
 // 화면 테스트 공용 준비: fetch 흉내와 문서 이동 감시. 실제 네트워크는 쓰지 않는다.
-import { vi } from 'vitest'
+import { act, screen } from '@testing-library/react'
+import { expect, vi } from 'vitest'
 
 export type ApiCall = {
   method: string
@@ -176,4 +177,22 @@ export function holdNext(method: string, path: string) {
     return answer
   })
   return hold
+}
+
+/** 처음 한 번만 reply, 그 뒤는 undefined(기본 응답) */
+export function once<S>(reply: Reply | ((s: S) => Reply)) {
+  let used = false
+  return (s: S): Reply | undefined => {
+    if (used) return undefined
+    used = true
+    return typeof reply === 'function' ? reply(s) : reply
+  }
+}
+
+/** 브라우저 뒤로 가기로 첫 화면(관심 단지 목록)에 돌아간다. */
+export async function leaveToHome() {
+  act(() => window.history.back())
+  await screen.findByRole('heading', { name: '관심 단지' })
+  await settle()
+  expect(window.location.pathname).toBe('/')
 }
