@@ -1,5 +1,7 @@
 package estate.screen;
 
+import static estate.support.Households.secure;
+import static estate.support.Households.write;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -8,11 +10,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,7 +20,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -47,8 +45,6 @@ import estate.support.SessionRows;
 @AutoConfigureMockMvc
 class ComplexDetailTest {
 
-    private static final String ORIGIN = "https://localhost";
-    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired
@@ -72,7 +68,7 @@ class ComplexDetailTest {
     @Test
     @DisplayName("US2-1 FR-005 US2-6 FR-008: 상세는 계약의 필드를 모두 담고, 면적은 둘째 자리로 반올림해 작은 것부터 하나씩이며, 건수 0뿐인 면적은 빠지고 5년보다 오래된 거래뿐인 면적은 남는다")
     void detailFieldsAndAreas() throws Exception {
-        LocalDate today = freezeToday();
+        LocalDate today = clock.freezeToday();
         Standard s = complexes.standard(today);
         complexes.trade(s.complexId(), today.minusDays(3), 2, "49.5", 50000, false, 0);
         complexes.trade(s.complexId(), today.minusYears(6), 2, "135.00", 99000, false, 1);
@@ -107,7 +103,7 @@ class ComplexDetailTest {
     @Test
     @DisplayName("US2-2 US2-5 FR-006: limit이 없으면 처음 20건이고 다음 5건이 이어지며 5년보다 오래된 거래는 없고, 커서 없이 다른 면적을 요청하면 그 면적의 처음부터다")
     void tradesTwentyThenRest() throws Exception {
-        Standard s = complexes.standard(freezeToday());
+        Standard s = complexes.standard(clock.freezeToday());
 
         JsonNode first = trades(world.ownerA(), s.complexId(), "84.97", null);
         assertThat(tradeIds(first)).containsExactlyElementsOf(s.listed84().subList(0, 20));
@@ -126,7 +122,7 @@ class ComplexDetailTest {
     @Test
     @DisplayName("US2-2 US2-3 FR-006 FR-007: 거래 항목은 번호, 계약일, 층, 전용면적, 금액, 해제 여부, 건수를 담고 해제 거래도 목록에 있으며 건수 0 거래는 없다")
     void tradeItemFields() throws Exception {
-        LocalDate today = freezeToday();
+        LocalDate today = clock.freezeToday();
         long complex = complexes.complex("예시마을 4단지");
         long third = complexes.trade(complex, today.minusDays(30), 3, "59.9832", 125000, false, 3);
         long canceled = complexes.trade(complex, today.minusDays(20), 12, "59.98", 68000, true, 1);
@@ -144,7 +140,7 @@ class ComplexDetailTest {
     @Test
     @DisplayName("US2-4: 5년 안 거래가 없는 면적은 면적 구분에 있고 실거래 목록은 빈 배열에 nextCursor null이다")
     void areaWithoutRecentTrades() throws Exception {
-        LocalDate today = freezeToday();
+        LocalDate today = clock.freezeToday();
         long complex = complexes.complex("예시마을 4단지");
         complexes.trade(complex, today.minusYears(6), 2, "135.00", 99000, false, 1);
         assertThat(areas(detail(world.ownerA(), complex))).containsExactly("135");
@@ -161,7 +157,7 @@ class ComplexDetailTest {
     @DisplayName("US2-6 FR-009: 우리 가구의 관심 단지이면 interest true, 매물이 없으면 listings는 빈 배열이고 남은 매물 수는 0이다")
     void interestDetailWithoutListings() throws Exception {
         long complex = complexes.complex("예시마을 4단지");
-        interest(world.householdA(), complex);
+        complexes.interest(world.householdA(), complex);
 
         assertInterestWithoutListings(detail(world.memberA(), complex));
         assertNotInterest(detail(world.ownerB(), complex));
@@ -172,28 +168,28 @@ class ComplexDetailTest {
     void addMakesInterestComplex() throws Exception {
         long complex = complexes.complex("예시마을 4단지");
         assertNotInterest(detail(world.ownerA(), complex));
-        Instant now = freezeLater(60);
+        Instant now = clock.freezeLater(60);
 
         assertThat(add(world.ownerA(), complex)).isEqualTo(204);
 
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(now);
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(now);
         assertInterestWithoutListings(detail(world.ownerA(), complex));
         assertInterestWithoutListings(detail(world.memberA(), complex));
-        assertThat(addedAt(world.householdB(), complex)).isEmpty();
+        assertThat(complexes.addedAt(world.householdB(), complex)).isEmpty();
     }
 
     @Test
     @DisplayName("US2-9 FR-011: 빼면 204이고 우리 가구의 관심 단지 행만 사라지며 매물과 호가 행은 남고 상세는 관심 단지가 아닌 모습이다")
     void removeKeepsListings() throws Exception {
         long complex = complexes.complex("예시마을 4단지");
-        interest(world.householdA(), complex);
-        interest(world.householdB(), complex);
+        complexes.interest(world.householdA(), complex);
+        complexes.interest(world.householdB(), complex);
         long listing = listingWithPrice(world.householdA(), complex);
 
         assertThat(remove(world.memberA(), complex)).isEqualTo(204);
 
-        assertThat(addedAt(world.householdA(), complex)).isEmpty();
-        assertThat(addedAt(world.householdB(), complex)).hasSize(1);
+        assertThat(complexes.addedAt(world.householdA(), complex)).isEmpty();
+        assertThat(complexes.addedAt(world.householdB(), complex)).hasSize(1);
         assertThat(count("listing", "id", listing)).isOne();
         assertThat(count("asking_price", "listing_id", listing)).isOne();
         assertNotInterest(detail(world.ownerA(), complex));
@@ -205,38 +201,24 @@ class ComplexDetailTest {
         long complex = complexes.complex("예시마을 4단지");
         assertThat(remove(world.ownerA(), complex)).isEqualTo(204);
 
-        interest(world.householdA(), complex);
+        complexes.interest(world.householdA(), complex);
         assertThat(remove(world.ownerA(), complex)).isEqualTo(204);
         assertThat(remove(world.memberA(), complex)).isEqualTo(204);
 
-        assertThat(addedAt(world.householdA(), complex)).isEmpty();
+        assertThat(complexes.addedAt(world.householdA(), complex)).isEmpty();
     }
 
     @Test
     @DisplayName("US2-11 FR-010: 같은 단지를 두 번 추가해도 둘 다 204이고 행은 하나이며 시각은 처음 값이다")
     void addTwiceKeepsFirstTime() throws Exception {
         long complex = complexes.complex("예시마을 4단지");
-        Instant first = freezeLater(60);
+        Instant first = clock.freezeLater(60);
         assertThat(add(world.ownerA(), complex)).isEqualTo(204);
-        freezeLater(60);
+        clock.freezeLater(60);
 
         assertThat(add(world.memberA(), complex)).isEqualTo(204);
 
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(first);
-    }
-
-    @Test
-    @DisplayName("FR-011: 뺐다가 다시 추가하면 added_at은 다시 추가한 시각이다")
-    void readdUsesNewTime() throws Exception {
-        long complex = complexes.complex("예시마을 4단지");
-        freezeLater(60);
-        assertThat(add(world.ownerA(), complex)).isEqualTo(204);
-        assertThat(remove(world.ownerA(), complex)).isEqualTo(204);
-        Instant again = freezeLater(60);
-
-        assertThat(add(world.ownerA(), complex)).isEqualTo(204);
-
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(again);
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(first);
     }
 
     @Test
@@ -253,19 +235,6 @@ class ComplexDetailTest {
             assertThat(result.getResponse().getStatus()).as(path).isEqualTo(404);
             assertThat(json(result).path("code").stringValue()).as(path).isEqualTo("NOT_FOUND");
         }
-    }
-
-    private LocalDate freezeToday() {
-        Instant now = clock.instant();
-        clock.freezeAt(now);
-        return LocalDate.ofInstant(now, SEOUL);
-    }
-
-    /** 시계를 앞으로 옮겨 초 단위 시각에 멈춘다(세션 만료 계산 때문에 뒤로 옮기지 않는다). */
-    private Instant freezeLater(long seconds) {
-        Instant at = clock.instant().plusSeconds(seconds).truncatedTo(ChronoUnit.SECONDS);
-        clock.freezeAt(at);
-        return at;
     }
 
     private static void assertNotInterest(JsonNode body) {
@@ -347,31 +316,11 @@ class ComplexDetailTest {
     }
 
     private int status(MockHttpServletRequestBuilder builder, Person person) throws Exception {
-        return mvc.perform(secure(builder, person).header(HttpHeaders.ORIGIN, ORIGIN)).andReturn().getResponse()
-                .getStatus();
-    }
-
-    private static MockHttpServletRequestBuilder secure(MockHttpServletRequestBuilder builder, Person person) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).cookie(person.cookie());
+        return mvc.perform(write(builder, person)).andReturn().getResponse().getStatus();
     }
 
     private static JsonNode json(MvcResult result) throws Exception {
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-    }
-
-    private void interest(long householdId, long complexId) {
-        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
-                .param("h", householdId).param("c", complexId).update();
-    }
-
-    private List<Instant> addedAt(long householdId, long complexId) {
-        return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
-                .param("h", householdId).param("c", complexId).query(Timestamp.class).list().stream()
-                .map(Timestamp::toInstant).toList();
     }
 
     /** 매물 하나와 호가 하나. 빼기가 지우지 않는지만 보므로 동과 주소는 가짜 바이트다. */

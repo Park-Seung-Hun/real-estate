@@ -1,6 +1,8 @@
-// 화면 테스트 공용 준비: fetch 흉내와 문서 이동 감시. 실제 네트워크는 쓰지 않는다.
-import { act, screen } from '@testing-library/react'
+// 화면 테스트 공용 준비: fetch 흉내와 문서 이동 감시, 화면을 열고 누르는 짧은 도우미. 실제 네트워크는 쓰지 않는다.
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
 import { expect, vi } from 'vitest'
+import { App } from '../../src/App'
 
 export type ApiCall = {
   method: string
@@ -196,3 +198,17 @@ export async function leaveToHome() {
   await settle()
   expect(window.location.pathname).toBe('/')
 }
+
+/** 기록을 남기지 않고 path를 연다(첫 화면 다음 기록이 없다). */
+export function openPage(path: string) {
+  window.history.replaceState(null, '', path)
+  render(createElement(App))
+}
+
+export const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
+export const callsOf = (api: { calls: ApiCall[] }, method: string, path: string) => api.calls.filter((c) => is(c, method, path))
+export const householdReads = (api: { calls: ApiCall[] }) => callsOf(api, 'GET', '/api/v1/household')
+export const bodyText = () => document.body.textContent ?? ''
+export const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+export const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+export const areaSelect = () => screen.getByRole('combobox', { name: '면적' }) as HTMLSelectElement

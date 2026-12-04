@@ -1,5 +1,6 @@
 package estate.screen;
 
+import static estate.support.Households.secure;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -39,7 +40,6 @@ class InterestComplexListTest {
     private static final String INTEREST_LIST = "/api/v1/household/interest-complexes";
     private static final String SHEET = "/api/v1/complexes";
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String[] STATUSES = {"검토 중", "보류", "포기", "계약"};
     private static final LocalDate EARLY = LocalDate.of(2026, 3, 5);
     private static final LocalDate LATE = LocalDate.of(2026, 9, 12);
 
@@ -78,13 +78,13 @@ class InterestComplexListTest {
         long first = complexes.complex("예시마을 가단지");
         long second = complexes.complex("예시마을 나단지");
         for (long complex : new long[] {second, third, first}) {
-            interest(world.householdA(), complex);
+            complexes.interest(world.householdA(), complex);
         }
-        interest(world.householdB(), first);
-        listings(world.householdA(), first, 5);
-        listings(world.householdA(), second, 1);
-        listings(world.householdB(), first, 2);
-        listings(world.householdB(), third, 3);
+        complexes.interest(world.householdB(), first);
+        complexes.listings(world.householdA(), first, 5);
+        complexes.listings(world.householdA(), second, 1);
+        complexes.listings(world.householdB(), first, 2);
+        complexes.listings(world.householdB(), third, 3);
         complexes.trade(first, LATE, 3, "59.98", 70000, false, 1);
         complexes.trade(first, EARLY, 9, "84.97", 99000, false, 1);
         complexes.trade(second, EARLY, 4, "84.97", 80000, false, 1);
@@ -110,8 +110,8 @@ class InterestComplexListTest {
         World world = households.world();
         long traded = complexes.complex("예시마을 가단지");
         long empty = complexes.complex("예시마을 나단지");
-        interest(world.householdA(), traded);
-        interest(world.householdA(), empty);
+        complexes.interest(world.householdA(), traded);
+        complexes.interest(world.householdA(), empty);
         complexes.trade(traded, LATE, 3, "59.9832", 71000, true, 1);
         complexes.trade(traded, EARLY, 4, "84.97", 90000, false, 1);
 
@@ -129,8 +129,8 @@ class InterestComplexListTest {
     void noInterestComplexGivesEmptyArray() throws Exception {
         World world = households.world();
         long complex = complexes.complex("예시마을 가단지");
-        interest(world.householdA(), complex);
-        listings(world.householdB(), complex, 1);
+        complexes.interest(world.householdA(), complex);
+        complexes.listings(world.householdB(), complex, 1);
         assertThat(ids(interestItems(world.ownerA()))).containsExactly(complex);
 
         JsonNode response = body(world.ownerB(), INTEREST_LIST);
@@ -147,7 +147,7 @@ class InterestComplexListTest {
         long chosen = complexes.complex("예시마을 나단지");
         long first = complexes.complex("예시마을 가단지");
         long middle = complexes.complex("예시마을 다단지");
-        interest(world.householdA(), chosen);
+        complexes.interest(world.householdA(), chosen);
 
         JsonNode items = sheetItems(world.ownerA(), Set.of(last, chosen, first, middle));
 
@@ -164,13 +164,13 @@ class InterestComplexListTest {
         long removedEmpty = complexes.complex("예시마을 나단지");
         long removedWithListings = complexes.complex("예시마을 가단지");
         long current = complexes.complex("예시마을 다단지");
-        interest(world.householdA(), removedEmpty);
-        interest(world.householdA(), removedWithListings);
-        interest(world.householdA(), current);
-        listings(world.householdA(), removedWithListings, 2);
-        listings(world.householdA(), current, 1);
-        listings(world.householdB(), removedWithListings, 3);
-        listings(world.householdB(), removedEmpty, 1);
+        complexes.interest(world.householdA(), removedEmpty);
+        complexes.interest(world.householdA(), removedWithListings);
+        complexes.interest(world.householdA(), current);
+        complexes.listings(world.householdA(), removedWithListings, 2);
+        complexes.listings(world.householdA(), current, 1);
+        complexes.listings(world.householdB(), removedWithListings, 3);
+        complexes.listings(world.householdB(), removedEmpty, 1);
         jdbc.sql("delete from interest_complex where household_id = :h and complex_id in (:ids)")
                 .param("h", world.householdA()).param("ids", List.of(removedEmpty, removedWithListings)).update();
 
@@ -247,28 +247,8 @@ class InterestComplexListTest {
     }
 
     private JsonNode body(Person person, String path) throws Exception {
-        MvcResult result = mvc.perform(get(path).secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).cookie(person.cookie())).andReturn();
+        MvcResult result = mvc.perform(secure(get(path), person)).andReturn();
         assertThat(result.getResponse().getStatus()).as(path).isEqualTo(200);
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-    }
-
-    private void interest(long householdId, long complexId) {
-        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
-                .param("h", householdId).param("c", complexId).update();
-    }
-
-    /** 매물 n건. 네 상태를 돌려 가며 넣는다. 동과 주소는 이 경로가 복호화하지 않으므로 가짜 바이트다. */
-    private void listings(long householdId, long complexId, int n) {
-        for (int i = 0; i < n; i++) {
-            jdbc.sql("""
-                    insert into listing (id, household_id, complex_id, dong, exclusive_area, address, status)
-                    values (nextval('listing_id_seq'), :h, :c, :dong, 84.97, :address, :status)""")
-                    .param("h", householdId).param("c", complexId).param("dong", new byte[] {1, 2, 3})
-                    .param("address", new byte[] {4, 5, 6}).param("status", STATUSES[i % STATUSES.length]).update();
-        }
     }
 }

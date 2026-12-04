@@ -13,22 +13,27 @@
  * 흉내 서버는 요청을 받은 순간 상태를 정한다. 다시 읽기를 확인하는 테스트는 다시 읽는 요청도 붙잡아, 가구 없음 화면을 잠깐 그렸다가
  * 다시 읽은 200으로 곧 복구하는 구현이 가려지지 않게 한다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from '../../src/App'
 import {
   type ApiCall,
+  bodyText,
+  callsOf,
   holdNext,
+  householdReads,
+  is,
   me,
   members,
   mockApi,
   noContent,
   noHousehold,
+  once,
+  openPage,
+  press,
   type Reply,
   settle,
   unauthenticated,
   watchNavigation,
-  once,
 } from './api-mock'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -84,16 +89,6 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-function openAt(path: string) {
-  window.history.replaceState(null, '', path)
-  render(<App />)
-}
-
-const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
-const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, method, path))
-const householdReads = () => callsOf('GET', HOUSEHOLD_PATH)
-const bodyText = () => document.body.textContent ?? ''
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 type State = { session: boolean; household: Reply }
 
@@ -123,7 +118,7 @@ function server(routes: Record<string, (s: State) => Outcome> = {}) {
 
 /** 첫 화면을 열어 관심 단지 목록이 그려진 뒤 단지 추가를 누른다(시트 요청이 나간다). */
 async function openSheet() {
-  openAt('/')
+  openPage('/')
   await screen.findByText(LISTED, { exact: false })
   await settle()
   press(ADD)
@@ -131,9 +126,9 @@ async function openSheet() {
 
 /** 대상 요청이 나가게 한다. list는 첫 화면을 열고, sheet는 목록이 그려진 뒤 단지 추가를 누른다. */
 async function send(target: 'list' | 'sheet') {
-  if (target === 'list') openAt('/')
+  if (target === 'list') openPage('/')
   else await openSheet()
-  await waitFor(() => expect(callsOf('GET', target === 'list' ? LIST_PATH : SHEET_PATH)).toHaveLength(1))
+  await waitFor(() => expect(callsOf(api, 'GET', target === 'list' ? LIST_PATH : SHEET_PATH)).toHaveLength(1))
 }
 
 const targets = [
@@ -166,7 +161,7 @@ describe('401 UNAUTHENTICATED(규칙 1)', () => {
     const { handler } = server({ [`GET ${LIST_PATH}`]: () => unauthenticated })
     api = mockApi(handler)
     const hold = holdNext('GET', LIST_PATH)
-    openAt('/')
+    openPage('/')
     await screen.findByRole('heading', { name: HOME })
     await waitFor(() => expect(hold.held).toBe(true))
     press(FAMILY)
@@ -177,7 +172,7 @@ describe('401 UNAUTHENTICATED(규칙 1)', () => {
     act(() => hold.release())
     await screen.findByRole('link', { name: LOGIN })
     await expectOnlyLoginScreen()
-    expect(callsOf('GET', LIST_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', LIST_PATH)).toHaveLength(1)
   })
 })
 
@@ -188,15 +183,15 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(규칙 2)', () => {
     api = mockApi(handler)
     const first = target === 'list' ? holdNext('GET', LIST_PATH) : undefined
     if (first) {
-      openAt('/')
+      openPage('/')
       await waitFor(() => expect(first.held).toBe(true))
       await settle()
     } else {
-      openAt('/')
+      openPage('/')
       await screen.findByText(LISTED, { exact: false })
       await settle()
     }
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdNext('GET', HOUSEHOLD_PATH)
     if (first) act(() => first.release())
     else press(ADD)
@@ -204,7 +199,7 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(규칙 2)', () => {
     // 다시 읽는 요청이 나가고, 그 응답이 오기 전에는 가구 없음 화면이 아니다
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
     expect(window.location.pathname).toBe('/')
@@ -246,7 +241,7 @@ describe('화면을 떠난 뒤 온 응답(규칙 2, 3)', () => {
     const { handler } = server()
     api = mockApi(handler)
     const hold = holdNext('GET', LIST_PATH)
-    openAt('/')
+    openPage('/')
     await screen.findByRole('heading', { name: HOME })
     await waitFor(() => expect(hold.held).toBe(true))
     press(FAMILY)
@@ -266,19 +261,19 @@ describe('화면을 떠난 뒤 온 응답(규칙 2, 3)', () => {
     const { handler } = server({ [`GET ${LIST_PATH}`]: once(noHousehold) })
     api = mockApi(handler)
     const hold = holdNext('GET', LIST_PATH)
-    openAt('/')
+    openPage('/')
     await screen.findByRole('heading', { name: HOME })
     await waitFor(() => expect(hold.held).toBe(true))
     press(FAMILY)
     await screen.findByText(TITLE)
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdNext('GET', HOUSEHOLD_PATH)
 
     act(() => hold.release())
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(window.location.pathname).toBe('/household')
     screen.getByText(TITLE)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
@@ -298,17 +293,17 @@ describe('로그인 화면으로 바뀐 뒤 온 응답(규칙 4)', () => {
     const { handler } = server({ [`GET ${LIST_PATH}`]: () => noHousehold })
     api = mockApi(handler)
     const hold = holdNext('GET', LIST_PATH)
-    openAt('/')
+    openPage('/')
     await screen.findByRole('heading', { name: HOME })
     await waitFor(() => expect(hold.held).toBe(true))
     press(LOGOUT)
     await screen.findByRole('link', { name: LOGIN })
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
 
     act(() => hold.release())
     await expectOnlyLoginScreen()
-    expect(householdReads()).toHaveLength(reads)
-    expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)
+    expect(householdReads(api)).toHaveLength(reads)
+    expect(callsOf(api, 'POST', '/api/v1/logout')).toHaveLength(1)
   })
 })

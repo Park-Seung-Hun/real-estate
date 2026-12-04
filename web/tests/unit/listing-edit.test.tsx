@@ -7,41 +7,58 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ApiCall,
+  button,
+  callsOf,
   holdNext,
   me,
   members,
   mockApi,
   networkError,
   noContent,
+  press,
   type Reply,
   serverError,
   settle,
   watchNavigation,
 } from './api-mock'
-import { ADDRESS, complexNotInterest, detailReady, EDIT, editReady, notFound, openAt, PRICE_LINE, wait } from './listing-page'
+import {
+  ADDRESS,
+  complexNotInterest,
+  controls,
+  CUSTOM,
+  DELETE,
+  DELETE_WARNING,
+  DELETED,
+  detailReady,
+  EDIT,
+  EDIT_PAGE,
+  editReady,
+  field,
+  fill,
+  ID,
+  LISTING_ID,
+  LISTING_PAGE,
+  LISTING_PATH,
+  MODIFIED,
+  NAME,
+  notFound,
+  openAt,
+  PAGE,
+  PRICE_LINE,
+  RELOAD,
+  SAVE,
+  SAVE_FAILED,
+  STATUS_PATH,
+  statusSelect,
+  wait,
+} from './listing-page'
 
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
 const RETRY = '잠시 후 다시 시도해 주세요.'
-const DELETED = '이미 삭제된 매물입니다.'
-const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
-const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
-const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
-const SAVE = '매물 저장'
-const DELETE = '매물 삭제'
-const RELOAD = '다시 불러오기'
-const CUSTOM = '직접 입력'
 const DONG_MESSAGE = '동은 1자 이상 20자 이하로 입력해 주세요.'
 const AREA_MESSAGE = '전용면적은 1.00부터 999.99까지 입력해 주세요.'
 
-const ID = 11
-const NAME = '예시마을 1단지'
-const LISTING_ID = 501
-const PAGE = `/complexes/${ID}`
-const LISTING_PAGE = `${PAGE}/listings/${LISTING_ID}`
-const EDIT_PAGE = `${LISTING_PAGE}/edit`
-const LISTING_PATH = `/api/v1/household/listings/${LISTING_ID}`
-const STATUS_PATH = `${LISTING_PATH}/status`
 
 const initial = {
   listingId: LISTING_ID,
@@ -136,17 +153,10 @@ function server(over: Partial<typeof initial> = {}, route?: (call: ApiCall) => O
   return saved
 }
 
-const callsOf = (method: string, path: string) => api.calls.filter((c) => c.method === method && c.path === path)
-const puts = () => callsOf('PUT', LISTING_PATH)
-const deletes = () => callsOf('DELETE', LISTING_PATH)
-const reads = () => callsOf('GET', LISTING_PATH)
+const puts = () => callsOf(api, 'PUT', LISTING_PATH)
+const deletes = () => callsOf(api, 'DELETE', LISTING_PATH)
+const reads = () => callsOf(api, 'GET', LISTING_PATH)
 const sentBody = (at = 0) => JSON.parse(puts()[at].body ?? '') as unknown
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
-const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
-const fill = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
-const statusSelect = () => screen.getByRole('combobox', { name: '상태' }) as HTMLSelectElement
-const controls = () => Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea'))
 
 async function openEdit() {
   openAt(EDIT_PAGE)
@@ -184,7 +194,7 @@ describe('매물 상세와 상태(004/US4-1, 004/US4-2)', () => {
     await waitFor(() => expect(hold.held).toBe(true))
     await settle()
     expect([statusSelect().value, statusSelect().disabled]).toEqual(['포기', true])
-    expect(JSON.parse(callsOf('PUT', STATUS_PATH)[0].body ?? '')).toStrictEqual({ status: '포기' })
+    expect(JSON.parse(callsOf(api, 'PUT', STATUS_PATH)[0].body ?? '')).toStrictEqual({ status: '포기' })
     expect(reads()).toHaveLength(before)
 
     const reread = holdNext('GET', LISTING_PATH)
@@ -195,7 +205,7 @@ describe('매물 상세와 상태(004/US4-1, 004/US4-2)', () => {
     act(() => reread.release())
     await settle()
     expect(statusSelect().value).toBe('포기')
-    expect(callsOf('PUT', STATUS_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'PUT', STATUS_PATH)).toHaveLength(1)
     expect(puts()).toEqual([])
     expect(screen.queryByText(RETRY)).toBeNull()
   })
@@ -229,7 +239,7 @@ describe('매물 상세와 상태(004/US4-1, 004/US4-2)', () => {
     fireEvent.change(statusSelect(), { target: { value: '계약' } })
     await screen.findByText('예시동 567-8')
     await settle()
-    expect(callsOf('PUT', STATUS_PATH)).toHaveLength(2)
+    expect(callsOf(api, 'PUT', STATUS_PATH)).toHaveLength(2)
     expect(reads()).toHaveLength(before + 1)
 
     act(() => first.release())
@@ -380,11 +390,10 @@ describe('수정 저장(004/US4-4, 004/FR-018)', () => {
   })
 
   it.each([
+    // 수정 화면은 등록 화면과 같은 폼이다. 400 #과 네트워크 오류의 문구는 listing-form.test.tsx가 본다
     { label: '400 #/dong', reply: invalidAt('#/dong') as Outcome, message: DONG_MESSAGE },
-    { label: '400 #', reply: invalidAt('#') as Outcome, message: RETRY },
     { label: '400 #/version', reply: invalidAt('#/version') as Outcome, message: RETRY },
     { label: '500', reply: serverError as Outcome, message: SAVE_FAILED },
-    { label: '네트워크 오류', reply: networkError as Outcome, message: SAVE_FAILED },
   ])('004/FR-014: 저장이 $label 이면 해당 문구가 보이고 입력한 값이 남는다', async ({ reply, message }) => {
     server({}, (call) => (call.method === 'PUT' ? reply : undefined))
     await openEdit()

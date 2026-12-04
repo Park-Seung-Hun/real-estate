@@ -17,7 +17,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ApiCall,
+  bodyText,
+  callsOf,
   holdNext,
+  householdReads,
+  is,
   leaveToHome,
   me,
   members,
@@ -25,13 +29,40 @@ import {
   noContent,
   noHousehold,
   once,
+  press,
   type Reply,
   serverError,
   settle,
   unauthenticated,
   watchNavigation,
 } from './api-mock'
-import { ADDRESS, complexNotInterest, detailReady, EDIT, editReady, notFound, openAt, PRICE_LINE, wait } from './listing-page'
+import {
+  ADDRESS,
+  complexNotInterest,
+  DELETE,
+  DELETE_WARNING,
+  DELETED,
+  detailReady,
+  EDIT,
+  EDIT_PAGE,
+  editReady,
+  ID,
+  LISTING_ID,
+  LISTING_PAGE,
+  LISTING_PATH,
+  MODIFIED,
+  NAME,
+  notFound,
+  openAt,
+  PAGE,
+  PRICE_LINE,
+  RELOAD,
+  SAVE,
+  SAVE_FAILED,
+  STATUS_PATH,
+  statusSelect,
+  wait,
+} from './listing-page'
 
 const LOGIN = 'Google 계정으로 로그인'
 const LOGOUT = '로그아웃'
@@ -40,27 +71,12 @@ const CREATE = '가구 만들기'
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
 const RETRY = '잠시 후 다시 시도해 주세요.'
-const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
-const DELETED = '이미 삭제된 매물입니다.'
-const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
-const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
-const SAVE = '매물 저장'
-const DELETE = '매물 삭제'
-const RELOAD = '다시 불러오기'
 const HOUSEHOLD_PATH = '/api/v1/household'
 const LIST_PATH = '/api/v1/household/interest-complexes'
 
 // 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
-const ID = 11
-const NAME = '예시마을 1단지'
 const OTHER_ID = 12
 const OTHER_NAME = '예시마을 2단지'
-const LISTING_ID = 501
-const PAGE = `/complexes/${ID}`
-const LISTING_PAGE = `${PAGE}/listings/${LISTING_ID}`
-const EDIT_PAGE = `${LISTING_PAGE}/edit`
-const LISTING_PATH = `/api/v1/household/listings/${LISTING_ID}`
-const STATUS_PATH = `${LISTING_PATH}/status`
 const NAMES: Record<number, string> = { [ID]: NAME, [OTHER_ID]: OTHER_NAME }
 
 const listingOf = (complexId: number): Reply => ({
@@ -130,14 +146,7 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
-const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, method, path))
-const callsTo = (target: Target) => callsOf(...REQUESTS[target])
-const householdReads = () => callsOf('GET', HOUSEHOLD_PATH)
-const bodyText = () => document.body.textContent ?? ''
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-const statusSelect = () => screen.getByRole('combobox', { name: '상태' }) as HTMLSelectElement
-const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+const callsTo = (target: Target) => callsOf(api, ...REQUESTS[target])
 const holdTarget = (target: Target) => holdNext(...REQUESTS[target])
 /** 매물과 단지 자료 요청. 떠난 화면의 후속 요청을 센다. */
 const isListingOrComplex = (c: ApiCall) => c.path.startsWith('/api/v1/household/listings') || c.path.startsWith('/api/v1/complexes')
@@ -320,7 +329,7 @@ describe('경로의 단지 번호와 매물의 단지가 다름(004/FR-012, rese
     if (c.page === EDIT_PAGE) {
       await editReady()
       // 수정 화면의 단지 이름과 면적 목록은 매물의 단지에서 읽는다
-      expect(callsOf('GET', `/api/v1/complexes/${OTHER_ID}`)).not.toHaveLength(0)
+      expect(callsOf(api, 'GET', `/api/v1/complexes/${OTHER_ID}`)).not.toHaveLength(0)
     } else {
       await detailReady('검토 중')
     }
@@ -336,12 +345,12 @@ describe('401 UNAUTHENTICATED(004/US4-11, research R11)', () => {
   it.each(cases)('004/US4-11: $label 의 401이면 로그인 화면이고 가구 목록을 다시 읽지 않는다', async (c) => {
     api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
     const hold = await reach(c)
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     act(() => hold.release())
     await screen.findByRole('link', { name: LOGIN })
     await expectOnlyLoginScreen()
     // 403처럼 다시 읽기 신호로 다루지 않는다
-    expect(householdReads()).toHaveLength(reads)
+    expect(householdReads(api)).toHaveLength(reads)
   })
 
   it.each(cases)('004/US4-11: $label 의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async (c) => {
@@ -363,14 +372,14 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
     const hold = await reach(c)
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdNext('GET', HOUSEHOLD_PATH)
     act(() => hold.release())
 
     // 다시 읽는 요청이 나가고, 그 응답이 오기 전에는 가구 없음 화면도 로그인 화면도 아니다
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
 
@@ -411,13 +420,13 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
     const hold = await reach(c)
     await leaveToHome()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdNext('GET', HOUSEHOLD_PATH)
 
     act(() => hold.release())
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
 
@@ -436,12 +445,12 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     press(LOGOUT)
     await screen.findByRole('link', { name: LOGIN })
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
 
     act(() => hold.release())
     await expectOnlyLoginScreen()
-    expect(householdReads()).toHaveLength(reads)
-    expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)
+    expect(householdReads(api)).toHaveLength(reads)
+    expect(callsOf(api, 'POST', '/api/v1/logout')).toHaveLength(1)
   })
 })
 

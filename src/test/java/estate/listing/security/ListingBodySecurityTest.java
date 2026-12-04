@@ -1,5 +1,6 @@
 package estate.listing.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -38,7 +39,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -46,6 +46,7 @@ import tools.jackson.databind.ObjectMapper;
 import estate.support.Complexes;
 import estate.support.Households;
 import estate.support.Households.Person;
+import estate.support.ListingWrite;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
@@ -623,9 +624,7 @@ class ListingBodySecurityTest {
     }
 
     private JsonNode readListing(long id) throws Exception {
-        MvcResult read = mvc.perform(https(get(PATH + "/" + id)).cookie(person.cookie())).andReturn();
-        assertThat(read.getResponse().getStatus()).as("조회").isEqualTo(200);
-        return JSON.readTree(text(read));
+        return ListingWrite.read(mvc, person.cookie(), id);
     }
 
     private MvcResult update(long id, String body) throws Exception {
@@ -894,13 +893,5 @@ class ListingBodySecurityTest {
         JsonNode body = JSON.readTree(response.body());
         assertThat(body).as(label + " 본문").isEqualTo(JSON.readTree(expectedJson));
         return body;
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

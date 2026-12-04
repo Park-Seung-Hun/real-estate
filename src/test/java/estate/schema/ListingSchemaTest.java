@@ -1,12 +1,12 @@
 package estate.schema;
 
+import static estate.support.Constraints.assertConstraint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import estate.support.IntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -223,20 +223,5 @@ class ListingSchemaTest {
 
     private int delete(String table, long id) {
         return jdbc.sql("delete from " + table + " where id = :id").param("id", id).update();
-    }
-
-    private static void assertConstraint(Throwable e, String name) {
-        assertThat(e).isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(constraintName(e)).contains(name);
-    }
-
-    /** Hibernate가 아니라 드라이버가 서버에서 받은 제약 이름 필드를 읽는다(메시지 언어와 무관). */
-    private static Optional<String> constraintName(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof PSQLException psql && psql.getServerErrorMessage() != null) {
-                return Optional.ofNullable(psql.getServerErrorMessage().getConstraint());
-            }
-        }
-        return Optional.empty();
     }
 }

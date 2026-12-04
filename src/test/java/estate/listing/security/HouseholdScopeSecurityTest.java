@@ -1,5 +1,6 @@
 package estate.listing.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -16,7 +17,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -41,7 +41,6 @@ class HouseholdScopeSecurityTest {
     static final String SHEET = "/api/v1/complexes";
     static final String DETAIL = "/api/v1/complexes/";
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String[] STATUSES = {"검토 중", "보류", "포기", "계약"};
 
     @Autowired
     MockMvc mvc;
@@ -76,12 +75,12 @@ class HouseholdScopeSecurityTest {
         long shared = complexes.complex("예시마을 1단지");
         long ownB = complexes.complex("예시마을 2단지");
         long neither = complexes.complex("예시마을 3단지");
-        interest(world.householdA(), shared);
-        interest(world.householdB(), ownB);
-        listings(world.householdA(), shared, 2);
-        listings(world.householdB(), ownB, 1);
-        listings(world.householdA(), neither, 3);
-        listings(world.householdB(), neither, 1);
+        complexes.interest(world.householdA(), shared);
+        complexes.interest(world.householdB(), ownB);
+        complexes.listings(world.householdA(), shared, 2);
+        complexes.listings(world.householdB(), ownB, 1);
+        complexes.listings(world.householdA(), neither, 3);
+        complexes.listings(world.householdB(), neither, 1);
         return new Arranged(world, shared, ownB, neither);
     }
 
@@ -109,9 +108,9 @@ class HouseholdScopeSecurityTest {
         World w = a.world();
         // 예시마을 4단지: 가구 A만 관심 단지이고 가구 A의 매물 1건, 가구 B의 매물 2건이 있다
         long fourth = complexes.complex("예시마을 4단지");
-        interest(w.householdA(), fourth);
-        listings(w.householdA(), fourth, 1);
-        listings(w.householdB(), fourth, 2);
+        complexes.interest(w.householdA(), fourth);
+        complexes.listings(w.householdA(), fourth, 1);
+        complexes.listings(w.householdB(), fourth, 2);
         Set<Long> ids = Set.of(a.shared(), a.ownB(), a.neither(), fourth);
 
         // 대조: 가구 A에서는 그 단지가 관심 단지로 보이고 매물 수는 가구 A의 1건이며, 시트에는 나오지 않는다
@@ -149,11 +148,11 @@ class HouseholdScopeSecurityTest {
         long shared = complexes.complex("예시마을 1단지");
         long ownB = complexes.complex("예시마을 2단지");
         long neither = complexes.complex("예시마을 3단지");
-        interest(w.householdA(), shared);
-        listings(w.householdA(), shared, 2);
-        interest(w.householdB(), ownB);
-        listings(w.householdA(), neither, 3);
-        listings(w.householdB(), neither, 1);
+        complexes.interest(w.householdA(), shared);
+        complexes.listings(w.householdA(), shared, 2);
+        complexes.interest(w.householdB(), ownB);
+        complexes.listings(w.householdA(), neither, 3);
+        complexes.listings(w.householdB(), neither, 1);
         // 매물이 있는 관심 단지의 상세는 매물 요약(동과 호 복호화, T042)을 담아 가짜 바이트로 넣은 매물에서 실패하므로 부르지 않는다.
         // 대조: 그 단지가 가구 A의 관심 단지이고 매물 2건이 있음은 관심 단지 목록으로 확인한다
         assertThat(interestRows(w.ownerA(), "")).containsExactly(row(shared, "예시마을 1단지", 2));
@@ -213,29 +212,5 @@ class HouseholdScopeSecurityTest {
         MvcResult result = mvc.perform(https(get(pathAndQuery)).cookie(person.cookie())).andReturn();
         assertThat(result.getResponse().getStatus()).as(pathAndQuery).isEqualTo(200);
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-    }
-
-    private void interest(long householdId, long complexId) {
-        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
-                .param("h", householdId).param("c", complexId).update();
-    }
-
-    /** 매물 n건. 상태를 돌려 가며 넣는다(매물 수는 상태와 관계없다). 동과 주소는 이 경로가 복호화하지 않으므로 가짜 바이트다. */
-    private void listings(long householdId, long complexId, int n) {
-        for (int i = 0; i < n; i++) {
-            jdbc.sql("""
-                    insert into listing (id, household_id, complex_id, dong, exclusive_area, address, status)
-                    values (nextval('listing_id_seq'), :h, :c, :dong, 84.97, :address, :status)""")
-                    .param("h", householdId).param("c", complexId).param("dong", new byte[] {1, 2, 3})
-                    .param("address", new byte[] {4, 5, 6}).param("status", STATUSES[i % STATUSES.length]).update();
-        }
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

@@ -1,5 +1,7 @@
 package estate.listing;
 
+import static estate.support.Households.secure;
+import static estate.support.Households.write;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -14,7 +16,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +27,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -45,14 +45,14 @@ import estate.support.MutableClock;
 import estate.support.SessionRows;
 
 /**
- * T045 US3 매물 등록 시나리오와 앞에서 미룬 US1-7, US2-6, US2-8, US2-10(FR-013~FR-016, SC-003). 매물은 모두 API로 만든다.
+ * T045 US3 매물 등록 시나리오와 앞에서 미룬 US2-6, US2-8, US2-10(FR-013~FR-016, SC-003). 매물은 모두 API로 만든다.
+ * US1-7(시트의 남은 매물 수)은 InterestComplexListTest가 본다.
  * 입력 경계 전체는 ListingBodySecurityTest(T035)가 본다. 단지, 동, 호, 주소는 모두 가짜 값이다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
 class ListingRegisterTest {
 
-    private static final String ORIGIN = "https://localhost";
     private static final String LISTINGS = "/api/v1/household/listings";
     private static final String BLOCK_MESSAGE = "test: asking_price insert blocked";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -118,7 +118,7 @@ class ListingRegisterTest {
     @Test
     @DisplayName("US3-3 FR-014: 범위를 벗어난 대표 값은 그 필드를 가리키는 400이고 매물, 호가, 관심 단지 행이 생기지 않는다")
     void rejectsOutOfRange() throws Exception {
-        freezeLater(60);
+        clock.freezeLater(60);
         long complex = complexes.complex("예시마을 1단지");
         String tomorrow = LocalDate.ofInstant(clock.instant(), SEOUL).plusDays(1)
                 .toString();
@@ -151,7 +151,7 @@ class ListingRegisterTest {
     @Test
     @DisplayName("US3-3 FR-014: 가장 큰 경계 값과 가장 작은 경계 값은 저장되고, 면적 59.9832는 59.98이 된다")
     void storesBoundaryValues() throws Exception {
-        freezeLater(60);
+        clock.freezeLater(60);
         String today = LocalDate.ofInstant(clock.instant(), SEOUL).toString();
         long complex = complexes.complex("예시마을 1단지");
 
@@ -254,16 +254,16 @@ class ListingRegisterTest {
     @DisplayName("US3-6 FR-015: 등록 화면을 연 사이에 다른 구성원이 뺀 단지에 등록하면 매물과 첫 호가가 저장되고 그 시각의 관심 단지가 다시 생긴다")
     void registerRestoresInterest() throws Exception {
         long complex = complexes.complex("예시마을 1단지");
-        freezeLater(60);
+        clock.freezeLater(60);
         add(world.ownerA(), complex);
         assertThat(detail(world.ownerA(), complex).get("interest").booleanValue()).isTrue();
         remove(world.memberA(), complex);
-        assertThat(addedAt(world.householdA(), complex)).isEmpty();
-        Instant registeredAt = freezeLater(60);
+        assertThat(complexes.addedAt(world.householdA(), complex)).isEmpty();
+        Instant registeredAt = clock.freezeLater(60);
 
         long id = register(world.ownerA(), body(complex)).get("listingId").longValue();
 
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(registeredAt);
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(registeredAt);
         assertRows(1, 1, 1);
         JsonNode detail = detail(world.memberA(), complex);
         assertThat(detail.get("interest").booleanValue()).isTrue();
@@ -323,13 +323,13 @@ class ListingRegisterTest {
     @DisplayName("US2-10 FR-011 FR-012 SC-006: 빼고 다시 추가하면 매물과 호가 행과 조회 응답이 그대로이고 added_at은 다시 추가한 시각이다")
     void readdKeepsListings() throws Exception {
         long complex = complexes.complex("예시마을 1단지");
-        Instant firstAdded = freezeLater(60);
+        Instant firstAdded = clock.freezeLater(60);
         add(world.ownerA(), complex);
         Map<String, Object> visit = body(complex);
         visit.put("visitAt", "2026-12-06T14:30");
         long first = register(world.ownerA(), visit).get("listingId").longValue();
         long second = register(world.memberA(), unit(complex, "102동", null, "59.98")).get("listingId").longValue();
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(firstAdded);
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(firstAdded);
         List<String> listingRows = rows("listing");
         List<String> priceRows = rows("asking_price");
         assertThat(listingRows).hasSize(2);
@@ -340,10 +340,10 @@ class ListingRegisterTest {
 
         remove(world.ownerA(), complex);
         assertThat(detail(world.ownerA(), complex).get("listings").isNull()).isTrue();
-        Instant again = freezeLater(60);
+        Instant again = clock.freezeLater(60);
         add(world.memberA(), complex);
 
-        assertThat(addedAt(world.householdA(), complex)).containsExactly(again).doesNotContain(firstAdded);
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(again).doesNotContain(firstAdded);
         assertThat(rows("listing")).isEqualTo(listingRows);
         assertThat(rows("asking_price")).isEqualTo(priceRows);
         assertThat(detail(world.ownerA(), complex).get("listings")).isEqualTo(listings);
@@ -353,26 +353,6 @@ class ListingRegisterTest {
         assertThat(interests.size()).isOne();
         assertThat(interests.get(0).get("complexId").longValue()).isEqualTo(complex);
         assertThat(interests.get(0).get("listingCount").intValue()).isEqualTo(2);
-    }
-
-    @Test
-    @DisplayName("US1-7 FR-004: API로 만든 매물 두 건이 남은 단지는 시트에서 남은 매물 수 2이고, 매물 없이 뺀 단지는 다른 가구의 매물이 있어도 0이다")
-    void sheetMarksFormerInterest() throws Exception {
-        long withListings = complexes.complex("예시마을 1단지");
-        long empty = complexes.complex("예시마을 2단지");
-        add(world.ownerA(), withListings);
-        add(world.ownerA(), empty);
-        register(world.ownerA(), body(withListings));
-        register(world.memberA(), body(withListings));
-        register(world.ownerB(), body(empty));
-        register(world.ownerB(), body(withListings));
-        assertThat(candidates(world.ownerA())).isEmpty();
-
-        remove(world.ownerA(), withListings);
-        remove(world.ownerA(), empty);
-
-        assertThat(candidates(world.ownerA())).containsExactly(withListings + "|예시마을 1단지|2",
-                empty + "|예시마을 2단지|0");
     }
 
     @Test
@@ -390,7 +370,7 @@ class ListingRegisterTest {
         assertThat(countOfHousehold("listing", world.householdA())).isEqualTo(2);
         assertThat(pricesOf(mine)).isEqualTo(2);
         JsonNode othersBody = listing(world.ownerB(), others);
-        List<Instant> othersAddedAt = addedAt(world.householdB(), kept);
+        List<Instant> othersAddedAt = complexes.addedAt(world.householdB(), kept);
 
         assertThat(status(delete("/api/v1/household"), world.ownerA())).isEqualTo(204);
 
@@ -399,7 +379,7 @@ class ListingRegisterTest {
         assertThat(pricesOf(mine)).isZero();
         assertRows(1, 1, 1);
         assertThat(listing(world.ownerB(), others)).isEqualTo(othersBody);
-        assertThat(addedAt(world.householdB(), kept)).isEqualTo(othersAddedAt).hasSize(1);
+        assertThat(complexes.addedAt(world.householdB(), kept)).isEqualTo(othersAddedAt).hasSize(1);
         assertThat(jdbc.sql("select count(*) from complex where id in (:ids)").param("ids", List.of(kept, removed))
                 .query(Long.class).single()).isEqualTo(2);
         assertThat(jdbc.sql("select count(*) from trade where id = :id").param("id", trade).query(Long.class).single())
@@ -438,7 +418,7 @@ class ListingRegisterTest {
     }
 
     private MvcResult submit(Person person, Map<String, Object> body) throws Exception {
-        return mvc.perform(secure(post(LISTINGS), person).header(HttpHeaders.ORIGIN, ORIGIN)
+        return mvc.perform(write(post(LISTINGS), person)
                 .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(body))).andReturn();
     }
 
@@ -508,19 +488,6 @@ class ListingRegisterTest {
                 + " execute function test_block_price_insert()").update();
     }
 
-    private List<Instant> addedAt(long householdId, long complexId) {
-        return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
-                .param("h", householdId).param("c", complexId).query(Timestamp.class).list().stream()
-                .map(Timestamp::toInstant).toList();
-    }
-
-    /** 시계를 앞으로 옮겨 초 단위 시각에 멈춘다. */
-    private Instant freezeLater(long seconds) {
-        Instant at = clock.instant().plusSeconds(seconds).truncatedTo(ChronoUnit.SECONDS);
-        clock.freezeAt(at);
-        return at;
-    }
-
     private JsonNode listing(Person person, long listingId) throws Exception {
         return read(person, LISTINGS + "/" + listingId);
     }
@@ -534,15 +501,6 @@ class ListingRegisterTest {
         List<Long> ids = new ArrayList<>();
         detail.get("listings").forEach(item -> ids.add(item.get("listingId").longValue()));
         return ids;
-    }
-
-    /** 단지 추가 시트의 항목을 응답 순서대로 "번호|이름|남은 매물 수"로. */
-    private List<String> candidates(Person person) throws Exception {
-        List<String> candidates = new ArrayList<>();
-        read(person, "/api/v1/complexes").get("complexes")
-                .forEach(item -> candidates.add(item.get("complexId").longValue() + "|"
-                        + item.get("name").stringValue() + "|" + item.get("remainingListingCount").intValue()));
-        return candidates;
     }
 
     private JsonNode read(Person person, String path) throws Exception {
@@ -565,16 +523,7 @@ class ListingRegisterTest {
     }
 
     private int status(MockHttpServletRequestBuilder builder, Person person) throws Exception {
-        return mvc.perform(secure(builder, person).header(HttpHeaders.ORIGIN, ORIGIN)).andReturn().getResponse()
-                .getStatus();
-    }
-
-    private static MockHttpServletRequestBuilder secure(MockHttpServletRequestBuilder builder, Person person) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).cookie(person.cookie());
+        return mvc.perform(write(builder, person)).andReturn().getResponse().getStatus();
     }
 
     private static JsonNode json(MvcResult result) throws Exception {

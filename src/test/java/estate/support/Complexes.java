@@ -1,5 +1,7 @@
 package estate.support;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -10,6 +12,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /**
  * 가짜 단지와 거래를 SQL로 넣는 도우미: {@code new Complexes(jdbc).standard(today)}. 이름, 법정동, 지번, 값은 모두 가짜다(공개 저장소).
  * 넣은 번호는 기록해 두고 {@code @LoginIntegrationTest}의 Reset이 매물 테이블 다음에 지운다. 이 애너테이션이 없는 테스트에서는 쓰지 않는다.
+ * 관심 단지와 매물 행도 SQL로 넣을 수 있다(Reset이 매물 테이블을 비운다).
  */
 public final class Complexes {
 
@@ -29,6 +32,7 @@ public final class Complexes {
             long plain5998, long rounded5998, long canceled, long countTwo, long countZero, long old) {
     }
 
+    private static final String[] STATUSES = {"검토 중", "보류", "포기", "계약"};
     private static final List<Long> COMPLEX_IDS = new ArrayList<>();
     private static final List<Long> TRADE_IDS = new ArrayList<>();
 
@@ -100,6 +104,30 @@ public final class Complexes {
         long rounded = trade(first, today.minusDays(20), 6, "59.9832", 71000, false, 1);
         return new Standard(first, second, third, listed, plain, rounded, canceled, countTwo, countZero,
                 old);
+    }
+
+    /** 관심 단지 행 하나(added_at은 DB의 now()). */
+    public void interest(long householdId, long complexId) {
+        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
+                .param("h", householdId).param("c", complexId).update();
+    }
+
+    /** 이 가구와 단지의 관심 단지 행의 added_at(없으면 빈 목록). */
+    public List<Instant> addedAt(long householdId, long complexId) {
+        return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
+                .param("h", householdId).param("c", complexId).query(Timestamp.class).list().stream()
+                .map(Timestamp::toInstant).toList();
+    }
+
+    /** 매물 n건. 네 상태를 돌려 가며 넣는다. 동과 주소는 복호화하지 않는 경로용 가짜 바이트다. */
+    public void listings(long householdId, long complexId, int n) {
+        for (int i = 0; i < n; i++) {
+            jdbc.sql("""
+                    insert into listing (id, household_id, complex_id, dong, exclusive_area, address, status)
+                    values (nextval('listing_id_seq'), :h, :c, :dong, 84.97, :address, :status)""")
+                    .param("h", householdId).param("c", complexId).param("dong", new byte[] {1, 2, 3})
+                    .param("address", new byte[] {4, 5, 6}).param("status", STATUSES[i % STATUSES.length]).update();
+        }
     }
 
     /** 기록한 거래와 기록한 단지의 거래, 단지 순서로 지운다. 매물 테이블을 먼저 비운 뒤 부른다. */

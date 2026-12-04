@@ -19,17 +19,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
 import {
   type ApiCall,
+  areaSelect,
+  bodyText,
+  button,
+  callsOf,
+  householdReads,
+  is,
+  leaveToHome,
   me,
   members,
   mockApi,
   noContent,
   noHousehold,
+  once,
+  press,
   type Reply,
   settle,
   unauthenticated,
   watchNavigation,
-  leaveToHome,
-  once,
 } from './api-mock'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -118,14 +125,7 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
-const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, method, path))
 const callsTo = (target: Target) => api.calls.filter((c) => kindOf(c.method, c.path, c.search) === target)
-const householdReads = () => callsOf('GET', HOUSEHOLD_PATH)
-const bodyText = () => document.body.textContent ?? ''
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
-const areaSelect = () => screen.getByRole('combobox', { name: '면적' }) as HTMLSelectElement
 const tradesOf = (area: string, cursor?: string) => (method: string, url: URL) =>
   method === 'GET' &&
   url.pathname === TRADES_PATH &&
@@ -377,14 +377,14 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(규칙 2)', () => {
     api = mockApi(server(interestAt(target), { [target]: once(noHousehold) }).handler)
     const hold = await reach(target)
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdHouseholdRead()
     act(() => hold.release())
 
     // 다시 읽는 요청이 나가고, 그 응답이 오기 전에는 가구 없음 화면이 아니다
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull()
 
@@ -423,13 +423,13 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(규칙 2)', () => {
     api = mockApi(server(interestAt(target), { [target]: once(noHousehold) }).handler)
     const hold = await reach(target)
     await leaveToHome()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
     const reread = holdHouseholdRead()
 
     act(() => hold.release())
     await waitFor(() => expect(reread.held).toBe(true))
     await settle()
-    expect(householdReads()).toHaveLength(reads + 1)
+    expect(householdReads(api)).toHaveLength(reads + 1)
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
 
@@ -471,11 +471,11 @@ describe('로그인 화면으로 바뀐 뒤 온 응답(규칙 4)', () => {
     press(LOGOUT)
     await screen.findByRole('link', { name: LOGIN })
     await settle()
-    const reads = householdReads().length
+    const reads = householdReads(api).length
 
     act(() => hold.release())
     await expectOnlyLoginScreen()
-    expect(householdReads()).toHaveLength(reads)
-    expect(callsOf('POST', '/api/v1/logout')).toHaveLength(1)
+    expect(householdReads(api)).toHaveLength(reads)
+    expect(callsOf(api, 'POST', '/api/v1/logout')).toHaveLength(1)
   })
 })

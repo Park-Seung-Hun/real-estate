@@ -5,10 +5,11 @@
  * 면적은 접근성 이름 "면적"인 `<select>`, 거래 한 줄은 한 요소의 글자 전체다. 추가와 빼기는 204 뒤에 상세를 다시 읽는다.
  * 늦은 응답, 401, 403은 complex-detail-security.test.tsx가 본다. 매물 항목은 US3 몫이다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from '../../src/App'
 import {
+  areaSelect,
+  callsOf,
   holdNext,
   me,
   members,
@@ -16,6 +17,8 @@ import {
   networkError,
   noContent,
   noInterestComplexes,
+  openPage,
+  press,
   type Reply,
   serverError,
   settle,
@@ -150,23 +153,15 @@ function server({ detail, trades = standardTrades, list, ...initial }: Options =
   })
 }
 
-function openAt(path: string) {
-  window.history.replaceState(null, '', path)
-  render(<App />)
-}
-
-const callsOf = (method: string, path: string) => api.calls.filter((c) => c.method === method && c.path === path)
-const tradeQueries = () => callsOf('GET', TRADES_PATH).map((c) => Object.fromEntries(new URLSearchParams(c.search)))
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const tradeQueries = () => callsOf(api, 'GET', TRADES_PATH).map((c) => Object.fromEntries(new URLSearchParams(c.search)))
 const absent = (name: string) => expect(screen.queryByRole('button', { name })).toBeNull()
-const areaSelect = () => screen.getByRole('combobox', { name: '면적' }) as HTMLSelectElement
 const choose = (value: string) => fireEvent.change(areaSelect(), { target: { value } })
 /** 화면의 거래 줄을 화면 순서대로 */
 const shownRows = () => screen.queryAllByText(/^\d{4}-\d{2}-\d{2} -?\d+층 /).map((e) => e.textContent)
 
 /** 단지 상세를 열고 첫 거래 줄이 보일 때까지 기다린다. */
 async function openDetail(first = rowsOf(1, 1)[0]) {
-  openAt(PAGE)
+  openPage(PAGE)
   await screen.findByText(first)
   await settle()
 }
@@ -200,7 +195,7 @@ describe('면적과 실거래 목록(US2-1~US2-5)', () => {
       ['114', '114.00m2'],
     ])
     expect(areaSelect().value).toBe('59.9')
-    expect(callsOf('GET', DETAIL_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', DETAIL_PATH)).toHaveLength(1)
     expect(tradeQueries()).toEqual([{ area: '59.9', limit: '20' }])
   })
 
@@ -350,12 +345,12 @@ describe('면적과 실거래 목록(US2-1~US2-5)', () => {
 
   it('면적 구분이 없는 단지는 제목이 보이고 실거래를 요청하지 않는다', async () => {
     server({ areas: [] })
-    openAt(PAGE)
+    openPage(PAGE)
     await screen.findByRole('button', { name: ADD })
     await settle()
     screen.getByRole('heading', { name: NAME })
     absent(MORE)
-    expect(callsOf('GET', TRADES_PATH)).toEqual([])
+    expect(callsOf(api, 'GET', TRADES_PATH)).toEqual([])
     expect(screen.queryByText(RETRY)).toBeNull()
   })
 })
@@ -392,8 +387,8 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     await settle()
     expectInterestView()
     expect(window.location.pathname).toBe(PAGE)
-    expect(callsOf('PUT', INTEREST_PATH)).toHaveLength(1)
-    expect(callsOf('GET', DETAIL_PATH)).toHaveLength(2)
+    expect(callsOf(api, 'PUT', INTEREST_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', DETAIL_PATH)).toHaveLength(2)
   })
 
   it.each([
@@ -447,8 +442,8 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     expect(screen.getByText(REMOVED_NOTICE).closest('[role="status"]')).not.toBeNull()
     expectNotInterestView()
     expect(window.location.pathname).toBe(PAGE)
-    expect(callsOf('DELETE', INTEREST_PATH)).toHaveLength(1)
-    expect(callsOf('GET', DETAIL_PATH)).toHaveLength(2)
+    expect(callsOf(api, 'DELETE', INTEREST_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', DETAIL_PATH)).toHaveLength(2)
   })
 
   it('US2-9, FR-011: 빼기 알림은 잠깐 보이고 사라진다', async () => {
@@ -484,12 +479,12 @@ describe('오류(US2-13)', () => {
     { label: '네트워크 오류', reply: networkError as Outcome },
   ])('상세가 $label 이면 다시 시도 안내가 보이고 단지 내용과 실거래 요청이 없다', async ({ reply }) => {
     server({ detail: reply })
-    openAt(PAGE)
+    openPage(PAGE)
     await screen.findByText(RETRY)
     await settle()
     for (const name of [ADD, REMOVE, MORE, CREATE_LISTING]) absent(name)
     expect(screen.queryByText(NO_TRADES)).toBeNull()
-    expect(callsOf('GET', TRADES_PATH)).toEqual([])
+    expect(callsOf(api, 'GET', TRADES_PATH)).toEqual([])
   })
 
   it.each([
@@ -541,7 +536,7 @@ describe('이동', () => {
 
   it('004/SC-002: 관심 단지가 없을 때 단지 추가 시트에서 단지 누르기와 추가 누르기 두 번으로 관심 단지가 된다', async () => {
     server({ list: noInterestComplexes })
-    openAt('/')
+    openPage('/')
     fireEvent.click(await screen.findByRole('button', { name: '단지 추가' }))
     const sheet = within(await screen.findByRole('dialog', { name: '단지 추가' }))
 
@@ -552,12 +547,12 @@ describe('이동', () => {
     expectInterestView()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(window.location.pathname).toBe(PAGE)
-    expect(callsOf('PUT', INTEREST_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'PUT', INTEREST_PATH)).toHaveLength(1)
   })
 
   it('목록에서 단지를 누르면 단지 상세에 도착해 이름과 거래가 보인다', async () => {
     server()
-    openAt('/')
+    openPage('/')
     fireEvent.click(await screen.findByText(NAME))
     await screen.findByText(rowsOf(1, 1)[0])
     expect(window.location.pathname).toBe(PAGE)

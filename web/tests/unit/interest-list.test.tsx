@@ -6,18 +6,21 @@
  * 자리표시 "단지 이름" 입력란, 버튼 "닫기"이고 항목은 `<button>`이다. R11 문구는 각각 한 요소의 글자 전체다.
  * 401, 403, 화면을 떠난 뒤 온 응답은 interest-list-security.test.tsx가 본다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from '../../src/App'
 import {
-  type ApiCall,
+  bodyText,
+  callsOf,
   holdNext,
+  is,
   me,
   members,
   mockApi,
   networkError,
   noContent,
   noHousehold,
+  openPage,
+  press,
   type Reply,
   serverError,
   settle,
@@ -99,15 +102,6 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-function openAt(path: string) {
-  window.history.replaceState(null, '', path)
-  render(<App />)
-}
-
-const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
-const callsOf = (method: string, path: string) => api.calls.filter((c) => is(c, method, path))
-const bodyText = () => document.body.textContent ?? ''
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 type State = { household: Reply; list: Outcome; sheet: Outcome; invitations: unknown[] }
 
@@ -144,7 +138,7 @@ function itemOf(scope: ReturnType<typeof within>, name: string) {
 const page = () => within(document.body)
 
 async function openSheet() {
-  openAt('/')
+  openPage('/')
   await screen.findByRole('heading', { name: HOME })
   await settle()
   press(ADD)
@@ -161,43 +155,43 @@ function namesIn(sheet: ReturnType<typeof within>) {
 describe('첫 화면(US1-1)', () => {
   it('US1-1, FR-002, 004/SC-001: 가구 있음이면 다른 입력 없이 /가 관심 단지 목록이고 목록을 한 번 요청하며 버튼 셋이 있다', async () => {
     server()
-    openAt('/')
+    openPage('/')
     await screen.findByText('예시마을 가단지')
     await settle()
     screen.getByRole('heading', { name: HOME })
     for (const name of [ADD, FAMILY, LOGOUT]) screen.getByRole('button', { name })
     expect(window.location.pathname).toBe('/')
-    expect(callsOf('GET', LIST_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', LIST_PATH)).toHaveLength(1)
     expect(screen.queryByText(TITLE)).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(callsOf('GET', SHEET_PATH)).toEqual([])
+    expect(callsOf(api, 'GET', SHEET_PATH)).toEqual([])
   })
 
   it('US1-1: 가구를 만든 직후에도 /의 관심 단지 목록이다', async () => {
     server({ household: noHousehold })
-    openAt('/')
+    openPage('/')
     fireEvent.click(await screen.findByRole('button', { name: CREATE }))
     await screen.findByText('예시마을 가단지')
     screen.getByRole('heading', { name: HOME })
     expect(window.location.pathname).toBe('/')
-    expect(callsOf('POST', HOUSEHOLD_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'POST', HOUSEHOLD_PATH)).toHaveLength(1)
   })
 
   it('US1-1: 초대 확인 화면에서 들어가기를 누른 직후에도 /의 관심 단지 목록이다', async () => {
     server({ household: noHousehold })
-    openAt(`/invite#${TOKEN}`)
+    openPage(`/invite#${TOKEN}`)
     fireEvent.click(await screen.findByRole('button', { name: JOIN }))
     await screen.findByText('예시마을 가단지')
     screen.getByRole('heading', { name: HOME })
     expect(window.location.pathname).toBe('/')
-    expect(callsOf('POST', '/api/v1/invitations/accept')).toHaveLength(1)
+    expect(callsOf(api, 'POST', '/api/v1/invitations/accept')).toHaveLength(1)
   })
 })
 
 describe('관심 단지 목록(US1-2~US1-4)', () => {
   it('US1-2, FR-003: 서버 순서대로 단지마다 버튼 하나에 이름, 매물 수, 최근 거래 날짜, 면적과 금액이 보인다', async () => {
     server()
-    openAt('/')
+    openPage('/')
     await screen.findByText('예시마을 가단지')
     const first = itemOf(page(), '예시마을 가단지')
     first.getByText('매물 2건')
@@ -212,7 +206,7 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
 
   it('US1-3, FR-027: 해제 거래에는 (해제)가 붙고 면적은 소수 둘째 자리이며, 거래가 없으면 거래 없음만 보인다', async () => {
     server()
-    openAt('/')
+    openPage('/')
     await screen.findByText('예시마을 가단지')
     const canceled = itemOf(page(), '예시마을 나단지')
     canceled.getByText('매물 0건')
@@ -227,7 +221,7 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
 
   it('US1-4: 관심 단지가 없으면 빈 목록 안내가 보인다', async () => {
     server({ list: interestList([]) })
-    openAt('/')
+    openPage('/')
     await screen.findByText(EMPTY_LIST)
     screen.getByRole('button', { name: ADD })
   })
@@ -235,7 +229,7 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
   it('목록 응답이 오기 전에는 빈 목록 안내가 보이지 않는다', async () => {
     server({ list: interestList([]) })
     const hold = holdNext('GET', LIST_PATH)
-    openAt('/')
+    openPage('/')
     await waitFor(() => expect(hold.held).toBe(true))
     await screen.findByRole('heading', { name: HOME })
     await settle()
@@ -249,7 +243,7 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
     { label: '네트워크 오류', reply: networkError as Outcome },
   ])('목록이 $label 이면 다시 시도 안내가 보이고 빈 목록 안내는 없다', async ({ reply }) => {
     server({ list: reply })
-    openAt('/')
+    openPage('/')
     await screen.findByText(RETRY)
     screen.getByRole('heading', { name: HOME })
     expect(screen.queryByText(EMPTY_LIST)).toBeNull()
@@ -272,7 +266,7 @@ describe('단지 추가 시트(US1-5~US1-9)', () => {
     }
     expect(sheet.queryByText(EMPTY_SHEET)).toBeNull()
     expect(sheet.queryByText(NO_MATCH)).toBeNull()
-    expect(callsOf('GET', SHEET_PATH)).toHaveLength(1)
+    expect(callsOf(api, 'GET', SHEET_PATH)).toHaveLength(1)
   })
 
   it('US1-6: 이름의 일부를 입력하면 그 글자가 든 단지만 남고, 서버에 다시 요청하지 않는다', async () => {
@@ -337,7 +331,7 @@ describe('단지 추가 시트(US1-5~US1-9)', () => {
       press(ADD)
       const sheet = within(await screen.findByRole('dialog', { name: ADD }))
       await waitFor(() => expect(fresh.held).toBe(true))
-      expect(callsOf('GET', SHEET_PATH)).toHaveLength(2)
+      expect(callsOf(api, 'GET', SHEET_PATH)).toHaveLength(2)
 
       for (const hold of oldFirst ? [stale, fresh] : [fresh, stale]) {
         act(() => hold.release())
@@ -367,7 +361,7 @@ describe('단지 추가 시트(US1-5~US1-9)', () => {
 
   it('목록의 단지를 누르면 그 단지의 단지 상세 경로가 된다', async () => {
     server()
-    openAt('/')
+    openPage('/')
     fireEvent.click(await screen.findByText('예시마을 나단지'))
     await waitFor(() => expect(window.location.pathname).toBe('/complexes/11'))
     await settle()
@@ -392,7 +386,7 @@ describe('가족 초대 화면(US1-10, US1-11)', () => {
     { label: 'member', household: asMember, invitations: [], shown: ['가구 나가기'], hidden: ['초대 링크 만들기', '가구 삭제'], texts: [] },
   ])('US1-10, 004/SC-001: [$label] 가족 초대 버튼 한 번으로 /household에 002의 내용이 보이고 로그아웃은 목록에만 있다', async ({ household, invitations, shown, hidden, texts }) => {
     server({ household, invitations })
-    openAt('/')
+    openPage('/')
     await screen.findByRole('heading', { name: HOME })
     screen.getByRole('button', { name: LOGOUT })
     press(FAMILY)
@@ -414,7 +408,7 @@ describe('가족 초대 화면(US1-10, US1-11)', () => {
     { path: '/household/leave', household: asMember, confirm: '나가기' },
   ])('US1-11: $path 에서 취소하면 가족 초대 화면(/household)이다', async ({ path, household, confirm }) => {
     server({ household })
-    openAt(path)
+    openPage(path)
     await screen.findByRole('button', { name: confirm })
     press(CANCEL)
     await screen.findByText(TITLE)
@@ -426,14 +420,14 @@ describe('가족 초대 화면(US1-10, US1-11)', () => {
 describe('가구 없는 사람(US1-12)', () => {
   it.each(['/', '/household'])('US1-12: %s 를 열면 가구 없음 화면이고 관심 단지 목록은 없다', async (path) => {
     server({ household: noHousehold })
-    openAt(path)
+    openPage(path)
     await screen.findByText(NO_HOUSEHOLD)
     await settle()
     expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(screen.queryByRole('button', { name: ADD })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(bodyText()).not.toContain('예시마을')
-    expect(callsOf('GET', SHEET_PATH)).toEqual([])
+    expect(callsOf(api, 'GET', SHEET_PATH)).toEqual([])
   })
 
   it.each([
@@ -443,13 +437,13 @@ describe('가구 없는 사람(US1-12)', () => {
     // 화면을 연 뒤 다른 탭에서 가구가 삭제되었다
     const state = server()
     if (open) {
-      openAt('/')
+      openPage('/')
       await screen.findByText('예시마을 가단지')
       state.household = noHousehold
       press(ADD)
     } else {
       const hold = holdNext('GET', HOUSEHOLD_PATH)
-      openAt('/')
+      openPage('/')
       await waitFor(() => expect(hold.held).toBe(true))
       // 첫 가구 응답(있음)은 이미 정해졌고, 그 뒤 요청부터 가구가 없다
       state.household = noHousehold

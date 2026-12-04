@@ -1,5 +1,6 @@
 package estate.listing.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -34,7 +35,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -112,7 +112,7 @@ class RemovedComplexSecurityTest {
         JsonNode detail = detail(owner, removed);
         assertThat(detail.path("interest").asBoolean()).isTrue();
         assertThat(ids(detail.path("listings"))).containsExactly(second, first);
-        List<String> rows = listingAndPriceRows();
+        List<String> rows = ListingWrite.rows(jdbc);
 
         // member가 뺀다
         assertThat(mvc.perform(https(delete(INTEREST + removed)).header(HttpHeaders.ORIGIN, ORIGIN).cookie(world.memberA().cookie()))
@@ -145,7 +145,7 @@ class RemovedComplexSecurityTest {
             assertThat(detail.toString()).as("단지 상세에 뺀 단지 매물 값").doesNotContain(plain);
         }
         assertThat(remainingInSheet(owner)).containsEntry(removed, 2).doesNotContainKey(kept);
-        assertThat(listingAndPriceRows()).as("매물과 호가가 바뀌지 않는다").isEqualTo(rows);
+        assertThat(ListingWrite.rows(jdbc)).as("매물과 호가가 바뀌지 않는다").isEqualTo(rows);
 
         // 다시 추가하면 값과 호가가 그대로
         assertThat(mvc.perform(https(put(INTEREST + removed)).header(HttpHeaders.ORIGIN, ORIGIN).cookie(owner))
@@ -155,7 +155,7 @@ class RemovedComplexSecurityTest {
         assertThat(JSON.readTree(text(after))).as("다시 추가한 뒤 조회가 빼기 전과 같다").isEqualTo(JSON.readTree(text(before)));
         assertThat(ids(detail(owner, removed).path("listings"))).containsExactly(second, first);
         assertThat(listingCounts(owner)).containsExactlyInAnyOrder(removed + "=2", kept + "=1");
-        assertThat(listingAndPriceRows()).isEqualTo(rows);
+        assertThat(ListingWrite.rows(jdbc)).isEqualTo(rows);
     }
 
     @Test
@@ -329,17 +329,6 @@ class RemovedComplexSecurityTest {
         return ids;
     }
 
-    /** 매물과 호가 행 전체(암호문은 16진수). */
-    private List<String> listingAndPriceRows() {
-        List<String> rows = new ArrayList<>(jdbc.sql("""
-                select concat_ws('|', id, household_id, complex_id, encode(dong, 'hex'), encode(ho, 'hex'), exclusive_area,
-                                 encode(address, 'hex'), visit_at, status, version)
-                from listing order by id""").query(String.class).list());
-        rows.addAll(jdbc.sql("select concat_ws('|', id, listing_id, amount, source, checked_on) from asking_price order by id")
-                .query(String.class).list());
-        return rows;
-    }
-
     private long register(Cookie cookie, long complexId, List<String> plain, String askingPrice) throws Exception {
         String body = """
                 {"complexId": %d, "dong": %s, "ho": %s, "exclusiveArea": 84.97, "address": %s, "visitAt": "2026-12-06T14:30",
@@ -365,13 +354,5 @@ class RemovedComplexSecurityTest {
 
     private static String text(MvcResult result) throws Exception {
         return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }
