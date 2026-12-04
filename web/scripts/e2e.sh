@@ -86,5 +86,16 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
+# 수집을 거치지 않고 가짜 단지 하나와 거래 45건(84.97, 7일 간격이라 모두 5년 안)을 넣는다. 스키마는 앱의 Flyway가 만든 뒤다.
+# 단지 이름과 건수는 tests/e2e/support.ts의 SEED_COMPLEX, SEED_TRADE_COUNT와 같아야 한다.
+dc exec -T postgres psql -v ON_ERROR_STOP=1 -U estate -d estate_e2e >/dev/null <<'SQL'
+insert into complex (id, apt_seq, name, sgg_cd, umd_nm, jibun)
+values (nextval('complex_id_seq'), '99999-fake-e2e', '예시마을 1단지', '99999', '예시동', '123-4');
+insert into trade (id, complex_id, deal_date, floor, exclusive_area, amount, canceled, same_key_count, first_seen_at)
+select nextval('trade_id_seq'), c.id, current_date - n * 7, n, 84.97, 90000, false, 1, now()
+from complex c, generate_series(1, 45) n
+where c.apt_seq = '99999-fake-e2e';
+SQL
+
 cd "$WEB"
 E2E_BASE_URL="http://localhost:$PORT" npx playwright test

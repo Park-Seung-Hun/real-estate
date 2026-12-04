@@ -1,35 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expectMobileLayout, loginWithFakeGoogle } from './support'
+import { createInvite, expectMobileLayout, joinWithLink, loginWithFakeGoogle, openFamily } from './support'
 
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const OWNER = '김집주'
 const MEMBER = '이구성'
 const RENAMED = '바뀐이름'
-
-// owner가 초대 링크를 만들어 화면에 보이는 링크 글자를 돌려준다.
-async function createInvite(owner: Page) {
-  await owner.getByRole('button', { name: '초대 링크 만들기' }).click()
-  const link = (await owner.getByText(/\/invite#\S+/).textContent())!
-  expect(link).toMatch(/^http:\/\/localhost:\d+\/invite#\S+$/)
-  return link
-}
-
-// 관심 단지 목록에서 가족 초대 화면을 연다.
-async function openFamily(page: Page) {
-  await page.getByRole('button', { name: '가족 초대' }).click()
-  await expect(page.getByRole('heading', { name: '함께 보는 사람' })).toBeVisible()
-  await expect(page).toHaveURL('/household')
-}
-
-// 로그인한 사람이 링크를 열어 확인 화면에서 들어간다.
-async function joinWithLink(member: Page, link: string, inviter: string) {
-  await member.goto(link)
-  await expect(member.getByText(`${inviter}님의 가구에 들어갑니다. 가족에게 받은 링크가 맞을 때만 들어가세요.`)).toBeVisible()
-  await member.getByRole('button', { name: '들어가기' }).click()
-  await expect(member.getByRole('heading', { name: '관심 단지' })).toBeVisible()
-  await expect(member).toHaveURL('/')
-  await openFamily(member)
-}
 
 test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 포함)', async ({ browser }) => {
   test.setTimeout(180_000)
