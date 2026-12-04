@@ -562,8 +562,8 @@ components:
           examples: ["1203호"]
         exclusiveArea:
           type: number
-          minimum: 1.00
-          maximum: 999.99
+          minimum: 0.995
+          exclusiveMaximum: 999.995
           description: 소수 넷째 자리까지 받아 소수 둘째 자리로 반올림해 저장합니다(반올림한 값이 1.00~999.99). 문자열 숫자와 다섯째 자리 이상은 400입니다.
           examples: [84.97, 59.9832]
         address:
@@ -602,8 +602,8 @@ components:
           description: 없거나 null이면 비웁니다.
         exclusiveArea:
           type: number
-          minimum: 1.00
-          maximum: 999.99
+          minimum: 0.995
+          exclusiveMaximum: 999.995
           description: 등록과 같이 소수 넷째 자리까지 받아 둘째 자리로 반올림합니다.
         address:
           type: string
