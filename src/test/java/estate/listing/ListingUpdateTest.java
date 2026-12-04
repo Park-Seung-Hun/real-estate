@@ -205,9 +205,7 @@ class ListingUpdateTest {
     }
 
     private JsonNode read(Person person) throws Exception {
-        MvcResult result = mvc.perform(https(get(ListingWrite.LISTINGS + id)).cookie(person.cookie())).andReturn();
-        assertThat(result.getResponse().getStatus()).isEqualTo(200);
-        return json(result);
+        return ListingWrite.read(mvc, person.cookie(), id);
     }
 
     private MvcResult write(ListingWrite op, Person person, String body) throws Exception {

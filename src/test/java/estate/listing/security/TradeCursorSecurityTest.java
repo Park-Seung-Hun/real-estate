@@ -1,5 +1,6 @@
 package estate.listing.security;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -68,17 +69,10 @@ class TradeCursorSecurityTest {
         households.createHousehold(person);
     }
 
-    /** 시계를 지금 시각에 멈추고 그 한국 날짜를 준다(테스트 도중 날짜가 넘어가지 않게). */
-    private LocalDate freezeToday() {
-        Instant now = clock.instant();
-        clock.freezeAt(now);
-        return LocalDate.ofInstant(now, SEOUL);
-    }
-
     @Test
     @DisplayName("T025 B10 FR-006 004/SC-007: limit을 1부터 25까지와 50으로 바꿔 끝까지 이어 받아도 거래 번호가 계약일과 번호의 내림차순 그대로 겹치거나 빠지지 않고, 마지막 페이지에서만 nextCursor가 null이다")
     void pagesCoverAllWithoutOverlap() throws Exception {
-        Standard s = complexes.standard(freezeToday());
+        Standard s = complexes.standard(clock.freezeToday());
         List<Integer> limits = new ArrayList<>(IntStream.rangeClosed(1, 25).boxed().toList());
         limits.add(50);
 
@@ -113,7 +107,7 @@ class TradeCursorSecurityTest {
     @Test
     @DisplayName("T025 B10 FR-006 FR-007: 20건씩 받으면 같은 계약일이 걸린 경계에서 두 페이지가 20건과 5건으로 나뉘고, 건수 0과 5년보다 오래된 거래는 없으며, 건수 2 거래는 한 항목에 sameKeyCount 2이고 해제 거래는 canceled다")
     void twentyPerPageWithCounts() throws Exception {
-        Standard s = complexes.standard(freezeToday());
+        Standard s = complexes.standard(clock.freezeToday());
         List<Long> listed = s.listed84();
 
         JsonNode first = page(s.complexId(), "84.97", "20", null);
@@ -144,7 +138,7 @@ class TradeCursorSecurityTest {
     @Test
     @DisplayName("T025 B10 FR-006 004/SC-007: 첫 페이지를 받은 뒤 더 늦은 계약일 거래와 커서와 같은 계약일의 새 거래를 넣어도 다음 페이지는 남은 5건 그대로이고, 새로 연 목록에는 두 거래가 있다")
     void insertBetweenPagesDoesNotRepeat() throws Exception {
-        LocalDate today = freezeToday();
+        LocalDate today = clock.freezeToday();
         Standard s = complexes.standard(today);
         List<Long> listed = s.listed84();
 
@@ -167,7 +161,7 @@ class TradeCursorSecurityTest {
     @Test
     @DisplayName("T025 B10 R4: 전용면적 59.98 목록에 59.98 거래와 59.9832 거래가 계약일 내림차순으로 함께 나오고 84.97 거래는 없다")
     void roundedAreasShareOneList() throws Exception {
-        Standard s = complexes.standard(freezeToday());
+        Standard s = complexes.standard(clock.freezeToday());
 
         JsonNode page = page(s.complexId(), "59.98", "20", null);
 
@@ -201,7 +195,7 @@ class TradeCursorSecurityTest {
     @Test
     @DisplayName("T025 B10 B6 R2 R4: area 없음과 틀린 형식, limit 0과 51과 숫자 아님, 형식이 틀린 cursor는 400 VALIDATION_FAILED이고 pointer는 질의 값 이름이며, 경계 안의 값은 200이다")
     void invalidQueryIsValidationFailed() throws Exception {
-        Standard s = complexes.standard(freezeToday());
+        Standard s = complexes.standard(clock.freezeToday());
         long c = s.complexId();
 
         // 경계 안: contracts의 area pattern(정수 1~3자리, 소수 0~2자리)과 limit 1~50
@@ -272,13 +266,5 @@ class TradeCursorSecurityTest {
 
     private static String b64(String raw) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static MockHttpServletRequestBuilder https(MockHttpServletRequestBuilder builder) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        });
     }
 }

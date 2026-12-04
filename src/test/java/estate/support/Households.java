@@ -126,12 +126,14 @@ public final class Households {
                 .query(Long.class).single();
     }
 
-    private static MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder builder, Person person) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie());
+    /** HTTPS 요청에 이 사람의 세션 쿠키를 붙인다. */
+    public static MockHttpServletRequestBuilder secure(MockHttpServletRequestBuilder builder, Person person) {
+        return Https.https(builder).cookie(person.cookie());
+    }
+
+    /** 상태를 바꾸는 요청: {@link #secure}에 Origin을 더한다. */
+    public static MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder builder, Person person) {
+        return secure(builder, person).header(HttpHeaders.ORIGIN, ORIGIN);
     }
 
     private static byte[] sha256(String token) {

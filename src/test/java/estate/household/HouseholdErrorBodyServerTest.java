@@ -1,5 +1,6 @@
 package estate.household;
 
+import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -404,16 +405,6 @@ class HouseholdErrorBodyServerTest {
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .header("Origin", ORIGIN)
                 .header("Cookie", LoginClient.SESSION_COOKIE + "=" + session));
-    }
-
-    /** 상태 코드, application/problem+json, 본문 JSON이 계약 예시와 키까지 같다. 본문 JSON을 준다. */
-    private static JsonNode expectExactProblem(HttpResponse<String> response, int status, String expectedJson) {
-        assertThat(response.statusCode()).isEqualTo(status);
-        assertThat(MediaType.parseMediaType(response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElseThrow())
-                .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).as("Content-Type이 application/problem+json").isTrue();
-        JsonNode body = JSON.readTree(response.body());
-        assertThat(body).isEqualTo(JSON.readTree(expectedJson));
-        return body;
     }
 
     private static Cookie cookie(String session) {

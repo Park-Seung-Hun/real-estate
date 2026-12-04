@@ -1,5 +1,6 @@
 package estate.listing.security;
 
+import static estate.support.Households.write;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -16,12 +17,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -43,7 +42,6 @@ import estate.support.SessionRows;
 @AutoConfigureMockMvc
 class DeleteCascadeSecurityTest {
 
-    static final String ORIGIN = "https://localhost";
     static final String INTEREST = "/api/v1/household/interest-complexes/";
     static final String LISTINGS = "/api/v1/household/listings";
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -214,13 +212,5 @@ class DeleteCascadeSecurityTest {
                 jdbc.sql("select id, listing_id, amount, source, checked_on from asking_price order by id").query().listOfRows(),
                 jdbc.sql("select * from complex where id in (:ids) order by id").param("ids", complexIds).query().listOfRows(),
                 jdbc.sql("select * from trade where complex_id in (:ids) order by id").param("ids", complexIds).query().listOfRows());
-    }
-
-    private static MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder builder, Person person) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie());
     }
 }

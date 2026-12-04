@@ -1,5 +1,7 @@
 package estate.listing.security;
 
+import static estate.support.Households.write;
+import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -71,7 +73,6 @@ import estate.support.SessionRows;
 @AutoConfigureMockMvc
 class LockOrderSecurityTest {
 
-    static final String ORIGIN = "https://localhost";
     static final String INTEREST = "/api/v1/household/interest-complexes/";
     static final String LISTINGS = "/api/v1/household/listings";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -165,7 +166,7 @@ class LockOrderSecurityTest {
         World w = households.world();
         long complex = complexes.complex("예시마을 1단지");
         long other = complexes.complex("예시마을 2단지");
-        interest(w.householdA(), other);
+        complexes.interest(w.householdA(), other);
 
         Future<MvcResult> pending;
         try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
@@ -188,7 +189,7 @@ class LockOrderSecurityTest {
     void removeAfterHouseholdDeletionIsForbidden() throws Exception {
         World w = households.world();
         long complex = complexes.complex("예시마을 1단지");
-        interest(w.householdA(), complex);
+        complexes.interest(w.householdA(), complex);
         assertThat(rowsOf(w.householdA())).as("뺄 관심 단지가 있어야 한다").containsExactly(complex);
 
         Future<MvcResult> pending;
@@ -385,7 +386,7 @@ class LockOrderSecurityTest {
         }
 
         expectStatus(first.get(10, TimeUnit.SECONDS), 204);
-        ResponseOrderSecurityTest.expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
+        expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
         JsonNode read = read(w.ownerA(), listing);
         assertThat(read.path("dong").asString()).as("먼저 처리된 수정의 값이 남는다").isEqualTo("가짜동V101");
         assertThat(read.path("version").intValue()).as("수정 한 번만 버전을 올린다").isEqualTo(1);
@@ -411,7 +412,7 @@ class LockOrderSecurityTest {
         }
 
         expectStatus(statusChange.get(10, TimeUnit.SECONDS), 204);
-        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
+        expectExactProblem(edit.get(10, TimeUnit.SECONDS), 409, ResponseOrderSecurityTest.LISTING_MODIFIED);
         JsonNode read = read(w.ownerA(), listing);
         assertThat(read.path("status").asString()).isEqualTo("보류");
         assertThat(read.path("dong").asString()).as("수정의 값은 저장되지 않는다").isEqualTo("가짜동P101");
@@ -438,7 +439,7 @@ class LockOrderSecurityTest {
         }
 
         expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
-        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
         assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
         assertThat(priceCount(listing)).as("호가 행이 없다").isZero();
     }
@@ -463,7 +464,7 @@ class LockOrderSecurityTest {
         }
 
         expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
-        ResponseOrderSecurityTest.expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        expectExactProblem(edit.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
         assertThat(listingRows(w.householdA())).isEmpty();
         assertThat(priceCount(listing)).isZero();
         assertThat(householdCount(w.householdA())).isZero();
@@ -601,18 +602,5 @@ class LockOrderSecurityTest {
     private Instant addedAt(long householdId, long complexId) {
         return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
                 .param("h", householdId).param("c", complexId).query(Timestamp.class).single().toInstant();
-    }
-
-    private void interest(long householdId, long complexId) {
-        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
-                .param("h", householdId).param("c", complexId).update();
-    }
-
-    private static MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder builder, Person person) {
-        return builder.secure(true).with(request -> {
-            request.setScheme("https");
-            request.setServerPort(443);
-            return request;
-        }).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie());
     }
 }

@@ -10,24 +10,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
 import {
   type ApiCall,
+  bodyText,
+  callsOf,
   holdNext,
   me,
   mockApi,
   networkError,
   noHousehold,
+  openPage,
+  press,
   type Reply,
   serverError,
   settle,
   unauthenticated,
   watchNavigation,
 } from './api-mock'
+import { ADDRESS, controls, CUSTOM, field, fill, ID, NAME, PAGE, PRICE_LINE, SAVE_FAILED } from './listing-page'
 
 const SUBMIT = '매물 등록'
 const BACK = '<'
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
 const LOGIN = 'Google 계정으로 로그인'
-const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const NO_VISIT = '방문 일시 없음'
 const NO_LISTINGS = '등록한 매물이 없습니다.'
@@ -35,7 +39,6 @@ const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const CREATE = '가구 만들기'
 const HOUSEHOLD_PATH = '/api/v1/household'
-const PRICE_LINE = '92,000 (네이버 부동산, 2026-12-01)'
 
 const MESSAGES = {
   dong: '동은 1자 이상 20자 이하로 입력해 주세요.',
@@ -59,12 +62,7 @@ const LABELS: Record<Field, string> = {
   priceSource: '호가 출처',
   checkedOn: '호가 확인 날짜',
 }
-const CUSTOM = '직접 입력'
 
-const ID = 11
-const NAME = '예시마을 1단지'
-const ADDRESS = '예시동 123-4'
-const PAGE = `/complexes/${ID}`
 const NEW_PAGE = `${PAGE}/listings/new`
 const NEW_ID = 501
 const NEW_LISTING_PAGE = `${PAGE}/listings/${NEW_ID}`
@@ -199,20 +197,9 @@ function server({ interest = true, areas = [59.98, 84.9], listings = [], post = 
   })
 }
 
-function openAt(path: string) {
-  window.history.replaceState(null, '', path)
-  render(<App />)
-}
-
-const callsOf = (method: string, path: string) => api.calls.filter((c) => c.method === method && c.path === path)
-const posts = () => callsOf('POST', POST_PATH)
+const posts = () => callsOf(api, 'POST', POST_PATH)
 const sentBody = (at = 0) => JSON.parse(posts()[at].body ?? '') as unknown
-const bodyText = () => document.body.textContent ?? ''
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const submitButton = () => screen.getByRole('button', { name: SUBMIT }) as HTMLButtonElement
-const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
-const fill = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
-const controls = () => Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea'))
 const values = () => controls().map((c) => c.value)
 const optionsOf = (label: string) =>
   Array.from((screen.getByLabelText(label) as HTMLSelectElement).options, (o) => [o.value, o.textContent])
@@ -225,7 +212,7 @@ async function formReady() {
 }
 
 async function openForm() {
-  openAt(NEW_PAGE)
+  openPage(NEW_PAGE)
   await formReady()
 }
 
@@ -312,7 +299,7 @@ async function expectSent(body: object) {
 describe('매물 등록 화면(US3-1, FR-013)', () => {
   it('US3-1, 004/SC-003: 단지 상세에서 매물 등록을 누르면 입력란과 처음 값이 보이고 중개사 전화번호 입력란이 없다', async () => {
     server()
-    openAt(PAGE)
+    openPage(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: SUBMIT }))
     await formReady()
     expect(window.location.pathname).toBe(NEW_PAGE)
@@ -406,7 +393,7 @@ describe('매물 등록 화면(US3-1, FR-013)', () => {
 describe('저장과 매물 상세로 이동(US3-2, US3-4)', () => {
   it('US3-2, US3-4, 004/SC-003: 방문 일시를 비우고 저장하면 null을 보내고 매물 상세가 열리며 뒤로 가면 단지 상세다', async () => {
     server({ listing: listingOf({ visitAt: null }) })
-    openAt(PAGE)
+    openPage(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: SUBMIT }))
     await formReady()
     fillRequired()
@@ -422,7 +409,7 @@ describe('저장과 매물 상세로 이동(US3-2, US3-4)', () => {
     expect(posts()).toHaveLength(1)
     expect(posts()[0].search).toBe('')
     expect(sentBody()).toStrictEqual(baseBody)
-    expect(callsOf('GET', `${POST_PATH}/${NEW_ID}`)).not.toHaveLength(0)
+    expect(callsOf(api, 'GET', `${POST_PATH}/${NEW_ID}`)).not.toHaveLength(0)
 
     act(() => window.history.back())
     await screen.findByRole('heading', { name: TRADES })
@@ -690,7 +677,7 @@ describe('저장 실패(US3-3, US3-5, FR-015)', () => {
     await settle()
     expect(window.location.pathname).toBe(PAGE)
     screen.getByRole('heading', { name: TRADES })
-    expect(callsOf('GET', `${POST_PATH}/${NEW_ID}`)).toEqual([])
+    expect(callsOf(api, 'GET', `${POST_PATH}/${NEW_ID}`)).toEqual([])
     expect(posts()).toHaveLength(1)
   })
 })
@@ -711,14 +698,14 @@ describe('매물 상세(FR-016, FR-027)', () => {
     },
   ])('$label', async ({ over, lines, absent }) => {
     server({ listing: listingOf(over) })
-    openAt(NEW_LISTING_PAGE)
+    openPage(NEW_LISTING_PAGE)
     await screen.findByText('92,000 (네이버 부동산, 2026-12-01)')
     await settle()
     screen.getByRole('heading', { name: NAME })
     for (const line of [...lines, '주소', ADDRESS]) screen.getByText(line)
     for (const line of absent) expect(screen.queryByText(line)).toBeNull()
     expect(bodyText()).not.toContain('null')
-    expect(callsOf('GET', `${POST_PATH}/${NEW_ID}`)).not.toHaveLength(0)
+    expect(callsOf(api, 'GET', `${POST_PATH}/${NEW_ID}`)).not.toHaveLength(0)
 
     press(BACK)
     await screen.findByRole('heading', { name: TRADES })
@@ -729,7 +716,7 @@ describe('매물 상세(FR-016, FR-027)', () => {
 describe('현재 호가의 출처(FR-016)', () => {
   it('출처는 선택 목록의 화면 이름이 아니라 value 그대로 보인다', async () => {
     server({ listing: listingOf({ askingPrice: { amount: 92000, source: '중개사무소', checkedOn: '2026-12-01' } }) })
-    openAt(NEW_LISTING_PAGE)
+    openPage(NEW_LISTING_PAGE)
     await screen.findByText('92,000 (중개사무소, 2026-12-01)')
     expect(bodyText()).not.toContain('방문이나 전화')
   })
@@ -758,7 +745,7 @@ type Held = ReturnType<typeof holdNext>
 /** 단지 상세 조회가 나가 붙잡힐 때까지 기다린다. */
 async function reachDetailRead() {
   const hold = holdNext('GET', DETAIL_PATH)
-  openAt(NEW_PAGE)
+  openPage(NEW_PAGE)
   await waitFor(() => expect(hold.held).toBe(true))
   return hold
 }
@@ -797,16 +784,16 @@ function expectNoHouseholdHidden() {
  */
 async function releaseAndReread(target: Held) {
   await settle()
-  const reads = callsOf('GET', HOUSEHOLD_PATH).length
+  const reads = callsOf(api, 'GET', HOUSEHOLD_PATH).length
   const reread = holdNext('GET', HOUSEHOLD_PATH)
   act(() => target.release())
   await waitFor(() => expect(reread.held).toBe(true))
   await settle()
-  expect(callsOf('GET', HOUSEHOLD_PATH)).toHaveLength(reads + 1)
+  expect(callsOf(api, 'GET', HOUSEHOLD_PATH)).toHaveLength(reads + 1)
   expectNoHouseholdHidden()
   act(() => reread.release())
   await settle()
-  expect(callsOf('GET', HOUSEHOLD_PATH)).toHaveLength(reads + 1)
+  expect(callsOf(api, 'GET', HOUSEHOLD_PATH)).toHaveLength(reads + 1)
 }
 
 const forbiddenTargets = [
@@ -854,7 +841,7 @@ describe('매물 상세의 403 NO_HOUSEHOLD(research R11)', () => {
   it('조회의 403 뒤 다시 읽은 목록도 403이면 가구 없음 화면이다', async () => {
     const isListingRead = (call: ApiCall) => call.method === 'GET' && call.path === `${POST_PATH}/${NEW_ID}`
     server({ route: noHouseholdOnce(isListingRead, true) })
-    openAt(NEW_LISTING_PAGE)
+    openPage(NEW_LISTING_PAGE)
     await screen.findByText(NO_HOUSEHOLD)
   })
 })
@@ -868,7 +855,7 @@ describe('조회 실패', () => {
 
   it.each(failures)('등록 화면의 단지 상세 조회가 $label 이면 다시 시도 안내가 보이고 옮기지 않는다', async ({ reply }) => {
     server({ route: (call) => (isDetailRead(call) ? reply : undefined) })
-    openAt(NEW_PAGE)
+    openPage(NEW_PAGE)
     await screen.findByText(RETRY)
     await settle()
     screen.getByText(RETRY)
@@ -884,7 +871,7 @@ describe('조회 실패', () => {
       server({
         route: (call) => (call.method === 'GET' && call.path === `${POST_PATH}/${NEW_ID}` ? reply : undefined),
       })
-      openAt(NEW_LISTING_PAGE)
+      openPage(NEW_LISTING_PAGE)
       await screen.findByText(RETRY)
       await settle()
       screen.getByText(RETRY)
@@ -902,7 +889,7 @@ describe('화면을 떠난 뒤 온 단지 상세 응답', () => {
     server({ interest: false })
     const hold = await reachDetailRead()
     await leaveToHome()
-    const detailReads = callsOf('GET', DETAIL_PATH).length
+    const detailReads = callsOf(api, 'GET', DETAIL_PATH).length
 
     act(() => hold.release())
     await settle()
@@ -910,7 +897,7 @@ describe('화면을 떠난 뒤 온 단지 상세 응답', () => {
     screen.getByRole('heading', { name: HOME })
     expect(screen.queryByRole('button', { name: '임장 후보로 추가' })).toBeNull()
     expect(screen.queryByText(RETRY)).toBeNull()
-    expect(callsOf('GET', DETAIL_PATH)).toHaveLength(detailReads)
+    expect(callsOf(api, 'GET', DETAIL_PATH)).toHaveLength(detailReads)
   })
 
   it('401이 첫 화면으로 간 뒤 와도 로그인 화면이다', async () => {
@@ -955,7 +942,7 @@ describe('단지 상세의 매물 목록(US2-8)', () => {
     { at: 2, listingId: 3 },
   ])('응답 순서대로 동호수, 면적, 상태가 보이고 $listingId번을 누르면 그 매물 상세가 열린다', async ({ at, listingId }) => {
     server({ listings })
-    openAt(PAGE)
+    openPage(PAGE)
     await waitFor(() => expect(listingButtons()).toHaveLength(3))
     await settle()
     const expected = [
@@ -972,14 +959,14 @@ describe('단지 상세의 매물 목록(US2-8)', () => {
     fireEvent.click(listingButtons()[at])
     await screen.findByText('92,000 (네이버 부동산, 2026-12-01)')
     expect(window.location.pathname).toBe(`${PAGE}/listings/${listingId}`)
-    expect(callsOf('GET', `${POST_PATH}/${listingId}`)).not.toHaveLength(0)
+    expect(callsOf(api, 'GET', `${POST_PATH}/${listingId}`)).not.toHaveLength(0)
   })
 })
 
 describe('가구 삭제 확인 문구(FR-022)', () => {
   it('삭제 자료 안내에 관심 단지, 매물과 호가 기록이 들어 있다', async () => {
     server()
-    openAt('/household/delete')
+    openPage('/household/delete')
     await screen.findByText(
       '가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.',
     )

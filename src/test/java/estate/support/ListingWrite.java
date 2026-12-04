@@ -1,5 +1,7 @@
 package estate.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 import java.math.BigDecimal;
@@ -10,11 +12,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.servlet.http.Cookie;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * 매물 쓰기 경로 셋(수정, 상태 변경, 삭제)의 요청을 MockMvc와 실제 서버로 만든다. 본문이 null이면 본문 없이 보낸다.
@@ -26,6 +34,7 @@ public enum ListingWrite {
     DELETE("DELETE", "");
 
     public static final String LISTINGS = "/api/v1/household/listings/";
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final String method;
     private final String suffix;
@@ -82,6 +91,13 @@ public enum ListingWrite {
         body.put("priceSource", "네이버 부동산");
         body.put("checkedOn", "2026-11-30");
         return body;
+    }
+
+    /** 매물 조회(GET)가 200이고 그 본문을 준다. */
+    public static JsonNode read(MockMvc mvc, Cookie cookie, long id) throws Exception {
+        MvcResult result = mvc.perform(Https.https(get(LISTINGS + id)).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("조회").isEqualTo(200);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     /** 매물과 호가 행 전체(암호문은 16진수, null은 -). 거절된 요청 전후로 비교한다. */

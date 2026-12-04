@@ -1,13 +1,23 @@
 package estate.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 public final class ProblemExpectations {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private ProblemExpectations() {
     }
@@ -16,5 +26,23 @@ public final class ProblemExpectations {
         actions.andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+    }
+
+    /** MockMvc 응답의 상태 코드, application/problem+json, 본문 JSON이 계약 예시와 키까지 같다. */
+    public static void expectExactProblem(MvcResult result, int status, String expectedJson) throws Exception {
+        assertThat(result.getResponse().getStatus()).isEqualTo(status);
+        assertThat(MediaType.parseMediaType(result.getResponse().getContentType()).isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .as("Content-Type이 application/problem+json").isTrue();
+        assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))).isEqualTo(JSON.readTree(expectedJson));
+    }
+
+    /** 실제 서버 응답의 상태 코드, application/problem+json, 본문 JSON이 계약 예시와 키까지 같다. 본문 JSON을 준다. */
+    public static JsonNode expectExactProblem(HttpResponse<String> response, int status, String expectedJson) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(MediaType.parseMediaType(response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElseThrow())
+                .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).as("Content-Type이 application/problem+json").isTrue();
+        JsonNode body = JSON.readTree(response.body());
+        assertThat(body).isEqualTo(JSON.readTree(expectedJson));
+        return body;
     }
 }
