@@ -139,8 +139,8 @@
 
 ### 시나리오 테스트
 
-- [X] T045 [P] [US3] 서버 `src/test/java/estate/listing/ListingRegisterTest.java`: US3-2(검토 중, 첫 호가, 조회 응답), US3-3(경계 값 저장과 경계 밖 거절의 대표 몇 가지, 전체는 T035), US3-4(방문 일시 비움과 지난 시각 저장, 분 단위, 응답의 한국 시간), US3-5(첫 호가 저장 실패를 일으킨 테스트에서 매물, 호가, 관심 단지 행이 하나도 남지 않음), US3-6(관심 단지에서 뺀 뒤 등록하면 관심 단지가 다시 생김). 앞에서 미룬 US2 시나리오: US2-6(관심 단지가 아니면서 매물 두 건이 남은 단지의 `remainingListingCount` 2), US2-8(단지 상세 매물 목록이 나중에 등록한 것부터, 동호수와 면적과 상태), US2-10(빼고 다시 추가하면 매물이 그대로, `added_at`은 새 시각). US1-7의 예전 관심 단지 표시를 API로 만든 매물로 다시 확인. 가구 삭제 뒤 이 기능의 행이 없음(spec 엣지 케이스). Clock으로 오늘이 2026-12-01 23:59:59와 2026-12-02 00:00:00(한국 시간)일 때 호가 확인 날짜 "2026-12-02"의 거절과 허용(research R10). FR-013~FR-016, SC-003
-- [X] T046 [P] [US3] 화면 `web/tests/unit/listing-form.test.tsx`: US3-1(입력란, 처음 값 오늘과 단지 주소, 중개사 전화번호 입력란 없음), US3-2(저장 뒤 매물 상세, 뒤로 가면 단지 상세), US3-3(경계 밖 값의 입력란 아래 문구와 값 유지), US3-4(방문 일시 비움), US3-5(저장 실패 문구와 값 유지), 매물 상세의 동만 표시와 "방문 일시 없음", 가구 삭제 확인 문구(FR-022)
+- [X] T045 [P] [US3] 서버 `src/test/java/estate/listing/ListingRegisterTest.java`: US3-2(검토 중, 첫 호가, 조회 응답), US3-3(경계 값 저장과 경계 밖 거절의 대표 몇 가지, 전체는 T035), US3-4(방문 일시 비움과 지난 시각 저장, 분 단위, 응답의 한국 시간), US3-5(첫 호가 저장 실패를 일으킨 테스트에서 매물, 호가, 관심 단지 행이 하나도 남지 않음), US3-6(관심 단지에서 뺀 뒤 등록하면 관심 단지가 다시 생김). 앞에서 미룬 US2 시나리오: US2-6(관심 단지가 아니면서 매물 두 건이 남은 단지의 `remainingListingCount` 2), US2-8(단지 상세 매물 목록이 나중에 등록한 것부터, 동호수와 면적과 상태), US2-10(빼고 다시 추가하면 매물이 그대로, `added_at`은 새 시각). US1-7의 예전 관심 단지 표시를 API로 만든 매물로 다시 확인. 가구 삭제 뒤 이 기능의 행이 없음(spec 엣지 케이스). Clock으로 오늘이 2026-12-01 23:59:59와 2026-12-02 00:00:00(한국 시간)일 때 호가 확인 날짜 "2026-12-02"의 거절과 허용(research R10). FR-013~FR-016, SC-003 (HTTP, 새 파일, 사유: 매물 등록 API의 시나리오를 모으는 기존 파일이 없음. 보안 경계 테스트와는 합치지 않음)
+- [X] T046 [P] [US3] 화면 `web/tests/unit/listing-form.test.tsx`: US3-1(입력란, 처음 값 오늘과 단지 주소, 중개사 전화번호 입력란 없음), US3-2(저장 뒤 매물 상세, 뒤로 가면 단지 상세), US3-3(경계 밖 값의 입력란 아래 문구와 값 유지), US3-4(방문 일시 비움), US3-5(저장 실패 문구와 값 유지), 매물 상세의 동만 표시와 "방문 일시 없음", 가구 삭제 확인 문구(FR-022) (웹 화면, 새 파일, 사유: 매물 등록 화면과 매물 상세 화면을 검증하는 기존 파일이 없음)
 
 **Checkpoint**: 매물을 등록하고 매물 상세에서 볼 수 있습니다. quickstart "매물 등록" 13~18을 확인할 수 있습니다.
 
@@ -154,11 +154,11 @@
 
 ### 보안 경계 테스트 (구현과 다른 쪽이 먼저 작성)
 
-- [X] T047 [P] [US4] B1 `src/test/java/estate/listing/security/OtherHouseholdListingSecurityTest.java`(FR-024, SC-004): 가구 둘에서 매물 경로 넷(`GET`, `PUT`, `PUT /status`, `DELETE`)마다 다른 가구의 매물 번호를 가리키면 404이고 본문이 없는 번호, 숫자가 아닌 값, `long` 범위를 넘는 값과 같음(MockMvc와 실서버). 다른 가구 매물에 보낸 깨진 JSON도 404이고 다른 가구의 매물과 호가가 바뀌지 않음. B4(매물 삭제 몫)를 `DeleteCascadeSecurityTest.java`에 추가: 매물 삭제는 그 매물과 그 호가만 삭제하고 관심 단지와 다른 매물은 남음(FR-020). 조회(`GET`)의 404 몫은 그 경로가 생긴 US3 단계에서 `OtherHouseholdListingSecurityTest.java`에 먼저 작성했고(현재 호가 선택 규칙 포함), 이 작업은 나머지 세 경로를 추가한다
+- [X] T047 [P] [US4] B1 `src/test/java/estate/listing/security/OtherHouseholdListingSecurityTest.java`(FR-024, SC-004): 가구 둘에서 매물 경로 넷(`GET`, `PUT`, `PUT /status`, `DELETE`)마다 다른 가구의 매물 번호를 가리키면 404이고 본문이 없는 번호, 숫자가 아닌 값, `long` 범위를 넘는 값과 같음(MockMvc와 실서버). 다른 가구 매물에 보낸 깨진 JSON도 404이고 다른 가구의 매물과 호가가 바뀌지 않음. B4(매물 삭제 몫)를 `DeleteCascadeSecurityTest.java`에 추가: 매물 삭제는 그 매물과 그 호가만 삭제하고 관심 단지와 다른 매물은 남음(FR-020). 조회(`GET`)의 404 몫은 그 경로가 생긴 US3 단계에서 `OtherHouseholdListingSecurityTest.java`에 먼저 작성했고(현재 호가 선택 규칙 포함), 이 작업은 나머지 세 경로를 추가한다 (`src/test/java/estate/support/ListingWrite.java`: HTTP, 새 파일, 사유: 매물 수정, 상태 변경, 삭제 요청과 본문, 행 비교를 여러 테스트 파일이 함께 씀)
 - [X] T048 [P] [US4] B5(수정 몫)를 `LockOrderSecurityTest.java`에, B6(수정과 상태 변경 몫)을 `ListingBodySecurityTest.java`에, B7(수정 몫)을 `ListingCryptoSecurityTest.java`에 추가: 매물 행 잠금 뒤 줄 선 같은 버전의 수정 두 건은 하나 204, 하나 409 `LISTING_MODIFIED`이고 먼저 처리된 값이 남음. 상태 변경이 먼저면 같은 버전의 수정이 409. 삭제가 먼저면 수정이 404이고 행이 없음. 가구 삭제가 먼저면 수정이 404. 잠금 호출을 삭제한 구현에서 실패함을 변이로 확인(research R6). 수정 본문(`UpdateListing`)과 상태 본문(`UpdateStatus`)의 `type`, `required`, `additionalProperties: false`, `minimum`, `maximum`, `maxLength`, `enum` 원문대로 경계 안과 밖, 다른 JSON 타입, `version` 없음과 -1과 문자열. 수정 뒤 열 바이트에 평문이 없고 로그에 가짜 값이 없음
 - [X] T049 [P] [US4] B8 `src/test/java/estate/listing/security/RemovedComplexSecurityTest.java`(FR-011, FR-012, SC-006): 관심 단지를 빼면 관심 단지 목록, 단지 상세의 매물 목록, 매물 조회에서 빠지고 남은 매물 수만 보임. 그 매물의 조회, 수정, 상태 변경, 삭제가 409 `COMPLEX_NOT_INTEREST`이고 매물과 호가가 바뀌지 않음(실서버 본문 포함). 다른 가구 사람은 같은 매물에 404. 다시 추가하면 매물과 호가가 그대로이고 `added_at`은 새 시각. 조회의 409 몫과 목록에서 빠지는 확인은 US3 단계에서 `RemovedComplexSecurityTest.java`에 먼저 작성했고, 이 작업은 수정, 상태 변경, 삭제의 409와 `added_at`을 추가한다
 - [X] T050 [P] [US4] B3(수정 몫)를 `ResponseOrderSecurityTest.java`에 추가: 다른 가구 매물의 수정은 본문이 틀려도 404, 자기 매물은 400, 그다음 409(FR-023)
-- [X] T051 [P] [US4] B11(매물 몫) `web/tests/unit/listing-security.test.tsx`: 매물 조회, 수정, 상태 변경, 삭제의 404는 "이미 삭제된 매물입니다." 뒤 경로의 단지 번호로 단지 상세, 409 `COMPLEX_NOT_INTEREST`는 단지 상세로 바로, 경로의 단지 번호와 매물의 단지가 다르면 매물의 단지 번호로 주소를 바꿈, 401은 로그인 화면, 403 `NO_HOUSEHOLD`는 목록 다시 읽기, 화면을 떠난 뒤 온 응답은 무시(research R11, FR-012, FR-021)
+- [X] T051 [P] [US4] B11(매물 몫) `web/tests/unit/listing-security.test.tsx`: 매물 조회, 수정, 상태 변경, 삭제의 404는 "이미 삭제된 매물입니다." 뒤 경로의 단지 번호로 단지 상세, 409 `COMPLEX_NOT_INTEREST`는 단지 상세로 바로, 경로의 단지 번호와 매물의 단지가 다르면 매물의 단지 번호로 주소를 바꿈, 401은 로그인 화면, 403 `NO_HOUSEHOLD`는 목록 다시 읽기, 화면을 떠난 뒤 온 응답은 무시(research R11, FR-012, FR-021) (웹 화면, 새 파일, 사유: 매물 상세와 수정 화면의 보안 경계 테스트를 시나리오 테스트와 따로 둠) (`web/tests/unit/listing-page.tsx`: 웹 화면, 새 파일, 사유: 매물 화면 테스트들이 가짜 값과 도우미를 함께 씀)
 
 ### 구현
 
@@ -167,8 +167,8 @@
 
 ### 시나리오 테스트
 
-- [X] T054 [P] [US4] 서버 `src/test/java/estate/listing/ListingUpdateTest.java`: US4-1(조회 응답의 값), US4-2(상태 변경 저장, 목록 밖 값 400), US4-3(수정 뒤 조회에서 호가는 그대로), US4-4(수정 저장, 방문 일시 비우기, 호가 기록 그대로), US4-5(먼저 저장한 값이 남고 409, 다시 읽으면 새 값과 새 버전), US4-6(상태 변경 뒤 수정 409, 상태는 마지막 값), US4-7(삭제 뒤 매물과 호가 없음, 관심 단지 남음, 재인증 없음), US4-8(삭제된 매물의 네 요청 404), US4-11(로그인 없음 401). FR-016~FR-021, SC-005
-- [X] T055 [P] [US4] 화면 `web/tests/unit/listing-edit.test.tsx`: US4-1(매물 상세 표시), US4-2(상태 바로 저장), US4-3(수정 모드 입력란과 버튼), US4-4(저장 뒤 뒤로 가면 수정 화면이 아님), US4-5(충돌 문구와 다시 불러오기), US4-6(상태 변경 뒤 수정의 충돌 문구), US4-7(확인 창과 취소, 삭제 뒤 단지 상세), US4-8(이미 삭제된 매물 문구와 이동), US4-9(404 이동), US4-10(뺀 단지 매물의 단지 상세 이동), US4-11(401 로그인 화면)
+- [X] T054 [P] [US4] 서버 `src/test/java/estate/listing/ListingUpdateTest.java`: US4-1(조회 응답의 값), US4-2(상태 변경 저장, 목록 밖 값 400), US4-3(수정 뒤 조회에서 호가는 그대로), US4-4(수정 저장, 방문 일시 비우기, 호가 기록 그대로), US4-5(먼저 저장한 값이 남고 409, 다시 읽으면 새 값과 새 버전), US4-6(상태 변경 뒤 수정 409, 상태는 마지막 값), US4-7(삭제 뒤 매물과 호가 없음, 관심 단지 남음, 재인증 없음), US4-8(삭제된 매물의 네 요청 404), US4-11(로그인 없음 401). FR-016~FR-021, SC-005 (HTTP, 새 파일, 사유: 매물 수정, 상태 변경, 삭제의 시나리오를 검증하는 기존 파일이 없음. 등록 시나리오와 보안 경계 테스트와 나눔)
+- [X] T055 [P] [US4] 화면 `web/tests/unit/listing-edit.test.tsx`: US4-1(매물 상세 표시), US4-2(상태 바로 저장), US4-3(수정 모드 입력란과 버튼), US4-4(저장 뒤 뒤로 가면 수정 화면이 아님), US4-5(충돌 문구와 다시 불러오기), US4-6(상태 변경 뒤 수정의 충돌 문구), US4-7(확인 창과 취소, 삭제 뒤 단지 상세), US4-8(이미 삭제된 매물 문구와 이동), US4-9(404 이동), US4-10(뺀 단지 매물의 단지 상세 이동), US4-11(401 로그인 화면) (웹 화면, 새 파일, 사유: 상태 변경, 수정, 삭제 시나리오는 저장된 매물과 version을 갖는 별도 서버 흉내가 필요함)
 
 **Checkpoint**: 매물 관리가 끝까지 동작합니다. quickstart "매물 상세, 상태, 수정과 충돌, 삭제" 19~27과 "관심 단지 빼기와 다시 추가" 28~32를 확인할 수 있습니다.
 
@@ -181,10 +181,10 @@
 - [X] T056 [P] Playwright `web/tests/e2e/interest-listings.spec.ts`(research R15): 브라우저 둘(계정 가, 계정 나)로 관심 단지 추가, 단지 상세의 더 보기, 매물 등록, 두 브라우저의 동시 수정 충돌, 상태 변경, 매물 삭제, 관심 단지 빼기와 다시 추가, 가구 삭제 뒤 관심 단지 목록이 빔까지 한 바퀴. 새 화면(관심 단지 목록, 단지 추가 시트, 단지 상세, 매물 등록, 매물 상세, 매물 수정, 가족 초대)이 360px에서 가로 스크롤이 없음(FR-028, SC-009). 가짜 단지와 거래는 e2e 스크립트가 앱을 띄워 Flyway가 스키마를 만든 뒤, 테스트 시작 전에 e2e 데이터베이스에 SQL로 넣는다(`web/tests/e2e/support.ts`, `web/scripts/e2e.sh`) (전체 흐름, 새 파일, 사유: 관심 단지와 매물 흐름을 검증하는 기존 e2e 파일이 없음)
 - [X] T057 [P] SC 확인 `src/test/java/estate/screen/SuccessCriteriaTest.java`와 `web/tests/unit/success-criteria.test.tsx`: SC-001(로그인 뒤 다른 입력 없이 관심 단지 목록, 가족 초대까지 버튼 한 번), SC-002(시트에서 단지 누르기와 추가 누르기 두 번으로 관심 단지), SC-003(등록 요청 가운데 일부만 저장된 매물 0건을 T045의 실패 주입으로), SC-007(T025의 끝까지 받기). 나머지 SC는 B 테스트가 맡는다(SC-004 B1과 B2, SC-005 B5, SC-006 B8, SC-008 B7, SC-009 T056). 5회차에서 위의 새 파일 두 개는 만들지 않았다: `docs/test-policy.md` 규칙 1, 2에 따라 기존 테스트 이름에 `004/SC-00N`을 붙이고 빠진 SC-002 흐름만 `web/tests/unit/complex-detail.test.tsx`에 더했다
 - [X] T058 전체 테스트 `./gradlew test --rerun`(웹 빌드 포함), 웹 단위 테스트 `cd web && npx vitest run`, `cd web && npm run e2e`(`./gradlew bootJar` 뒤)가 모두 통과한다
-- [X] T065 테스트 정리(`docs/test-policy.md` 규칙 6, `test-value` 스킬의 정리 Step. T058 뒤, T060 앞): 004가 더한 테스트의 복사 헬퍼와 상수, 반복한 경계값을 정리하고 정리 전후를 `unique-kills compare`로 비교한다. 보안 경계 테스트(B1~B11)의 삭제와 병합은 대상이 아니다(`src/test/java/estate/`, `web/tests/unit/`, 기존 파일)
+- [X] T065 테스트 정리(`docs/test-policy.md` 규칙 6, `test-value` 스킬의 정리 Step. T058 뒤, T060 앞): 004가 더한 테스트의 복사 헬퍼와 상수, 반복한 경계값을 정리하고 정리 전후를 `unique-kills compare`로 비교한다. 보안 경계 테스트(B1~B11)의 삭제와 병합은 대상이 아니다(`src/test/java/estate/`, `web/tests/unit/`, 기존 파일. 예외 `src/test/java/estate/support/Constraints.java`: 서비스, 새 파일, 사유: DB 제약 위반 확인 도우미를 두 스키마 테스트가 함께 쓰는데 둘 기존 지원 파일이 없음)
 - [X] T059 커밋 전 점검: 스테이징한 뒤 `python3 -I <원래 체크아웃>/.private/tools/precommit_check.py <저장소>`, 실제 단지 이름, 실제 주소, 관심 지역 이름, 인증키, 실제 이메일이 저장소 파일에 없는지 검색(값이 아니라 위치만 출력). 43자 이상 테스트 메서드 이름의 오탐은 확인 뒤 넘긴다(constitution III)
-- [ ] T060 브랜치 최종 리뷰: 기능 브랜치 전체를 spec, plan, research, tasks, contracts와 대조한다(CLAUDE.md 구현 절, `docs/review-criteria.md`). 리뷰가 짚은 것을 반영하거나 판정을 원장에 적는다
-- [ ] T061 quickstart를 따라 실제로 앱을 띄워 구글 없이 되는 확인(관심 단지 목록, 단지 상세, 더 보기)을 하고, 사용자에게 quickstart "화면에서 확인하기" 1~35의 순서를 넘긴다
+- [X] T060 브랜치 최종 리뷰: 기능 브랜치 전체를 spec, plan, research, tasks, contracts와 대조한다(CLAUDE.md 구현 절, `docs/review-criteria.md`). 리뷰가 짚은 것을 반영하거나 판정을 원장에 적는다
+- [X] T061 quickstart를 따라 실제로 앱을 띄워 구글 없이 되는 확인(관심 단지 목록, 단지 상세, 더 보기)을 하고, 사용자에게 quickstart "화면에서 확인하기" 1~35의 순서를 넘긴다
 - [X] T062 `src/test/java/estate/household/security/AccessAnnotationSecurityTest.java`의 임시 목록 `PENDING_004`가 비었는지 확인하고 삭제한다(T008). 계약의 모든 연산에 핸들러가 있음 항목이 목록 없이 통과한다. 4회차(US4)에서 당겨 삭제했다: 목록이 비면 AssertJ의 `doesNotContainAnyElementsOf`가 예외를 던져 전체 테스트가 실패한다
 - [ ] T063 사용자가 실제 구글 두 계정으로 quickstart "화면에서 확인하기" 1~35를 확인한다(사용자 작업). 결과를 원장에 적는다
 - [ ] T064 `docs/backlog.md`의 004 상태를 완료로 바꾼다(머지 직전, 사용자 허락 뒤)
