@@ -59,14 +59,6 @@ public class AskingPrice {
         this.checkedOn = checkedOn;
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public long getListingId() {
-        return listingId;
-    }
-
     public long getAmount() {
         return amount;
     }

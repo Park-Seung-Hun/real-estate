@@ -32,16 +32,4 @@ public class InterestComplex {
         this.complexId = complexId;
         this.addedAt = addedAt;
     }
-
-    public long getHouseholdId() {
-        return householdId;
-    }
-
-    public long getComplexId() {
-        return complexId;
-    }
-
-    public Instant getAddedAt() {
-        return addedAt;
-    }
 }

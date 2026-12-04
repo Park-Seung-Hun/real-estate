@@ -5,9 +5,8 @@
  * 입력란은 접근성 이름으로 찾고, 입력란 아래 문구는 "문서 순서에서 그 문구 바로 앞의 입력 요소가 그 입력란"인지로 본다.
  * 오늘은 Asia/Seoul 날짜다. 모든 테스트는 Date만 가짜로 두어 UTC 날짜와 한국 날짜가 다른 시각에서 돌고, 대기용 타이머는 진짜다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from '../../src/App'
 import {
   type ApiCall,
   bodyText,
@@ -25,7 +24,7 @@ import {
   unauthenticated,
   watchNavigation,
 } from './api-mock'
-import { ADDRESS, controls, CUSTOM, field, fill, ID, NAME, PAGE, PRICE_LINE, SAVE_FAILED } from './listing-page'
+import { ADDRESS, controls, CUSTOM, field, fill, ID, NAME, openAt, PAGE, PRICE_LINE, SAVE_FAILED } from './listing-page'
 
 const SUBMIT = '매물 등록'
 const BACK = '<'
@@ -374,9 +373,7 @@ describe('매물 등록 화면(US3-1, FR-013)', () => {
 
   it('관심 단지가 아닌 단지의 등록 주소를 열면 단지 상세로 바뀌고 뒤로 가기는 등록 화면으로 가지 않는다', async () => {
     server({ interest: false })
-    window.history.replaceState(null, '', '/')
-    window.history.pushState(null, '', NEW_PAGE)
-    render(<App />)
+    openAt(NEW_PAGE)
     await screen.findByRole('button', { name: '임장 후보로 추가' })
     await settle()
     expect(window.location.pathname).toBe(PAGE)
