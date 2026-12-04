@@ -21,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -128,6 +130,23 @@ class ListingCryptoSecurityTest {
 
         expectThrownWithoutPlaintext(catchThrowable(() -> mvc.perform(https(get(PATH + "/" + b)).cookie(person.cookie()))));
         assertThat(readOk(a).path("dong").asString()).as("원래 행의 암호문은 그대로 복호화된다").isEqualTo(A.dong());
+    }
+
+    @ParameterizedTest(name = "{0}:{1} -> {2}:{3}")
+    @CsvSource({"a, ho, b, ho", "a, address, b, address", "b, address, b, ho", "b, ho, b, address"})
+    @DisplayName("004/FR-026 research R9: ho, address 암호문을 다른 행의 같은 열이나 같은 행의 다른 열에 복사하면 조회가 실패하고(MockMvc는 예외) 평문이 없다(AAD에 열 이름과 행 번호)")
+    void copiedHoAndAddressFail(String fromRow, String fromColumn, String toRow, String toColumn) throws Exception {
+        long a = registered(A);
+        long b = registered(B);
+        assertThat(readOk(b).path(toColumn).asString()).as("복사 전 B 조회").isEqualTo(toColumn.equals("ho") ? B.ho() : B.address());
+
+        copy(fromColumn, fromRow.equals("a") ? a : b, toColumn, b);
+
+        expectThrownWithoutPlaintext(catchThrowable(() -> mvc.perform(https(get(PATH + "/" + b)).cookie(person.cookie()))));
+        if (fromRow.equals("a")) {
+            assertThat(readOk(a).path(fromColumn).asString()).as("원래 행의 암호문은 그대로 복호화된다")
+                    .isEqualTo(fromColumn.equals("ho") ? A.ho() : A.address());
+        }
     }
 
     @Test
@@ -313,7 +332,12 @@ class ListingCryptoSecurityTest {
     }
 
     private void copyDong(long from, long to) {
-        assertThat(jdbc.sql("update listing set dong = (select dong from listing where id = :from) where id = :to")
+        copy("dong", from, "dong", to);
+    }
+
+    /** 열 이름은 테스트가 정한 dong, ho, address 중 하나다. */
+    private void copy(String fromColumn, long from, String toColumn, long to) {
+        assertThat(jdbc.sql("update listing set %s = (select %s from listing where id = :from) where id = :to".formatted(toColumn, fromColumn))
                 .param("from", from).param("to", to).update()).isEqualTo(1);
     }
 
