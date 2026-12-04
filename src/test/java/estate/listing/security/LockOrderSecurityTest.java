@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -151,13 +150,13 @@ class LockOrderSecurityTest {
         clock.freezeAt(firstAt);
 
         assertThat(mvc.perform(write(put(INTEREST + complex), w.ownerA())).andReturn().getResponse().getStatus()).isEqualTo(204);
-        assertThat(addedAt(w.householdA(), complex)).as("첫 추가의 시각은 서버 Clock").isEqualTo(firstAt);
+        assertThat(complexes.addedAt(w.householdA(), complex)).as("첫 추가의 시각은 서버 Clock").containsExactly(firstAt);
 
         clock.freezeAt(firstAt.plus(Duration.ofHours(1)));
         assertThat(mvc.perform(write(put(INTEREST + complex), w.memberA())).andReturn().getResponse().getStatus()).isEqualTo(204);
 
         assertThat(rowsOf(w.householdA())).containsExactly(complex);
-        assertThat(addedAt(w.householdA(), complex)).as("이미 관심 단지이면 시각을 바꾸지 않는다").isEqualTo(firstAt);
+        assertThat(complexes.addedAt(w.householdA(), complex)).as("이미 관심 단지이면 시각을 바꾸지 않는다").containsExactly(firstAt);
     }
 
     @Test
@@ -597,10 +596,5 @@ class LockOrderSecurityTest {
     private List<Long> rowsOf(long householdId) {
         return jdbc.sql("select complex_id from interest_complex where household_id = :h order by complex_id")
                 .param("h", householdId).query(Long.class).list();
-    }
-
-    private Instant addedAt(long householdId, long complexId) {
-        return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
-                .param("h", householdId).param("c", complexId).query(Timestamp.class).single().toInstant();
     }
 }
