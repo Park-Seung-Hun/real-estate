@@ -207,6 +207,8 @@ class ListingLocationSecurityTest {
 
     /** 새 사용자의 매물로 위치를 한 번 요청해 지오코더가 주소와 키를 받았는지, 응답과 로그가 이 동작의 것인지 보고 유출을 확인한다. */
     private void expectOutcomeWithoutLeak(Outcome outcome, CapturedOutput output) throws Exception {
+        // 앞 사례가 남긴 출력(실패한 사례의 요청 덤프 포함)은 보지 않는다
+        int logStart = output.getAll().length();
         Person person = households.newPerson();
         households.createHousehold(person);
         long id = ListingWrite.register(mvc, person.cookie(), complex, ADDRESS);
@@ -228,18 +230,19 @@ class ListingLocationSecurityTest {
                 .containsEntry("address", ADDRESS).containsEntry("key", FakeGeocoderServer.KEY));
 
         LoggerFactory.getLogger(ListingLocationSecurityTest.class).warn("listing-location-marker");
-        assertThat(output.getAll()).as("로그 출력을 붙잡고 있다").contains("listing-location-marker");
+        String log = output.getAll().substring(logStart);
+        assertThat(log).as("로그 출력을 붙잡고 있다").contains("listing-location-marker");
         if (outcome.logged == null) {
-            assertThat(output.getAll()).doesNotContain("지오코더 호출 실패");
+            assertThat(log).doesNotContain("지오코더 호출 실패");
         } else {
-            assertThat(output.getAll()).containsPattern(outcome.logged);
+            assertThat(log).containsPattern(outcome.logged);
         }
-        expectNoLeak(output, body);
+        expectNoLeak(log, body);
     }
 
     /** 로그에 주소(인코딩한 모양 포함), 찾은 주소, 키 둘, 지오코더 요청 주소가 없고, 응답에 지오코더 키가 없으며 FOUND가 아니면 주소와 지도 값도 없다. */
-    private static void expectNoLeak(CapturedOutput output, String body) {
-        assertThat(output.getAll()).as("로그 출력").doesNotContainIgnoringCase(ADDRESS, ENCODED, ENCODED.replace("+", "%20"), MATCHED,
+    private static void expectNoLeak(String log, String body) {
+        assertThat(log).as("로그 출력").doesNotContainIgnoringCase(ADDRESS, ENCODED, ENCODED.replace("+", "%20"), MATCHED,
                 FakeGeocoderServer.KEY, FakeGeocoderServer.MAP_KEY, FakeGeocoderServer.baseUrl());
         assertThat(body).as("응답").doesNotContain(FakeGeocoderServer.KEY);
         if (!JSON.readTree(body).path("result").asString("").equals("FOUND")) {
