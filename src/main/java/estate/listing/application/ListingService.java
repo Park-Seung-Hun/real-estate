@@ -156,7 +156,7 @@ public class ListingService {
     }
 
     /** 매물 행을 잠그고 단지 번호를 돌려준다. 다른 가구의 매물과 없는 매물은 같은 404다. 가구 행은 잠그지 않는다. */
-    private long lock(long householdId, long listingId) {
+    long lock(long householdId, long listingId) {
         return jdbc.sql("select complex_id from listing where id = :id and household_id = :householdId for update")
                 .param("id", listingId)
                 .param("householdId", householdId)
@@ -165,7 +165,7 @@ public class ListingService {
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
     }
 
-    private void requireInterest(long householdId, long complexId) {
+    void requireInterest(long householdId, long complexId) {
         if (!interestRows.existsById(new InterestComplex.Key(householdId, complexId))) {
             throw new ProblemException(ProblemCode.COMPLEX_NOT_INTEREST);
         }

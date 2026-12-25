@@ -1,6 +1,7 @@
 package estate.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
@@ -19,6 +20,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -88,11 +91,52 @@ public final class VisitLogs {
                 + " order by sort_order, id").param("h", householdId).query(String.class).list();
     }
 
+    /** 작성 본문. memo와 score가 null이면 필드를 넣지 않는다. */
+    public static String body(LocalDate visitedOn, List<Long> checkedItemIds, String memo, Integer score) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("visitedOn", visitedOn.toString());
+        body.put("checkedItemIds", checkedItemIds);
+        if (memo != null) {
+            body.put("memo", memo);
+        }
+        if (score != null) {
+            body.put("score", score);
+        }
+        return JSON.writeValueAsString(body);
+    }
+
+    /** 기록 목록과 작성의 경로. listingId는 번호가 아닌 값일 수 있다. */
+    public static String path(String listingId) {
+        return ListingWrite.LISTINGS + listingId + "/visit-logs";
+    }
+
+    /** Origin을 붙인 기록 작성(POST) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder createRequest(String listingId, String body) {
+        return Https.https(post(path(listingId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    /** 기록 목록(GET)이 200이고 그 visitLogs 배열을 준다. */
+    public static JsonNode list(MockMvc mvc, Cookie cookie, long listingId) throws Exception {
+        JsonNode logs = read(mvc, cookie, path(String.valueOf(listingId))).path("visitLogs");
+        assertThat(logs.isArray()).as("visitLogs가 배열").isTrue();
+        return logs;
+    }
+
+    /** 체크리스트 조회(GET)가 200이고 그 본문을 준다. */
+    public static JsonNode checklist(MockMvc mvc, Cookie cookie) throws Exception {
+        return read(mvc, cookie, "/api/v1/household/checklist-items");
+    }
+
+    private static JsonNode read(MockMvc mvc, Cookie cookie, String path) throws Exception {
+        MvcResult result = mvc.perform(Https.https(get(path)).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as(path).isEqualTo(200);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
     /** 기록 작성(POST)이 201임을 확인하고 번호를 준다. 007 T024의 경로가 생긴 뒤에 동작한다. */
     public static long create(MockMvc mvc, Cookie cookie, long listingId, String body) throws Exception {
-        MvcResult result = mvc.perform(Https.https(post(ListingWrite.LISTINGS + listingId + "/visit-logs"))
-                .header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN).cookie(cookie)
-                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+        MvcResult result = mvc.perform(createRequest(String.valueOf(listingId), body).cookie(cookie)).andReturn();
         assertThat(result.getResponse().getStatus()).as("기록 작성").isEqualTo(201);
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("visitLogId").longValue();
     }

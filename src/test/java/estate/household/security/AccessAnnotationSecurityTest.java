@@ -45,10 +45,7 @@ class AccessAnnotationSecurityTest {
 
     /** 007 계약에서 핸들러가 아직 없는 연산. 핸들러가 생기면 여기서 뺀다. */
     static final Set<String> PENDING_007 = Set.of(
-            "get /api/v1/household/checklist-items",
             "put /api/v1/household/checklist-items",
-            "get /api/v1/household/listings/{listingId}/visit-logs",
-            "post /api/v1/household/listings/{listingId}/visit-logs",
             "put /api/v1/household/visit-logs/{visitLogId}",
             "delete /api/v1/household/visit-logs/{visitLogId}");
 

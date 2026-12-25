@@ -1,0 +1,341 @@
+package estate.listing;
+
+import static estate.support.Households.write;
+import static estate.support.ProblemExpectations.expectExactProblem;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
+
+import estate.support.Complexes;
+import estate.support.Households;
+import estate.support.Households.Person;
+import estate.support.Households.World;
+import estate.support.ListingWrite;
+import estate.support.LoginIntegrationTest;
+import estate.support.MutableClock;
+import estate.support.SessionRows;
+import estate.support.VisitLogs;
+
+/**
+ * 007 US1 기록 작성과 함께 보기의 서버 시나리오(FR-002, FR-003, FR-005, FR-006, FR-008). 본문의 경계값은 VisitLogBodyTest가,
+ * 거절되는 순서와 다른 가구는 VisitLogSecurityTest가 본다. 메모와 이름은 모두 가짜 값이다.
+ */
+@LoginIntegrationTest
+@AutoConfigureMockMvc
+class VisitLogTest {
+
+    private static final List<String> DEFAULT_LABELS = List.of("채광", "통풍", "소음", "누수와 결로", "수압과 배수", "주차", "엘리베이터",
+            "조망과 향", "동 위치", "주변 환경");
+    private static final String CHECK_FAILURE = "test: visit_log_check insert blocked";
+
+    @Autowired
+    MockMvc mvc;
+    @Autowired
+    JdbcClient jdbc;
+    @Autowired
+    SessionRows sessions;
+    @Autowired
+    MutableClock clock;
+
+    private Complexes complexes;
+    private VisitLogs logs;
+    private LocalDate today;
+    private World world;
+    private Person owner;
+    private Person member;
+    private long complex;
+    private long listing;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        complexes = new Complexes(jdbc);
+        logs = new VisitLogs(jdbc);
+        today = clock.freezeToday();
+        world = new Households(mvc, jdbc, sessions).world();
+        owner = world.ownerA();
+        member = world.memberA();
+        complex = complexes.complex("예시마을 1단지");
+        listing = ListingWrite.register(mvc, owner.cookie(), complex, "예시동 123-4");
+    }
+
+    /** 실패 주입 트리거는 테스트가 중간에 실패해도 남기지 않는다. */
+    @AfterEach
+    void allowCheckInsert() {
+        jdbc.sql("drop trigger if exists test_block_check_insert on visit_log_check").update();
+        jdbc.sql("drop function if exists test_block_check_insert()").update();
+    }
+
+    @Test
+    @DisplayName("007/FR-002 007/US1-1: 새 가구의 체크리스트는 두 구성원에게 기본 항목 10개가 정해진 순서로 같은 version과 함께 보이고, 맨 앞 순서의 항목이 더해지면 그 항목부터 보이며 version이 달라진다")
+    void newHouseholdHasDefaultItems() throws Exception {
+        JsonNode checklist = VisitLogs.checklist(mvc, owner.cookie());
+
+        assertThat(checklist.propertyNames()).containsExactlyInAnyOrder("version", "items");
+        assertThat(checklist.path("version").stringValue()).isNotBlank();
+        assertThat(checklist.path("items")).allSatisfy(item -> assertThat(item.propertyNames())
+                .containsExactlyInAnyOrder("checklistItemId", "label"));
+        assertThat(labels(checklist)).isEqualTo(DEFAULT_LABELS);
+        assertThat(VisitLogs.checklist(mvc, member.cookie())).as("다른 구성원도 같은 항목과 version").isEqualTo(checklist);
+
+        // 번호는 가장 크고 순서는 맨 앞이라 번호로 정렬하면 달라진다
+        long first = logs.addItem(world.householdA(), "맨 앞 항목", 0);
+        JsonNode changed = VisitLogs.checklist(mvc, owner.cookie());
+
+        assertThat(itemIds(changed).getFirst()).isEqualTo(first);
+        assertThat(labels(changed)).hasSize(11).startsWith("맨 앞 항목", "채광");
+        assertThat(changed.path("version")).isNotEqualTo(checklist.path("version"));
+    }
+
+    @Test
+    @DisplayName("007/FR-005 007/FR-008 007/US1-3: 항목 일부를 순서와 다르게 체크하고 메모와 점수를 넣어 저장하면 목록의 기록에 방문일, 점수, 메모와 항목 10개의 이름, 순서, 체크 여부가 저장한 대로 있다")
+    void savedValuesAreListed() throws Exception {
+        List<Long> ids = itemIds(VisitLogs.checklist(mvc, owner.cookie()));
+        LocalDate visitedOn = today.minusDays(3);
+
+        long id = VisitLogs.create(mvc, owner.cookie(), listing,
+                VisitLogs.body(visitedOn, List.of(ids.get(5), ids.get(0), ids.get(8)), "거실이 밝고 소음이 적음", 4));
+
+        JsonNode log = onlyLog(owner);
+        assertThat(log.propertyNames()).containsExactlyInAnyOrder("visitLogId", "mine", "authorLeft", "authorDisplayName", "visitedOn",
+                "score", "memo", "checks", "createdAt", "updatedAt");
+        assertThat(log.path("visitLogId").longValue()).isEqualTo(id);
+        assertThat(log.path("visitedOn").stringValue()).isEqualTo(visitedOn.toString());
+        assertThat(log.path("score").intValue()).isEqualTo(4);
+        assertThat(log.path("memo").stringValue()).isEqualTo("거실이 밝고 소음이 적음");
+        assertThat(checks(log)).containsExactly("채광=true", "통풍=false", "소음=false", "누수와 결로=false", "수압과 배수=false", "주차=true",
+                "엘리베이터=false", "조망과 향=false", "동 위치=true", "주변 환경=false");
+    }
+
+    @Test
+    @DisplayName("007/FR-003 007/FR-005 007/US1-4: 방문일만 두고 저장하면 점수와 메모가 null이고 항목 10개가 모두 체크되지 않은 것으로 남는다")
+    void visitedOnAloneIsEnough() throws Exception {
+        VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(), null, null));
+
+        JsonNode log = onlyLog(owner);
+        assertThat(log.get("score").isNull()).isTrue();
+        assertThat(log.get("memo").isNull()).isTrue();
+        assertThat(checks(log)).isEqualTo(DEFAULT_LABELS.stream().map(label -> label + "=false").toList());
+    }
+
+    @Test
+    @DisplayName("007/FR-003 007/US1-5: 방문일이 내일이면 방문일을 가리키는 400이고 기록이 생기지 않는다")
+    void futureVisitedOnIsRejected() throws Exception {
+        create(owner, VisitLogs.body(today.plusDays(1), List.of(), "가짜 메모", 3)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].pointer").value("#/visitedOn"));
+
+        assertThat(logs.rows(listing)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("007/FR-004 007/US1-6: 같은 매물에 같은 방문일로 하나 더 저장하면 409 VISIT_LOG_EXISTS이고 저장한 기록이 그대로이며, 다른 구성원은 같은 방문일로 저장할 수 있다")
+    void sameVisitedOnIsRejectedForTheSamePerson() throws Exception {
+        VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(), "먼저 쓴 메모", 3));
+        List<String> rows = logs.rows(listing);
+
+        // specs/007-visit-log/contracts/openapi.yaml의 VisitLogExists 예시
+        expectExactProblem(create(owner, VisitLogs.body(today, List.of(), "나중에 쓴 메모", 5)).andReturn(), 409, """
+                {"type": "https://example.com/problems/visit-log-exists", "title": "같은 방문일의 내 기록이 있습니다", "status": 409,
+                 "detail": "그 기록을 수정해 주세요.", "code": "VISIT_LOG_EXISTS"}""");
+        assertThat(logs.rows(listing)).isEqualTo(rows);
+
+        VisitLogs.create(mvc, member.cookie(), listing, VisitLogs.body(today, List.of(), null, null));
+        assertThat(VisitLogs.list(mvc, owner.cookie(), listing)).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("007/FR-008 007/US1-7: 두 구성원이 저장한 기록이 두 사람의 목록에 모두 작성자 표시 이름과 함께 보이고 mine은 보는 사람의 기록에만 true이며, createdAt과 updatedAt은 저장한 시각의 +09:00 표기로 같다")
+    void bothMembersSeeBothLogs() throws Exception {
+        rename(owner, "하나");
+        rename(member, "두리");
+        String ownerSavedAt = inSeoul(clock.freezeLater(60));
+        long ownerLog = VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today.minusDays(1), List.of(), null, null));
+        String memberSavedAt = inSeoul(clock.freezeLater(60));
+        long memberLog = VisitLogs.create(mvc, member.cookie(), listing, VisitLogs.body(today.minusDays(2), List.of(), null, null));
+
+        for (Person viewer : List.of(owner, member)) {
+            JsonNode list = VisitLogs.list(mvc, viewer.cookie(), listing);
+
+            assertThat(ids(list)).containsExactly(ownerLog, memberLog);
+            assertAuthor(list.get(0), viewer == owner, "하나", ownerSavedAt);
+            assertAuthor(list.get(1), viewer == member, "두리", memberSavedAt);
+        }
+    }
+
+    @Test
+    @DisplayName("007/FR-008 007/US1-8: 기록이 없으면 빈 배열이고, 있으면 방문일이 늦은 것부터, 같은 날은 보는 사람의 기록부터, 작성자가 비워진 같은 날 기록은 번호가 큰 것부터 보인다")
+    void logsAreSorted() throws Exception {
+        assertThat(VisitLogs.list(mvc, owner.cookie(), listing)).isEmpty();
+
+        // 저장한 순서와 방문일의 순서를 섞는다
+        long ownerOld = createOn(owner, 3);
+        long ownerRecent = createOn(owner, 1);
+        long memberRecent = createOn(member, 1);
+        long ownerMiddle = createOn(owner, 2);
+        long leftFirst = insertLeft(2);
+        long leftSecond = insertLeft(2);
+
+        JsonNode seenByOwner = VisitLogs.list(mvc, owner.cookie(), listing);
+        assertThat(ids(seenByOwner)).containsExactly(ownerRecent, memberRecent, ownerMiddle, leftSecond, leftFirst, ownerOld);
+        assertThat(ids(VisitLogs.list(mvc, member.cookie(), listing)))
+                .containsExactly(memberRecent, ownerRecent, leftSecond, leftFirst, ownerMiddle, ownerOld);
+        JsonNode left = seenByOwner.get(3);
+        assertThat(left.path("authorLeft").booleanValue()).isTrue();
+        assertThat(left.path("mine").booleanValue()).isFalse();
+        assertThat(left.get("authorDisplayName").isNull()).isTrue();
+    }
+
+    @Test
+    @DisplayName("007/FR-003 007/FR-008 007/US1-9: 메모 안의 줄바꿈은 그대로 남고 앞뒤 공백은 빠진다")
+    void memoKeepsLineBreaks() throws Exception {
+        VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(), "  거실이 밝음\n주방이 좁음\n소음이 적음  ", null));
+
+        assertThat(onlyLog(owner).path("memo").stringValue()).isEqualTo("거실이 밝음\n주방이 좁음\n소음이 적음");
+    }
+
+    @Test
+    @DisplayName("007/FR-006 007/US1-10: 작성 화면을 연 뒤 다른 구성원이 그 단지를 관심 단지에서 빼도 앞서 받은 항목 번호로 저장하면 201이고 체크가 남으며 저장한 시각의 관심 단지가 다시 생긴다")
+    void savingRestoresInterest() throws Exception {
+        ListingWrite.read(mvc, owner.cookie(), listing);
+        List<Long> ids = itemIds(VisitLogs.checklist(mvc, owner.cookie()));
+        assertThat(complexes.addedAt(world.householdA(), complex)).as("빼기 전 관심 단지").hasSize(1);
+        removeInterest(member);
+        Instant savedAt = clock.freezeLater(60);
+
+        VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(ids.get(1)), null, null));
+
+        assertThat(complexes.addedAt(world.householdA(), complex)).containsExactly(savedAt);
+        assertThat(checks(onlyLog(owner))).hasSize(10).startsWith("채광=false", "통풍=true", "소음=false");
+    }
+
+    @Test
+    @DisplayName("007/FR-006: 뺀 단지의 매물에서 체크 결과의 저장이 실패하면 기록과 관심 단지 행이 모두 없고, 실패 원인을 없애면 같은 본문이 201이고 둘 다 생긴다")
+    void checkFailureLeavesNothing() throws Exception {
+        removeInterest(owner);
+        String body = VisitLogs.body(today, List.of(), "가짜 메모", 3);
+        jdbc.sql("create function test_block_check_insert() returns trigger language plpgsql as $$ begin raise exception '"
+                + CHECK_FAILURE + "'; end $$").update();
+        jdbc.sql("create trigger test_block_check_insert before insert on visit_log_check for each row"
+                + " execute function test_block_check_insert()").update();
+
+        assertThatThrownBy(() -> create(owner, body)).hasStackTraceContaining(CHECK_FAILURE);
+
+        assertThat(logs.rows(listing)).isEmpty();
+        assertThat(complexes.addedAt(world.householdA(), complex)).isEmpty();
+
+        allowCheckInsert();
+        VisitLogs.create(mvc, owner.cookie(), listing, body);
+        assertThat(logs.rows(listing)).as("기록 하나와 체크 결과 열").hasSize(11);
+        assertThat(complexes.addedAt(world.householdA(), complex)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("007/FR-008: 표시 이름이 없는 구성원의 기록은 authorDisplayName이 null이고 authorLeft는 false다")
+    void memberWithoutNameHasNotLeft() throws Exception {
+        rename(member, null);
+        createOn(member, 0);
+
+        JsonNode log = onlyLog(owner);
+        assertThat(log.get("authorDisplayName").isNull()).isTrue();
+        assertThat(log.path("authorLeft").booleanValue()).isFalse();
+    }
+
+    @Test
+    @DisplayName("007/FR-003: 방문 일시가 앞으로이고 상태가 계약인 매물에도 오늘 방문한 기록을 저장할 수 있다")
+    void futureVisitAndContractedListingAcceptsLog() throws Exception {
+        assertThat(jdbc.sql("update listing set visit_at = :at, status = '계약' where id = :id")
+                .param("at", Timestamp.from(clock.instant().plus(Duration.ofDays(7)))).param("id", listing).update()).isOne();
+
+        long id = createOn(owner, 0);
+
+        assertThat(onlyLog(owner).path("visitLogId").longValue()).isEqualTo(id);
+    }
+
+    private ResultActions create(Person person, String body) throws Exception {
+        return mvc.perform(VisitLogs.createRequest(String.valueOf(listing), body).cookie(person.cookie()));
+    }
+
+    /** 오늘에서 daysAgo일 전에 방문한 기록을 저장하고 번호를 준다. */
+    private long createOn(Person person, int daysAgo) throws Exception {
+        return VisitLogs.create(mvc, person.cookie(), listing, VisitLogs.body(today.minusDays(daysAgo), List.of(), null, null));
+    }
+
+    /** 작성자가 비워진 기록. */
+    private long insertLeft(int daysAgo) {
+        return logs.insert(listing, null, today.minusDays(daysAgo), null, null, new LinkedHashMap<>(), clock.instant());
+    }
+
+    private void removeInterest(Person person) throws Exception {
+        mvc.perform(write(delete("/api/v1/household/interest-complexes/" + complex), person)).andExpect(status().isNoContent());
+        assertThat(complexes.addedAt(world.householdA(), complex)).as("관심 단지에서 빠졌다").isEmpty();
+    }
+
+    private void rename(Person person, String name) {
+        assertThat(jdbc.sql("update \"user\" set display_name = :n where id = :u").param("n", name).param("u", person.userId()).update())
+                .isOne();
+    }
+
+    private JsonNode onlyLog(Person viewer) throws Exception {
+        JsonNode list = VisitLogs.list(mvc, viewer.cookie(), listing);
+        assertThat(list).hasSize(1);
+        return list.get(0);
+    }
+
+    private static void assertAuthor(JsonNode log, boolean mine, String name, String savedAt) {
+        assertThat(log.path("mine").booleanValue()).as("%s의 기록의 mine", name).isEqualTo(mine);
+        assertThat(log.path("authorLeft").booleanValue()).isFalse();
+        assertThat(log.path("authorDisplayName").stringValue()).isEqualTo(name);
+        assertThat(log.path("createdAt").stringValue()).isEqualTo(savedAt).endsWith("+09:00");
+        assertThat(log.path("updatedAt").stringValue()).isEqualTo(savedAt);
+    }
+
+    private static String inSeoul(Instant at) {
+        return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(at.atZone(ZoneId.of("Asia/Seoul")));
+    }
+
+    private static List<Long> ids(JsonNode visitLogs) {
+        List<Long> ids = new ArrayList<>();
+        visitLogs.forEach(log -> ids.add(log.path("visitLogId").longValue()));
+        return ids;
+    }
+
+    private static List<String> checks(JsonNode log) {
+        List<String> checks = new ArrayList<>();
+        log.path("checks").forEach(check -> checks.add(check.path("label").stringValue() + "=" + check.path("checked").booleanValue()));
+        return checks;
+    }
+
+    private static List<Long> itemIds(JsonNode checklist) {
+        List<Long> ids = new ArrayList<>();
+        checklist.path("items").forEach(item -> ids.add(item.path("checklistItemId").longValue()));
+        return ids;
+    }
+
+    private static List<String> labels(JsonNode checklist) {
+        List<String> labels = new ArrayList<>();
+        checklist.path("items").forEach(item -> labels.add(item.path("label").stringValue()));
+        return labels;
+    }
+}
