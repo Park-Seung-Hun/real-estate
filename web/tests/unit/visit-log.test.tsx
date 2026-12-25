@@ -282,7 +282,7 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
   it.each([
     { label: '매물 조회가', path: LISTING_PATH },
     { label: '체크리스트 조회가', path: CHECKLIST_PATH },
-  ])('007 research R11: 작성 화면의 $label 500이면 다시 시도 안내가 보이고 입력란이 없다', async ({ path }) => {
+  ])('007/FR-002 007 research R11: 작성 화면의 $label 500이면 다시 시도 안내가 보이고 입력란이 없다', async ({ path }) => {
     server({ broken: path })
     openAt(NEW_LOG_PAGE)
     await screen.findByText(RETRY)
