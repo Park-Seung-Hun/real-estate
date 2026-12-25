@@ -21,6 +21,7 @@ import estate.household.domain.HouseholdMemberRepository;
 import estate.household.domain.HouseholdRepository;
 import estate.household.domain.HouseholdRole;
 import estate.household.domain.InvitationRepository;
+import estate.listing.application.ChecklistService;
 import estate.listing.application.HouseholdListings;
 
 /** 가구 만들기, 구성원 조회, 구성원 제거, 가구 나가기, 가구 삭제(research R3, R9, R10). */
@@ -35,22 +36,24 @@ public class HouseholdService {
     private final HouseholdLocks locks;
     private final ReauthJudge reauthJudge;
     private final HouseholdListings listings;
+    private final ChecklistService checklists;
     private final Clock clock;
 
     HouseholdService(HouseholdRepository households, HouseholdMemberRepository members,
             InvitationRepository invitations, HouseholdLocks locks, ReauthJudge reauthJudge, HouseholdListings listings,
-            Clock clock) {
+            ChecklistService checklists, Clock clock) {
         this.households = households;
         this.members = members;
         this.invitations = invitations;
         this.locks = locks;
         this.reauthJudge = reauthJudge;
         this.listings = listings;
+        this.checklists = checklists;
         this.clock = clock;
     }
 
     /**
-     * 가구 행과 owner 멤버십 행을 한 트랜잭션에서 넣는다. 같은 사람의 동시 요청이 나서 user_id 유니크 위반이 나면 409 HAS_HOUSEHOLD다.
+     * 가구 행, owner 멤버십 행, 체크리스트 기본 항목을 한 트랜잭션에서 넣는다. 같은 사람의 동시 요청이 나서 user_id 유니크 위반이 나면 409 HAS_HOUSEHOLD다.
      * 위반이 커밋 때가 아니라 여기서 나게 바로 flush하고, ProblemException(런타임)이 나가므로 트랜잭션 전체가 롤백된다.
      */
     @Transactional
@@ -64,6 +67,7 @@ public class HouseholdService {
             }
             throw e;
         }
+        checklists.createDefaults(household.getId());
     }
 
     /** owner, member 순서의 구성원. */
@@ -109,7 +113,7 @@ public class HouseholdService {
         reauthJudge.require(lastGoogleAuthAt);
         lock(householdId);
         listings.deleteAllOf(householdId);
-        // 007 임장 기록, 체크리스트 항목. 008 사진. 010 방문 알림 발송 기록: 그 가구의 행 삭제를 여기(잠금 뒤, 초대 삭제 앞)에 더한다(research R10)
+        // 010 방문 알림 발송 기록: 그 가구의 행 삭제를 여기(잠금 뒤, 초대 삭제 앞)에 더한다(research R10)
         invitations.deleteAllByHousehold(householdId);
         members.deleteAllByHousehold(householdId);
         households.deleteHousehold(householdId);

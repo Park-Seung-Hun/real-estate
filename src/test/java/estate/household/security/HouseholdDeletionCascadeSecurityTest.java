@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,16 +29,20 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import estate.support.Complexes;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * T052 B5(US3 몫): 구성원 제거와 가구 나가기는 그 사람의 household_member 행 하나만 삭제하고 사용자 행, 세션 행, 초대 행, 가구 행,
  * 다른 구성원의 멤버십은 그대로 둔다(US3-2, US3-6, FR-017, FR-018, data-model.md 삭제와 보존).
  * 가구 A에는 member를 들인 수락 초대(API)와, 구성원이 둘이면서 대기 중인 초대(API로 만들 수 없어 SQL)가 있고, 가구 B에는 대기 초대(API)가 있다.
+ * 007 B6(가구 삭제 몫): 가구 삭제는 그 가구의 임장 기록, 체크 결과, 체크리스트 항목도 삭제하고 다른 가구의 것은 그대로 둔다(007 FR-021, US4-9). 기록은 SQL로 넣는다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -164,6 +170,57 @@ class HouseholdDeletionCascadeSecurityTest {
         assertThat(jdbc.sql("select count(*) from household where id = :h").param("h", world.householdA()).query(Long.class).single()).isZero();
     }
 
+    @Test
+    @DisplayName("007/FR-021 007/US4-9: 가구 A를 삭제하면 두 구성원의 기록, 작성자가 비워진 기록, 뺀 단지의 기록과 그 체크 결과, 체크리스트 항목이 모두 없어지고 가구 B의 것은 행 전체가 그대로다")
+    void deleteRemovesVisitLogsAndChecklist() throws Exception {
+        Complexes complexes = new Complexes(jdbc);
+        long kept = complexes.complex("예시마을 1단지");
+        long removed = complexes.complex("예시마을 2단지");
+        long listingA = ListingWrite.register(mvc, world.ownerA().cookie(), kept, "예시동 1-1");
+        long removedListingA = ListingWrite.register(mvc, world.memberA().cookie(), removed, "예시동 2-2");
+        long listingB = ListingWrite.register(mvc, world.ownerB().cookie(), kept, "예시동 3-3");
+        mvc.perform(https(delete("/api/v1/household/interest-complexes/" + removed)).header(HttpHeaders.ORIGIN, ORIGIN)
+                .cookie(world.ownerA().cookie())).andExpect(status().isNoContent());
+        assertThat(complexes.addedAt(world.householdA(), kept)).as("관심 단지에 남은 단지").hasSize(1);
+        assertThat(complexes.addedAt(world.householdA(), removed)).as("관심 단지에서 뺀 단지").isEmpty();
+
+        VisitLogs visitLogs = new VisitLogs(jdbc);
+        LinkedHashMap<String, Boolean> checks = new LinkedHashMap<>();
+        checks.put("채광", true);
+        checks.put("소음", false);
+        LocalDate visitedOn = LocalDate.of(2026, 10, 18);
+        Instant at = Instant.parse("2026-10-19T00:30:00.123456Z");
+        List<Long> logsA = List.of(
+                visitLogs.insert(listingA, world.ownerA().userId(), visitedOn, 4, "가짜 메모 하나", checks, at),
+                visitLogs.insert(listingA, world.memberA().userId(), visitedOn, null, null, checks, at),
+                visitLogs.insert(listingA, null, visitedOn, 2, "가짜 메모 둘", checks, at),
+                visitLogs.insert(removedListingA, world.ownerA().userId(), visitedOn, 5, "가짜 메모 셋", checks, at));
+        long logB = visitLogs.insert(listingB, world.ownerB().userId(), visitedOn, 3, "가짜 메모 넷", checks, at);
+
+        Snapshot before = snapshot();
+        assertThat(before.visitLogs()).extracting(row -> row.get("id"))
+                .containsExactly(logsA.get(0), logsA.get(1), logsA.get(2), logsA.get(3), logB);
+        assertThat(before.visitLogChecks()).as("기록마다 체크 결과 둘").hasSize(10);
+        assertThat(rowsOf(before.visitLogChecks(), "visit_log_id", logB)).hasSize(2);
+        assertThat(rowsOf(before.checklistItems(), "household_id", world.householdA())).as("가구 A의 기본 항목").hasSize(10);
+        assertThat(rowsOf(before.checklistItems(), "household_id", world.householdB())).as("가구 B의 기본 항목").hasSize(10);
+
+        deleteHousehold(world.ownerA()).andExpect(status().isNoContent());
+
+        Snapshot after = snapshot();
+        assertThat(after.households()).extracting(row -> row.get("id")).containsExactly(world.householdB());
+        assertThat(after.visitLogs()).as("가구 B의 기록만 그대로 남는다")
+                .isEqualTo(rowsOf(before.visitLogs(), "id", logB));
+        assertThat(after.visitLogChecks()).as("가구 B의 체크 결과만 그대로 남는다")
+                .isEqualTo(rowsOf(before.visitLogChecks(), "visit_log_id", logB));
+        assertThat(after.checklistItems()).as("가구 B의 항목만 그대로 남는다")
+                .isEqualTo(rowsOf(before.checklistItems(), "household_id", world.householdB()));
+    }
+
+    private static List<Map<String, Object>> rowsOf(List<Map<String, Object>> rows, String column, long id) {
+        return rows.stream().filter(row -> row.get(column).equals(id)).toList();
+    }
+
     /**
      * 가구 A에 취소 초대를 더한다: setUp의 대기 초대를 owner가 API로 취소하고, 구성원이 둘이면서 대기 중인 초대는 API로 만들 수 없어 SQL로 다시 넣는다.
      * 가구 A의 초대는 수락, 취소, 대기가 되고 새 대기 초대의 토큰 원문을 준다.
@@ -188,7 +245,9 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     private record Snapshot(List<Map<String, Object>> users, List<Map<String, Object>> sessions, List<Map<String, Object>> invitations,
-                            List<Map<String, Object>> households, List<Map<String, Object>> members) {
+                            List<Map<String, Object>> households, List<Map<String, Object>> members,
+                            List<Map<String, Object>> checklistItems, List<Map<String, Object>> visitLogs,
+                            List<Map<String, Object>> visitLogChecks) {
     }
 
     private void assertOnlyMembershipDeleted(Snapshot before, Person target) {
@@ -203,6 +262,9 @@ class HouseholdDeletionCascadeSecurityTest {
         assertThat(after.sessions()).as("대상의 세션 행이 있다").anyMatch(row -> id.equals(row.get("principal_name")));
         assertThat(after.invitations()).as("초대 행과 상태가 그대로").isEqualTo(before.invitations());
         assertThat(after.households()).as("가구 행이 그대로").isEqualTo(before.households());
+        assertThat(after.checklistItems()).as("체크리스트 항목 행이 그대로").isEqualTo(before.checklistItems());
+        assertThat(after.visitLogs()).as("임장 기록 행이 그대로").isEqualTo(before.visitLogs());
+        assertThat(after.visitLogChecks()).as("체크 결과 행이 그대로").isEqualTo(before.visitLogChecks());
     }
 
     private Snapshot snapshot() {
@@ -218,6 +280,12 @@ class HouseholdDeletionCascadeSecurityTest {
                         select id, household_id, created_by, encode(token_hash, 'hex') as token_hash, status, expires_at, created_at
                         from invitation order by id""").query().listOfRows(),
                 jdbc.sql("select id from household order by id").query().listOfRows(),
-                jdbc.sql("select household_id, user_id, role, joined_at from household_member order by user_id").query().listOfRows());
+                jdbc.sql("select household_id, user_id, role, joined_at from household_member order by user_id").query().listOfRows(),
+                jdbc.sql("select id, household_id, label, sort_order from checklist_item order by id").query().listOfRows(),
+                jdbc.sql("""
+                        select id, listing_id, author_id, visited_on, score, memo, created_at, updated_at
+                        from visit_log order by id""").query().listOfRows(),
+                jdbc.sql("select visit_log_id, item_label, sort_order, checked from visit_log_check order by visit_log_id, sort_order")
+                        .query().listOfRows());
     }
 }

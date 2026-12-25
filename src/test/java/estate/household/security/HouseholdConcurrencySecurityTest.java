@@ -796,6 +796,7 @@ class HouseholdConcurrencySecurityTest {
         // 권한 확인기가 멤버십을 읽은 뒤 서비스가 잠금을 얻기 전에 가구 삭제가 커밋된 상황
         jdbc.sql("delete from invitation where household_id = :h").param("h", household).update();
         jdbc.sql("delete from household_member where household_id = :h").param("h", household).update();
+        jdbc.sql("delete from checklist_item where household_id = :h").param("h", household).update();
         jdbc.sql("delete from household where id = :h").param("h", household).update();
 
         assertThatThrownBy(() -> householdService.removeMember(household, person.userId(), Instant.now(), String.valueOf(member.userId())))

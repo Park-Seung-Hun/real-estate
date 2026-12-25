@@ -716,6 +716,7 @@ class LockOrderSecurityTest {
         lock.execute("delete from interest_complex where household_id = " + householdId);
         lock.execute("delete from invitation where household_id = " + householdId);
         lock.execute("delete from household_member where household_id = " + householdId);
+        lock.execute("delete from checklist_item where household_id = " + householdId);
         lock.execute("delete from household where id = " + householdId);
     }
 
