@@ -44,6 +44,7 @@ import estate.support.SessionRows;
 
 /**
  * B1(FR-024, SC-004): 다른 가구 매물의 조회, 수정, 상태 변경, 삭제는 없는 매물과 같은 404다. 조회 몫은 US3 단계, 나머지 세 경로는 T047에서 더했다.
+ * 006 B1(006/FR-016): 호가 추가도 같은 404이고, 다른 가구의 호가는 호가 이력에 섞이지 않는다.
  * 관심 단지 확인만으로 걸러지는 구현을 잡으려고, 조회하는 가구도 같은 단지를 관심 단지로 둔 장면을 넣는다.
  * 현재 호가 규칙(FR-016, 데이터 모델 asking_price)도 조회 결과라 여기 둔다.
  */
@@ -152,7 +153,7 @@ class OtherHouseholdListingSecurityTest {
     }
 
     @Test
-    @DisplayName("T047 B1 FR-016 데이터 모델 asking_price: 조회의 현재 호가는 확인 날짜가 가장 늦은 것, 같은 날이면 번호가 큰 것이고, 다른 가구 매물의 호가는 섞이지 않는다")
+    @DisplayName("T047 B1 004/FR-016 006/FR-001 006/FR-016 데이터 모델 asking_price: 조회의 현재 호가는 확인 날짜가 가장 늦은 것, 같은 날이면 번호가 큰 것이고, 호가 이력은 그 순서로 모두 담으며, 다른 가구 매물의 호가는 섞이지 않는다")
     void currentAskingPriceIsLatestCheckedOnThenId() throws Exception {
         long listingA = register(world.ownerA().cookie(), PLAIN_A, "92000"); // 첫 호가: today - 10일
         // 번호 순서와 날짜 순서를 어긋나게 넣는다. 번호만 보면 마지막 행(today - 7일), 날짜만 보면 같은 날의 두 행 중 어느 것이든 나온다
@@ -166,18 +167,22 @@ class OtherHouseholdListingSecurityTest {
 
         MvcResult read = read(world.ownerA().cookie(), String.valueOf(listingA));
         assertThat(read.getResponse().getStatus()).isEqualTo(200);
-        JsonNode price = JSON.readTree(text(read)).path("askingPrice");
+        JsonNode listing = JSON.readTree(text(read));
+        JsonNode price = listing.path("askingPrice");
         assertThat(price.path("amount").longValue()).isEqualTo(95000);
         assertThat(price.path("source").asString()).isEqualTo("중개사무소");
         assertThat(price.path("checkedOn").asString()).isEqualTo(today.minusDays(3).toString());
+        assertThat(listing.path("askingPrices")).as("가구 A의 호가만 순서대로").extracting(p -> p.path("amount").longValue())
+                .containsExactly(95000L, 93000L, 94000L, 96000L, 92000L);
 
-        // 짝: 가구 B 매물의 현재 호가는 B의 가장 늦은 행이다
-        JsonNode priceB = JSON.readTree(text(read(world.ownerB().cookie(), String.valueOf(listingB)))).path("askingPrice");
-        assertThat(priceB.path("amount").longValue()).isEqualTo(99000);
+        // 짝: 가구 B 매물의 현재 호가는 B의 가장 늦은 행이고 B의 이력에는 그 호가가 있다
+        JsonNode listingOfB = JSON.readTree(text(read(world.ownerB().cookie(), String.valueOf(listingB))));
+        assertThat(listingOfB.path("askingPrice").path("amount").longValue()).isEqualTo(99000);
+        assertThat(listingOfB.path("askingPrices")).extracting(p -> p.path("amount").longValue()).containsExactly(99000L, 80000L);
     }
 
     @Test
-    @DisplayName("T047 B1 004/FR-023 004/FR-024 004/SC-004: 다른 가구 매물의 수정, 상태 변경, 삭제는 받아들일 본문이든 깨진 JSON이든, 그 가구가 그 단지를 관심 단지로 두었든 아니든 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값과 글자까지 같은 404이고 매물과 호가가 바뀌지 않으며, 같은 가구 member의 같은 요청은 204(MockMvc)")
+    @DisplayName("T047 B1 004/FR-023 004/FR-024 004/SC-004 006/FR-016 006/SC-004 006/US1-8: 다른 가구 매물의 수정, 상태 변경, 호가 추가, 삭제는 받아들일 본문이든 깨진 JSON이든, 그 가구가 그 단지를 관심 단지로 두었든 아니든 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값과 글자까지 같은 404이고 매물과 호가가 바뀌지 않으며, 같은 가구 member의 같은 요청은 호가 추가가 201, 나머지가 204(MockMvc)")
     void otherHouseholdWritesAreNotFoundOnMockMvc() throws Exception {
         long listingA = register(world.ownerA().cookie(), PLAIN_A, "92000");
         insertPrice(listingA, 93000, "호갱노노", today.minusDays(3));
@@ -207,16 +212,16 @@ class OtherHouseholdListingSecurityTest {
         assertThat(bodies).as("모든 404 본문이 글자까지 같다").containsOnly(bodies.getFirst());
         assertThat(ListingWrite.rows(jdbc)).as("가구 B의 요청 뒤 가구 A의 매물과 호가가 그대로").isEqualTo(rows);
 
-        // 짝: 같은 가구 member가 같은 본문으로 보내면 차례로 204이고 마지막 삭제로 행이 없어진다
+        // 짝: 같은 가구 member가 같은 본문으로 보내면 차례로 성공하고 마지막 삭제로 행이 없어진다
         for (ListingWrite op : ListingWrite.values()) {
             assertThat(mvc.perform(op.mock(String.valueOf(listingA), op.validBody(0)).cookie(world.memberA().cookie())).andReturn()
-                    .getResponse().getStatus()).as("member의 " + op).isEqualTo(204);
+                    .getResponse().getStatus()).as("member의 " + op).isEqualTo(op.okStatus());
         }
         assertThat(ListingWrite.rows(jdbc)).isEmpty();
     }
 
     @Test
-    @DisplayName("T047 B1 004/FR-024 실서버: 다른 가구 매물의 수정, 상태 변경, 삭제는 받아들일 본문이든 깨진 JSON이든 관심 단지 여부와 상관없이 계약 예시와 같은 404이고 없는 번호들의 404, MockMvc 본문과 같으며 매물과 호가가 바뀌지 않고, 자기 매물은 204")
+    @DisplayName("T047 B1 004/FR-024 006/FR-016 006/SC-004 실서버: 다른 가구 매물의 수정, 상태 변경, 호가 추가, 삭제는 받아들일 본문이든 깨진 JSON이든 관심 단지 여부와 상관없이 계약 예시와 같은 404이고 없는 번호들의 404, MockMvc 본문과 같으며 매물과 호가가 바뀌지 않고, 자기 매물은 호가 추가가 201, 나머지가 204")
     void otherHouseholdWritesAreNotFoundOnRealServer() throws Exception {
         long listingA = register(world.ownerA().cookie(), PLAIN_A, "92000");
         RealServerClient server = new RealServerClient(port);
@@ -253,11 +258,11 @@ class OtherHouseholdListingSecurityTest {
         assertThat(bodies).as("실서버의 모든 404 본문이 글자까지 같다").containsOnly(bodies.getFirst());
         assertThat(ListingWrite.rows(jdbc)).as("다른 가구 세션의 요청 뒤 가구 A의 매물과 호가가 그대로").isEqualTo(rows);
 
-        // 짝: 같은 세션이 자기 가구 매물을 등록하면 실서버에서 세 요청이 차례로 204다
+        // 짝: 같은 세션이 자기 가구 매물을 등록하면 실서버에서 네 요청이 차례로 성공한다
         String own = String.valueOf(register(mockCookie, List.of("실서버동QM56", "실서버호QM78", "예시동 실서버QM 3-4"), "70000"));
         for (ListingWrite op : ListingWrite.values()) {
             assertThat(server.send(op.real(server, own, op.validBody(0)).header("Cookie", cookie)).statusCode()).as("자기 매물 " + op)
-                    .isEqualTo(204);
+                    .isEqualTo(op.okStatus());
         }
     }
 

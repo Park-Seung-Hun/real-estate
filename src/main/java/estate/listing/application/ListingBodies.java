@@ -29,7 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 매물 등록, 수정, 상태 변경 본문의 해석과 검증(004 research R8, R10)과 입력한 주소 본문의 해석(005 research R3). 004 research R8 표의
+ * 매물 등록, 수정, 상태 변경, 호가 추가 본문의 해석과 검증(004 research R8, R10)과 입력한 주소 본문의 해석(005 research R3). 004 research R8 표의
  * 순서에서 처음 걸린 필드 하나를 400으로 알린다.
  * detail은 고정 문구이고, 본문 값은 예외와 로그에 담지 않는다.
  */
@@ -47,12 +47,16 @@ public class ListingBodies {
     public record UpdateStatus(ListingStatus status) {
     }
 
+    public record AddAskingPrice(long askingPrice, PriceSource priceSource, LocalDate checkedOn) {
+    }
+
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Set<String> CREATE_FIELDS = Set.of("complexId", "dong", "ho", "exclusiveArea", "address",
             "visitAt", "askingPrice", "priceSource", "checkedOn");
     private static final Set<String> UPDATE_FIELDS = Set.of("dong", "ho", "exclusiveArea", "address", "visitAt",
             "version");
     private static final Set<String> STATUS_FIELDS = Set.of("status");
+    private static final Set<String> ASKING_PRICE_FIELDS = Set.of("askingPrice", "priceSource", "checkedOn");
     private static final Set<String> LOCATION_FIELDS = Set.of("address");
 
     private static final String RETRY = "잠시 후 다시 시도해 주세요.";
@@ -103,6 +107,12 @@ public class ListingBodies {
     public UpdateStatus status(String body) {
         JsonNode node = object(body, STATUS_FIELDS);
         return new UpdateStatus(choice(node, "status", ListingStatus.values(), ListingStatus::dbValue));
+    }
+
+    public AddAskingPrice askingPrice(String body) {
+        JsonNode node = object(body, ASKING_PRICE_FIELDS);
+        return new AddAskingPrice(integer(node, "askingPrice", 1, 9_999_999),
+                choice(node, "priceSource", PriceSource.values(), PriceSource::dbValue), checkedOn(node));
     }
 
     /** 앞뒤 공백을 뺀 주소. */

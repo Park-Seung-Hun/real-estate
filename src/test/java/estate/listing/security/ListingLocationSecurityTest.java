@@ -84,7 +84,7 @@ class ListingLocationSecurityTest {
     /** 코드 포인트는 하나이고 UTF-16으로는 둘인 글자. 글자 수를 코드 포인트로 세는지도 함께 본다. */
     private static final String WIDE = "\uD842\uDFB7";
     // contracts/openapi.yaml components.responses의 Forbidden(originRejected), ValidationFailed 예시
-    private static final String ORIGIN_REJECTED = """
+    static final String ORIGIN_REJECTED = """
             {"type": "https://example.com/problems/origin-rejected", "title": "허용하지 않은 요청입니다", "status": 403,
              "detail": "서비스 화면에서 다시 시도해 주세요.", "code": "ORIGIN_REJECTED"}""";
     private static final String VALIDATION_FAILED = """

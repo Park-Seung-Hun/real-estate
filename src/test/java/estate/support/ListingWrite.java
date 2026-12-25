@@ -26,12 +26,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 매물 쓰기 경로 셋(수정, 상태 변경, 삭제)의 요청을 MockMvc와 실제 서버로 만든다. 본문이 null이면 본문 없이 보낸다.
+ * 매물 쓰기 경로 넷(수정, 상태 변경, 호가 추가, 삭제)의 요청을 MockMvc와 실제 서버로 만든다. 본문이 null이면 본문 없이 보낸다.
  * 상태를 바꾸는 요청이라 Origin을 붙인다. 쿠키는 부르는 쪽이 붙인다.
  */
 public enum ListingWrite {
     UPDATE("PUT", ""),
     STATUS("PUT", "/status"),
+    ADD_PRICE("POST", "/asking-prices"),
     DELETE("DELETE", "");
 
     public static final String LISTINGS = "/api/v1/household/listings/";
@@ -56,8 +57,14 @@ public enum ListingWrite {
                     {"dong": "고친동WR11", "ho": "고친호WR22", "exclusiveArea": 59.98, "address": "예시동 고친WR 7-7",
                      "visitAt": "2026-12-20T10:00", "version": %d}""".formatted(version);
             case STATUS -> "{\"status\": \"보류\"}";
+            case ADD_PRICE -> "{\"askingPrice\": 95000, \"priceSource\": \"호갱노노\", \"checkedOn\": \"2026-11-30\"}";
             case DELETE -> null;
         };
+    }
+
+    /** 성공한 응답의 상태 코드. 호가 추가는 201, 나머지는 204다. */
+    public int okStatus() {
+        return this == ADD_PRICE ? 201 : 204;
     }
 
     /** 끝이 잘린 JSON. 삭제는 본문이 없다. */

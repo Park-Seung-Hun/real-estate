@@ -66,6 +66,7 @@ import estate.support.SessionRows;
  * 403 NO_HOUSEHOLD 본문은 MockMvc와 실제 서버(RANDOM_PORT) 둘 다로 본다.
  * T048 B5(수정 몫): 매물 수정과 수정, 상태 변경, 매물 삭제, 가구 삭제가 매물 행 잠금에서 줄 서는 순서(research R5, R6, R7).
  * 매물 행을 다른 연결이 먼저 잡고, 먼저 보낼 요청이 기다리는 것을 확인한 뒤 다음 요청을 보내 줄 선 순서를 정한다.
+ * 006 B5(호가 추가 몫): 호가 추가와 매물 삭제, 가구 삭제, 다른 호가 추가가 매물 행 잠금에서 줄 서는 순서(006 research R2).
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -467,6 +468,145 @@ class LockOrderSecurityTest {
         assertThat(listingRows(w.householdA())).isEmpty();
         assertThat(priceCount(listing)).isZero();
         assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("006/FR-007 006/SC-005 006/US1-10: 다른 연결이 매물 행을 잡은 동안 매물 삭제 뒤에 호가 추가가 줄 서면 삭제가 204, 호가 추가가 404 NOT_FOUND이고 매물과 호가 행이 없다(호가 추가의 매물 행 for update를 지우면 삽입이 외래 키 위반으로 404가 아니게 되어 실패)")
+    void addPriceAfterListingDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> addition;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(write(delete(LISTINGS + "/" + listing), w.memberA())).andReturn());
+            lock.awaitWaiting(1);
+            addition = submit(() -> mvc.perform(addPrice(w.ownerA(), listing, 95000)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 삭제가 끝나면 안 된다").isFalse();
+            assertThat(addition.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectExactProblem(addition.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
+        assertThat(priceCount(listing)).as("호가 행이 없다").isZero();
+    }
+
+    @Test
+    @DisplayName("006/FR-007 006/SC-005 006/US1-10: 가구 삭제 API가 매물 행 잠금을 기다리는 동안 온 호가 추가는 그 뒤에 줄 서고, 가구 삭제 204 뒤 호가 추가는 404 NOT_FOUND이며 매물, 호가, 가구 행이 없다(호가 추가의 매물 행 for update를 지우면 삽입이 외래 키 위반으로 404가 아니게 되어 실패)")
+    void addPriceAfterHouseholdDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> addition;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            addition = submit(() -> mvc.perform(addPrice(w.memberA(), listing, 95000)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(addition.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectExactProblem(addition.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(priceCount(listing)).isZero();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("006/FR-007 006/SC-005 006/US1-10: 다른 연결이 매물 행을 잡은 동안 호가 추가 뒤에 매물 삭제가 줄 서면 호가 추가가 201, 삭제가 204이고 등록한 호가와 추가한 호가가 모두 없다(매물 삭제의 매물 행 for update를 지우면 추가한 호가를 못 보고 외래 키 위반이 되어 204가 아니게 실패)")
+    void listingDeletionAfterAddPriceRemovesBothPrices() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> addition;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            addition = submit(() -> mvc.perform(addPrice(w.ownerA(), listing, 95000)).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(write(delete(LISTINGS + "/" + listing), w.memberA())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(addition.isDone()).as("매물 행 잠금이 있는 동안 호가 추가가 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(addition.get(10, TimeUnit.SECONDS), 201);
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
+        assertThat(priceCount(listing)).as("등록한 호가와 추가한 호가가 모두 없다").isZero();
+    }
+
+    @Test
+    @DisplayName("006/FR-007 006/SC-005 006/US1-10: 다른 연결이 매물 행을 잡은 동안 호가 추가 뒤에 가구 삭제가 줄 서면 호가 추가가 201, 가구 삭제가 204이고 등록한 호가와 추가한 호가, 매물, 가구 행이 모두 없다(가구 삭제의 매물 행 for update를 지우면 추가한 호가를 못 보고 외래 키 위반이 되어 204가 아니게 실패)")
+    void householdDeletionAfterAddPriceRemovesBothPrices() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> addition;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            addition = submit(() -> mvc.perform(addPrice(w.memberA(), listing, 95000)).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(addition.isDone()).as("매물 행 잠금이 있는 동안 호가 추가가 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(addition.get(10, TimeUnit.SECONDS), 201);
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(priceCount(listing)).as("등록한 호가와 추가한 호가가 모두 없다").isZero();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("006/FR-005 006/US1-5: 다른 연결이 매물 행을 잡은 동안 같은 날짜의 호가 추가 둘이 줄 서면 둘 다 201이고 두 행이 남으며, 나중에 줄 선 호가가 현재 호가이고 이력은 나중 것, 먼저 것, 등록한 것의 순서다(조회의 번호 내림차순을 지우면 실패. 매물 행 for update를 지워도 삽입의 외래 키 확인이 같은 자리에서 기다려 통과할 수 있다)")
+    void queuedSameDayPricesKeepBothInOrder() throws Exception {
+        // 등록한 호가와 추가한 두 호가의 날짜가 자정을 넘어 갈리지 않게 멈춘다
+        clock.freezeToday();
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> first;
+        Future<MvcResult> second;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            // 먼저 줄 선 금액을 더 크게 해 금액 순서로는 통과하지 못하게 한다
+            first = submit(() -> mvc.perform(addPrice(w.ownerA(), listing, 95000)).andReturn());
+            lock.awaitWaiting(1);
+            second = submit(() -> mvc.perform(addPrice(w.memberA(), listing, 94000)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(first.isDone()).as("매물 행 잠금이 있는 동안 호가 추가가 끝나면 안 된다").isFalse();
+            assertThat(second.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(first.get(10, TimeUnit.SECONDS), 201);
+        expectStatus(second.get(10, TimeUnit.SECONDS), 201);
+        assertThat(priceCount(listing)).as("등록한 호가와 추가한 두 호가").isEqualTo(3);
+        JsonNode read = read(w.ownerA(), listing);
+        assertThat(read.path("askingPrice").path("amount").longValue()).as("나중에 줄 선 호가가 현재 호가").isEqualTo(94000);
+        assertThat(read.path("askingPrices")).extracting(p -> p.path("amount").longValue()).containsExactly(94000L, 95000L, 92000L);
+    }
+
+    /** 호가 추가 요청. 확인 날짜는 등록한 호가와 같은 오늘이다. */
+    private MockHttpServletRequestBuilder addPrice(Person person, long listingId, long amount) {
+        String body = JSON.writeValueAsString(JSON.createObjectNode().put("askingPrice", amount).put("priceSource", "호갱노노")
+                .put("checkedOn", LocalDate.ofInstant(clock.instant(), SEOUL).toString()));
+        return ListingWrite.ADD_PRICE.mock(String.valueOf(listingId), body).cookie(person.cookie());
     }
 
     /** 매물 수정 요청. 동과 버전만 바꾸고 나머지는 경계 안의 가짜 값이다. */
