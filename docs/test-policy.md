@@ -49,6 +49,7 @@ SpecKit이 설치한 템플릿과 스킬은 고치지 않습니다. 명령을 �
 
 ## 확인하는 곳
 
+- 리뷰 전 검사: `scripts/verify/pre-review`가 규칙 2(새 파일 사유), 3(복사하지 않음), 5(이름의 명세 ID)를 판정합니다. 규칙 3은 서버 테스트(`src/test/java`)만 판정합니다. 리뷰에서 결과를 다루는 방법은 [리뷰 기준](review-criteria.md#리뷰-전-검사)의 "리뷰 전 검사" 절에 있습니다.
 - 리뷰: [리뷰 기준](review-criteria.md)의 "중복과 과잉" 절이 이 규칙을 점검합니다.
 - 측정: `scripts/test-value/`의 `growth-report`(새 파일 수, 복사한 헬퍼), `dup-report`(여러 테스트 파일에 걸친 복사 블록), `spec-trace`(명세 ID 대조), `mutate-changed`(바뀐 클래스의 변이 검증), `unique-kills`(정리 전후 변이 비교)를 사용합니다. 명령, 기준값, 정리 절차는 [`test-value` 스킬](../.claude/skills/test-value/SKILL.md)에 있습니다.
 
