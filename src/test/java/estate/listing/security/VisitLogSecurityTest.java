@@ -187,7 +187,7 @@ class VisitLogSecurityTest {
     }
 
     @Test
-    @DisplayName("007/FR-004 007/FR-008 007/FR-023 007/SC-006: 기록 목록에는 그 매물의 기록만 있고, 같은 사람이 다른 매물에 같은 방문일로 저장할 수 있다")
+    @DisplayName("007/FR-004 007/FR-008: 기록 목록에는 그 매물의 기록만 있고, 같은 사람이 다른 매물에 같은 방문일로 저장할 수 있다")
     void logsBelongToTheirListing() throws Exception {
         String othersMemo = "다른가구메모KW38";
         long second = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 234-5");
@@ -209,7 +209,7 @@ class VisitLogSecurityTest {
     }
 
     @Test
-    @DisplayName("007/FR-018 007/US4-5:관심 단지에서 뺀 단지의 매물의 기록 목록은 두 구성원에게 409 COMPLEX_NOT_INTEREST이고 메모가 없으며, 다른 가구 사람에게는 404다")
+    @DisplayName("007/FR-018 007/US4-5: 관심 단지에서 뺀 단지의 매물의 기록 목록은 두 구성원에게 409 COMPLEX_NOT_INTEREST이고 메모가 없으며, 다른 가구 사람에게는 404다")
     void removedComplexListIsConflict() throws Exception {
         VisitLogs.create(mvc, world.ownerA().cookie(), listing, VisitLogs.body(today, List.of(), MEMO, null));
         assertThat(VisitLogs.list(mvc, world.ownerA().cookie(), listing).toString()).as("빼기 전에는 메모가 보인다").contains(MEMO);
