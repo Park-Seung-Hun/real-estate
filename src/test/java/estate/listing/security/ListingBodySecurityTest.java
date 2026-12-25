@@ -541,6 +541,40 @@ class ListingBodySecurityTest {
         assertThat(readListing(id).path("version").intValue()).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("004/FR-014 research R8: 등록의 checkedOn이 연도 0000이면 400 #/checkedOn이고 행이 늘지 않는다")
+    void rejectsYearZeroCheckedOn() throws Exception {
+        Reject c = reject("checkedOn", q("0000-03-01"));
+        expectRejected(c, register(c.body()));
+    }
+
+    @Test
+    @DisplayName("004/FR-014 research R8: 등록의 visitAt이 연도 0000이면 400 #/visitAt이고 행이 늘지 않는다")
+    void rejectsYearZeroVisitAt() throws Exception {
+        Reject c = reject("visitAt", q("0000-03-01T10:00"));
+        expectRejected(c, register(c.body()));
+    }
+
+    @Test
+    @DisplayName("004/FR-014 research R8: 수정의 visitAt이 연도 0000이면 400 #/visitAt이고 매물이 바뀌지 않는다")
+    void rejectsYearZeroVisitAtOnUpdate() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        Reject c = reject(validUpdate(0), "visitAt", q("0000-03-01T10:00"));
+        expectUnchanged(c, update(id, c.body()), id, before);
+    }
+
+    @Test
+    @DisplayName("004/FR-014 research R8: 등록의 checkedOn과 visitAt이 연도 0001이면 201이고 다시 읽은 값이 입력과 같다")
+    void storesYearOne() throws Exception {
+        MvcResult result = register(json(with(with(valid(), "checkedOn", q("0001-01-01")), "visitAt", q("0001-01-01T00:00"))));
+        assertThat(result.getResponse().getStatus()).isEqualTo(201);
+
+        JsonNode read = readListing(JSON.readTree(text(result)).path("listingId").longValue());
+        assertThat(read.path("visitAt").asString()).isEqualTo("0001-01-01T00:00");
+        assertThat(read.path("askingPrice").path("checkedOn").asString()).isEqualTo("0001-01-01");
+    }
+
     /** 올바른 수정 본문(필드 이름과 JSON 원문). 등록 본문(valid())과 모든 값이 다르고, 필드 순서는 research R8 표의 순서다. */
     private static Map<String, String> validUpdate(int version) {
         Map<String, String> body = new LinkedHashMap<>();

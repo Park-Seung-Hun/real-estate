@@ -174,7 +174,10 @@ public class ListingBodies {
         }
         if (value.isString() && DATE_TIME.matcher(value.stringValue()).matches()) {
             try {
-                return LocalDateTime.parse(value.stringValue()).atZone(SEOUL).toInstant();
+                LocalDateTime time = LocalDateTime.parse(value.stringValue());
+                if (time.getYear() > 0) {
+                    return time.atZone(SEOUL).toInstant();
+                }
             } catch (DateTimeParseException e) {
                 // 없는 날짜와 시각은 아래 400. 예외 메시지에 입력 값이 있어 버린다
             }
@@ -187,7 +190,7 @@ public class ListingBodies {
         if (value.isString() && DATE.matcher(value.stringValue()).matches()) {
             try {
                 LocalDate date = LocalDate.parse(value.stringValue());
-                if (!date.isAfter(LocalDate.ofInstant(clock.instant(), SEOUL))) {
+                if (date.getYear() > 0 && !date.isAfter(LocalDate.ofInstant(clock.instant(), SEOUL))) {
                     return date;
                 }
             } catch (DateTimeParseException e) {
