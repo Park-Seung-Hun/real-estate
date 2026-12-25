@@ -12,6 +12,7 @@ window:
       combo "면적" value="59.98m2" options="59.98m2, 84.97m2"
       chart
       text "가로축 계약월, 세로축 거래 금액" muted
+      text "해제된 거래는 제외했습니다." muted
     section "최근 실거래":
       kv "계약일  층  전용" "금액  해제"
       kv "2026-09-14  8층  59.98" "71,000"
