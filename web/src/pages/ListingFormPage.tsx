@@ -13,6 +13,8 @@ import {
 } from '../api/client'
 import type { ComplexDetail, Listing, PriceSource } from '../api/client'
 import { formatArea } from '../format'
+import { AskingPriceFields, PRICE_MESSAGES, seoulToday, validatePrice } from './AskingPriceFields'
+import type { PriceValues } from './AskingPriceFields'
 import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
@@ -20,7 +22,6 @@ import type { Handlers } from './useListingErrors'
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
 const CUSTOM = 'custom'
-const SOURCES: PriceSource[] = ['네이버 부동산', '호갱노노', 'KB부동산', '직방', '중개사무소', '기타']
 
 // 서버의 detail과 같은 문구(research R8). 화면은 서버에서 pointer만 읽는다.
 const MESSAGES = {
@@ -29,9 +30,7 @@ const MESSAGES = {
   exclusiveArea: '전용면적은 1.00부터 999.99까지 입력해 주세요.',
   address: '주소는 1자 이상 100자 이하로 입력해 주세요.',
   visitAt: '방문 일시를 날짜와 시각으로 입력해 주세요.',
-  askingPrice: '호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.',
-  priceSource: '호가 출처를 목록에서 골라 주세요.',
-  checkedOn: '호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.',
+  ...PRICE_MESSAGES,
 }
 type Field = keyof typeof MESSAGES
 const FIELDS = Object.keys(MESSAGES) as Field[]
@@ -43,18 +42,9 @@ type Values = {
   ho: string
   area: string
   customArea: string
-  askingPrice: string
-  priceSource: string
-  checkedOn: string
   address: string
   visitAt: string
-}
-
-// 휴대폰의 시간대와 관계없이 Asia/Seoul 날짜(YYYY-MM-DD)
-const seoulToday = () =>
-  new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
-    .format(new Date())
-    .replace(/^(\d+)\/(\d+)\/(\d+)$/, '$3-$1-$2')
+} & PriceValues
 
 // 서버의 Strings.strip과 같은 글자를 지운다(자바스크립트 공백에는 U+001C~U+001F가 없다).
 const strip = (text: string) => text.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g, '')
@@ -76,20 +66,17 @@ const validArea = (text: string) => {
 const areaText = (values: Values) => (values.area === CUSTOM ? values.customArea : values.area)
 
 function validate(values: Values, badVisitAt: boolean): Errors {
-  const { dong, ho, askingPrice, priceSource, checkedOn, address, visitAt } = values
-  const valid: Record<Field, boolean> = {
+  const { dong, ho, address, visitAt } = values
+  const valid: Record<Exclude<Field, keyof PriceValues>, boolean> = {
     dong: length(dong) >= 1 && length(dong) <= 20,
     ho: length(ho) <= 20,
     exclusiveArea: validArea(areaText(values)),
     address: validAddress(address),
     // 일부만 입력하면 값이 빈 글자라 badInput으로만 알 수 있다.
     visitAt: !badVisitAt && (visitAt === '' || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(visitAt)),
-    askingPrice: /^\d+$/.test(askingPrice) && Number(askingPrice) >= 1 && Number(askingPrice) <= 9999999,
-    priceSource: priceSource !== '',
-    // 연도가 네 자리를 넘으면 글자 비교가 날짜 순서와 달라지므로 길이를 먼저 본다.
-    checkedOn: checkedOn.length === 10 && checkedOn <= seoulToday(),
   }
-  return Object.fromEntries(FIELDS.filter((field) => !valid[field]).map((field) => [field, MESSAGES[field]]))
+  const invalid = Object.entries(valid).flatMap(([field, ok]) => (ok ? [] : [[field, MESSAGES[field as Field]]]))
+  return { ...Object.fromEntries(invalid), ...validatePrice(values) }
 }
 
 // 수정 모드에서 저장된 값. 호가 셋은 수정하지 않아 비워 둔다.
@@ -339,24 +326,11 @@ export function ListingFormPage({
           )}
           {message('exclusiveArea')}
           {!editing && (
-            <>
-              <label htmlFor="askingPrice">호가(만원)</label>
-              <input {...control('askingPrice', 'askingPrice')} type="text" inputMode="numeric" />
-              {message('askingPrice')}
-              <label htmlFor="priceSource">호가 출처</label>
-              <select {...control('priceSource', 'priceSource')} className="select">
-                <option value="" />
-                {SOURCES.map((source) => (
-                  <option key={source} value={source}>
-                    {source === '중개사무소' ? '중개사무소(방문이나 전화)' : source}
-                  </option>
-                ))}
-              </select>
-              {message('priceSource')}
-              <label htmlFor="checkedOn">호가 확인 날짜</label>
-              <input {...control('checkedOn', 'checkedOn')} type="date" />
-              {message('checkedOn')}
-            </>
+            <AskingPriceFields
+              values={values}
+              errors={errors}
+              onChange={(field, value) => setValues((previous) => previous && { ...previous, [field]: value })}
+            />
           )}
           <label htmlFor="address">주소</label>
           <input
