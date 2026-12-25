@@ -14,6 +14,7 @@
  * 2초 이동은 진짜 타이머로 기다린다.
  * 005 B6(매물 상세 몫, 005 FR-014, research R8): 위치 요청(`GET .../location`)의 401과 403은 4번과 같고, 404와 409는 화면을 옮기지 않고
  * 지도 자리에 안내만 보인다.
+ * 005 B6(등록 화면 몫): 입력한 주소의 위치 요청(`POST .../listings/location`)은 앞 주소의 늦은 응답을 버리고, 401과 403은 4번과 같다.
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,15 +49,20 @@ import {
   EDIT,
   EDIT_PAGE,
   editReady,
+  field,
+  fill,
   ID,
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  LOCATE_PATH,
   LOCATION_PATH,
   MAP_ALT,
   MAP_FAILED,
+  MAP_NOT_FOUND,
   mapCells,
   mapFound,
+  mapResult,
   MODIFIED,
   NAME,
   notFound,
@@ -113,13 +119,15 @@ const listingModified: Reply = {
 }
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
-type Target = 'read' | 'update' | 'status' | 'delete' | 'location'
+type Target = 'read' | 'update' | 'status' | 'delete' | 'location' | 'create' | 'locate'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
   status: ['PUT', STATUS_PATH],
   delete: ['DELETE', LISTING_PATH],
   location: ['GET', LOCATION_PATH],
+  create: ['POST', '/api/v1/household/listings'],
+  locate: ['POST', LOCATE_PATH],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -150,10 +158,10 @@ type State = { session: boolean; household: Reply; interest: boolean }
 
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
- * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회가 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204다.
- * 위치 요청은 mockApi의 기본 응답이다.
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204다.
+ * 두 위치 요청은 mockApi의 기본 응답이다.
  */
-function server(routes: Partial<Record<Target, (s: State) => Outcome>> = {}) {
+function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outcome>> = {}) {
   const state: State = { session: true, household: members, interest: true }
   const handler = (call: ApiCall): Outcome => {
     if (is(call, 'POST', '/api/v1/logout')) {
@@ -166,10 +174,11 @@ function server(routes: Partial<Record<Target, (s: State) => Outcome>> = {}) {
     if (state.household === noHousehold) return noHousehold
     const target = (Object.keys(REQUESTS) as Target[]).find((t) => is(call, ...REQUESTS[t]))
     const route = target && routes[target]
-    const routed = route ? route(state) : undefined
+    const routed = route ? route(state, call) : undefined
     if (routed !== undefined) return routed
     if (target === 'read') return listingOf(ID)
-    if (target && target !== 'location') return noContent
+    if (target === 'create') return { ...listingOf(ID), status: 201 }
+    if (target && target !== 'location' && target !== 'locate') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
       return {
@@ -591,5 +600,103 @@ describe('위치 요청의 응답(005/FR-014, 005/US1-9, 005 research R8)', () =
     await screen.findByText(MAP_FAILED)
     await settle()
     expectOnlyMapFailed()
+  })
+})
+
+describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005/US2-9)', () => {
+  const locate: Case = { label: '입력한 주소의 위치', target: 'locate', page: `${PAGE}/listings/new` }
+  const NEXT = '예시로 12'
+  const addressOf = (call: ApiCall) => (JSON.parse(call.body ?? '') as { address: string }).address
+  const located = () => callsTo('locate').map(addressOf)
+  const matched = (address: string) => `찾은 주소: 가상시 가상구 ${address}`
+
+  /** 보낸 주소의 지도로 답하는 서버로 등록 화면을 열고, 단지 주소의 위치 응답을 붙잡는다. */
+  async function openHoldingFirst() {
+    api = mockApi(server({ locate: (_, call) => mapFound(addressOf(call)) }).handler)
+    const hold = await reach(locate)
+    expect(located()).toEqual([listingBody.address])
+    return hold
+  }
+
+  /** 그림 칸과 글 칸이 있고 둘 다 비어 있다. */
+  const expectEmptyMap = () => expect(mapCells().map((cell) => cell.childNodes.length)).toEqual([0, 0])
+
+  it('005/FR-014, 005/US2-6: 새 주소를 입력하는 동안 온 앞 주소의 응답은 지도와 안내를 보이지 않고, 벗어나면 새 주소의 지도가 보인다', async () => {
+    const first = await openHoldingFirst()
+    fill('주소', NEXT)
+    act(() => first.release())
+    await settle()
+    expectEmptyMap()
+    expect(located()).toHaveLength(1)
+
+    const next = holdNext('POST', LOCATE_PATH)
+    fireEvent.blur(field('주소'))
+    await waitFor(() => expect(next.held).toBe(true))
+    await settle()
+    expectEmptyMap()
+
+    act(() => next.release())
+    await screen.findByText(matched(NEXT))
+    screen.getByRole('img', { name: MAP_ALT })
+    expect(located()).toEqual([listingBody.address, NEXT])
+  })
+
+  it('005/FR-014, 005/US2-6: 앞 주소의 응답이 새 주소의 응답보다 늦게 와도 새 주소의 지도가 남는다', async () => {
+    const first = await openHoldingFirst()
+    fill('주소', NEXT)
+    fireEvent.blur(field('주소'))
+    await screen.findByText(matched(NEXT))
+
+    act(() => first.release())
+    await settle()
+    screen.getByText(matched(NEXT))
+    screen.getByRole('img', { name: MAP_ALT })
+    expect(bodyText()).not.toContain(matched(listingBody.address))
+    expect(located()).toEqual([listingBody.address, NEXT])
+  })
+
+  it('005/FR-014, 005/US2-9: 입력한 주소의 위치 요청의 401이면 로그인 화면이다', async () => {
+    api = mockApi(server({ locate: () => unauthenticated }).handler)
+    const hold = await reach(locate)
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  })
+
+  it('005/FR-014: 로그아웃 뒤 늦게 온 입력한 주소의 위치 요청의 403 NO_HOUSEHOLD는 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', async () => {
+    api = mockApi(server({ locate: () => noHousehold }).handler)
+    const hold = await reach(locate)
+    await leaveToHome()
+    press(LOGOUT)
+    await screen.findByRole('link', { name: LOGIN })
+    await settle()
+    const reads = householdReads(api).length
+
+    act(() => hold.release())
+    await expectOnlyLoginScreen()
+    expect(householdReads(api)).toHaveLength(reads)
+  })
+
+  it('005/FR-014: 매물을 저장해 등록 화면을 떠난 뒤 온 위치 응답은 매물 상세를 바꾸지 않는다', async () => {
+    api = mockApi(
+      server({ locate: () => mapResult('NOT_FOUND'), location: () => mapFound(listingBody.address) }).handler,
+    )
+    const hold = await reach(locate)
+    fill('동', '101동')
+    fill('호가(만원)', '92000')
+    fill('호가 출처', '네이버 부동산')
+    press('매물 등록')
+    await detailReady('검토 중')
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+    await screen.findByText(matched(listingBody.address))
+    const shown = document.body.innerHTML
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+    expect(document.body.innerHTML).toBe(shown)
+    expect(bodyText()).not.toContain(MAP_NOT_FOUND)
+    expect(api.calls.slice(at)).toEqual([])
   })
 })

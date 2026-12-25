@@ -1,6 +1,7 @@
 /**
  * T021 US1 매물 상세의 지도(005 spec US1-1, US1-3~US1-6, FR-003, FR-005, FR-007, research R1, R8).
- * 위치 요청의 401, 403, 404, 409와 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
+ * T030 US2 매물 등록 화면과 수정 모드의 지도(005 spec US2-1~US2-5, US2-7, US2-10, FR-002, FR-006, FR-016, research R8).
+ * 위치 요청의 401, 403, 404, 409와 앞 주소의 늦은 응답, 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
  * jsdom은 이미지를 불러오지 않으므로 이미지는 요소와 주소만 본다.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -16,11 +17,14 @@ import {
   EDIT,
   EDIT_PAGE,
   editReady,
+  field,
+  fill,
   ID,
   LISTING_ID,
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  LOCATE_PATH,
   LOCATION_PATH,
   MAP_ALT,
   MAP_NOT_FOUND,
@@ -28,12 +32,20 @@ import {
   mapCells,
   mapFound,
   mapResult,
+  MODIFIED,
   openAt,
+  PAGE,
+  RELOAD,
+  SAVE,
   STATUS_PATH,
   statusSelect,
 } from './listing-page'
 
 const MATCHED_LINE = `찾은 주소: 가상시 가상구 ${ADDRESS}`
+const NEW_PAGE = `${PAGE}/listings/new`
+const CREATE_PATH = '/api/v1/household/listings'
+const SUBMIT = '매물 등록'
+const ADDRESS_MESSAGE = '주소는 1자 이상 100자 이하로 입력해 주세요.'
 
 let api: ReturnType<typeof mockApi>
 
@@ -50,12 +62,28 @@ afterEach(() => {
   expect(api.unmatched).toEqual([])
 })
 
-/** 저장된 매물 하나를 갖는 서버 흉내. 위치는 요청을 받은 순간의 저장된 주소로 답한다. saved를 고치면 다른 구성원이 고친 것이다. */
+const addressOf = (body: string | undefined) => (JSON.parse(body ?? '') as { address: string }).address
+
+/**
+ * 저장된 매물 하나를 갖는 서버 흉내. 저장된 매물의 위치는 요청을 받은 순간의 저장된 주소로, 입력한 주소의 위치는 본문의 주소로 답한다.
+ * 등록과 수정은 저장된 매물을 바꾼다. saved를 고치면 다른 구성원이 고친 것이고, 읽은 version이 다르면 수정은 409 LISTING_MODIFIED다.
+ */
 function server(locate: (address: string) => Reply = mapFound) {
   const saved = { ...listingBody }
   api = mockApi((call) => {
     if (call.method === 'PUT' && call.path === STATUS_PATH) {
       Object.assign(saved, JSON.parse(call.body ?? ''))
+      return noContent
+    }
+    if (call.method === 'POST' && call.path === LOCATE_PATH) return locate(addressOf(call.body))
+    if (call.method === 'POST' && call.path === CREATE_PATH) {
+      saved.address = addressOf(call.body)
+      return { status: 201, body: { ...saved } }
+    }
+    if (call.method === 'PUT' && call.path === LISTING_PATH) {
+      const body = JSON.parse(call.body ?? '') as { version: number }
+      if (body.version !== saved.version) return { status: 409, body: { status: 409, code: 'LISTING_MODIFIED' } }
+      Object.assign(saved, body, { version: saved.version + 1 })
       return noContent
     }
     if (call.method !== 'GET') return undefined
@@ -229,5 +257,295 @@ describe('다시 요청하는 때와 저장하지 않음(005/US1-5, 005/US1-6)',
     await settle()
     const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }])
     for (const value of ['37.5', '127.25', '가상시 가상구']) expect(stored).not.toContain(value)
+  })
+})
+
+const NEXT = '예시로 12'
+const NEXT_LINE = `찾은 주소: 가상시 가상구 ${NEXT}`
+/** 코드 포인트는 하나이고 UTF-16으로는 둘인 글자 */
+const WIDE = '\u{20BB7}'
+
+/** 입력한 주소의 위치 요청이 보낸 주소(보낸 순서) */
+const located = () => callsOf(api, 'POST', LOCATE_PATH).map((call) => addressOf(call.body))
+const blurAddress = () => fireEvent.blur(field('주소'))
+
+/** 주소 말고 비어 있는 필수 값을 채운다. */
+function fillRequired() {
+  fill('동', '101동')
+  fill('호가(만원)', '92000')
+  fill('호가 출처', '네이버 부동산')
+}
+
+/** 저장 요청이 하나이고 그 주소를 보냈으며 매물 상세가 열렸다. */
+async function expectSaved(method: string, path: string, address: string) {
+  await detailReady()
+  expect(window.location.pathname).toBe(LISTING_PAGE)
+  expect(callsOf(api, method, path).map((call) => addressOf(call.body))).toEqual([address])
+}
+
+/** 붙잡은 새 주소의 응답을 기다리는 동안 두 칸이 비고, 풀면 새 주소의 지도가 보인다. */
+async function expectNextMap(hold: ReturnType<typeof holdNext>) {
+  await waitFor(() => expect(hold.held).toBe(true))
+  await settle()
+  expect(cellTexts()).toEqual([[], []])
+  act(() => hold.release())
+  await findMap()
+  expect(cellTexts()).toEqual([[''], [MAP_SOURCE, NEXT_LINE]])
+}
+
+describe('매물 등록 화면의 지도(005/US2-1, 005/US2-2, 005/US2-3, 005/FR-002)', () => {
+  it('005/US2-1, 005/FR-002: 매물 등록 화면을 열면 주소 입력란 아래에 단지 주소의 지도와 출처, 찾은 주소가 보이고 위치 요청은 한 번이다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    await settle()
+    expect(field('주소').value).toBe(ADDRESS)
+    expect(field('주소').nextElementSibling).toBe(document.querySelector('.map'))
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+    expect(located()).toEqual([ADDRESS])
+  })
+
+  it('005/US2-2, 005/FR-002: 첫 글자를 바꾸면 곧바로 지도가 사라지고 입력하는 동안 요청이 없으며, 벗어나면 앞뒤 공백을 뺀 새 주소로 한 번 요청한다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+
+    fill('주소', '예')
+    expect(cellTexts()).toEqual([[], []])
+    fill('주소', ` ${NEXT} `)
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+
+    const hold = holdNext('POST', LOCATE_PATH)
+    blurAddress()
+    await expectNextMap(hold)
+    await settle()
+    expect(located()).toEqual([ADDRESS, NEXT])
+  })
+
+  it('005/US2-2, 005/FR-002: 못 찾음 안내가 보일 때 첫 글자를 바꾸면 곧바로 안내가 사라지고 요청이 없다', async () => {
+    server(() => mapResult('NOT_FOUND'))
+    openAt(NEW_PAGE)
+    await screen.findByText(MAP_NOT_FOUND)
+
+    fill('주소', '예')
+    expect(cellTexts()).toEqual([[], []])
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+  })
+
+  it('005/US2-2, 005/FR-002: 주소를 바꾸지 않고 벗어나면 다시 요청하지 않고 지도가 그대로 보인다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    const { src } = await findMap()
+
+    blurAddress()
+    await settle()
+    expect(located()).toEqual([ADDRESS])
+    expect((await findMap()).src).toBe(src)
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+  })
+
+  it('005/US2-2, 005/FR-002: 다른 주소로 바꿔 벗어난 뒤 원래 주소로 되돌려 벗어나면 원래 주소를 다시 요청해 지도가 보인다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    fill('주소', NEXT)
+    blurAddress()
+    await screen.findByText(NEXT_LINE)
+
+    fill('주소', ADDRESS)
+    blurAddress()
+    await screen.findByText(MATCHED_LINE)
+    await settle()
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+    expect(located()).toEqual([ADDRESS, NEXT, ADDRESS])
+  })
+
+  it('005/US2-2, 005/FR-002: 글자를 바꿨다가 벗어나지 않고 되돌린 뒤 벗어나면 원래 주소를 한 번 다시 요청해 지도가 보인다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    fill('주소', `${ADDRESS}5`)
+    fill('주소', ADDRESS)
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+
+    blurAddress()
+    await findMap()
+    await settle()
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+    expect(located()).toEqual([ADDRESS, ADDRESS])
+  })
+
+  it('005/US2-3, 005/FR-002: 빈 주소와 공백뿐인 주소는 벗어나도 요청 없이 지도 자리가 비고, 저장을 누르면 주소 입력 안내가 보인다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    for (const empty of ['   ', '']) {
+      fill('주소', empty)
+      blurAddress()
+      await settle()
+      expect(cellTexts()).toEqual([[], []])
+    }
+
+    press(SUBMIT)
+    await screen.findByText(ADDRESS_MESSAGE)
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+    expect(callsOf(api, 'POST', CREATE_PATH)).toEqual([])
+  })
+
+  it('005/US2-3, 005/FR-002: 101자 주소는 벗어나도 요청 없이 지도 자리가 비고 저장을 누르면 주소 입력 안내가 보이며, 100자 주소는 요청한다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    fill('주소', WIDE.repeat(101))
+    blurAddress()
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    press(SUBMIT)
+    await screen.findByText(ADDRESS_MESSAGE)
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+    expect(callsOf(api, 'POST', CREATE_PATH)).toEqual([])
+
+    fill('주소', WIDE.repeat(100))
+    blurAddress()
+    await findMap()
+    expect(located()).toEqual([ADDRESS, WIDE.repeat(100)])
+  })
+})
+
+describe('위치와 관계없는 저장(005/US2-4, 005/US2-5, 005/US2-10, 005/FR-006, 005/SC-002)', () => {
+  const unknownNext = (address: string) => (address === NEXT ? mapResult('NOT_FOUND') : mapFound(address))
+
+  it('005/US2-4, 005/FR-006, 005/SC-002: 못 찾음 안내가 보여도 매물 등록은 입력한 주소로 저장되어 매물 상세가 열린다', async () => {
+    server(unknownNext)
+    openAt(NEW_PAGE)
+    await findMap()
+    fillRequired()
+    fill('주소', NEXT)
+    blurAddress()
+    await screen.findByText(MAP_NOT_FOUND)
+    expect(cellTexts()).toEqual([[MAP_NOT_FOUND], []])
+
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, NEXT)
+    screen.getByText(NEXT)
+  })
+
+  it('005/US2-4, 005/FR-006, 005/SC-002: 못 찾음 안내가 보여도 매물 수정은 입력한 주소로 저장되어 매물 상세가 열린다', async () => {
+    server(unknownNext)
+    openAt(EDIT_PAGE)
+    await findMap()
+    fill('주소', NEXT)
+    blurAddress()
+    await screen.findByText(MAP_NOT_FOUND)
+
+    press(SAVE)
+    await expectSaved('PUT', LISTING_PATH, NEXT)
+    screen.getByText(NEXT)
+  })
+
+  it('005/US2-5, 005/FR-006, 005/SC-002: 위치 응답이 오지 않아도 매물 등록이 저장되어 매물 상세가 열린다', async () => {
+    server()
+    const hold = holdNext('POST', LOCATE_PATH)
+    openAt(NEW_PAGE)
+    await waitFor(() => expect(hold.held).toBe(true))
+    fillRequired()
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, ADDRESS)
+  })
+
+  it('005/US2-5, 005/FR-006, 005/SC-002: 위치 응답이 오지 않아도 매물 수정이 저장되어 매물 상세가 열린다', async () => {
+    server()
+    const hold = holdNext('POST', LOCATE_PATH)
+    openAt(EDIT_PAGE)
+    await waitFor(() => expect(hold.held).toBe(true))
+    press(SAVE)
+    await expectSaved('PUT', LISTING_PATH, ADDRESS)
+  })
+
+  it('005/US2-10, 005/FR-016: 등록 화면에서 주소를 바꾸고 벗어나면서 저장을 누르면 새 주소의 저장 요청이 한 번 나간다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    fillRequired()
+    fill('주소', NEXT)
+    blurAddress()
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, NEXT)
+    expect(located()).toEqual([ADDRESS, NEXT])
+  })
+
+  it('005/US2-10, 005/FR-016: 수정 모드에서 주소를 바꾸고 벗어나면서 저장을 누르면 새 주소의 저장 요청이 한 번 나간다', async () => {
+    server()
+    openAt(EDIT_PAGE)
+    await findMap()
+    fill('주소', NEXT)
+    blurAddress()
+    press(SAVE)
+    await expectSaved('PUT', LISTING_PATH, NEXT)
+    expect(located()).toEqual([ADDRESS, NEXT])
+  })
+
+  it('005/FR-016: 그림 칸과 글 칸은 비어 있을 때, 지도, 안내에서 모두 있다', async () => {
+    server(unknownNext)
+    const hold = holdNext('POST', LOCATE_PATH)
+    openAt(NEW_PAGE)
+    await waitFor(() => expect(hold.held).toBe(true))
+    expect(cellTexts()).toEqual([[], []])
+
+    act(() => hold.release())
+    await findMap()
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+
+    fill('주소', NEXT)
+    blurAddress()
+    await screen.findByText(MAP_NOT_FOUND)
+    expect(cellTexts()).toEqual([[MAP_NOT_FOUND], []])
+  })
+})
+
+describe('수정 모드의 지도(005/US2-7)', () => {
+  it('005/US2-7: 수정 모드를 열면 단지 주소가 아니라 저장된 주소로 한 번 요청해 지도가 보이고, 주소를 바꿔 벗어나면 새 주소의 지도가 보인다', async () => {
+    const saved = server()
+    saved.address = '예시동 567-8'
+    openAt(EDIT_PAGE)
+    await findMap()
+    await settle()
+    expect(field('주소').nextElementSibling).toBe(document.querySelector('.map'))
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, '찾은 주소: 가상시 가상구 예시동 567-8']])
+    expect(located()).toEqual(['예시동 567-8'])
+
+    fill('주소', NEXT)
+    expect(cellTexts()).toEqual([[], []])
+    const hold = holdNext('POST', LOCATE_PATH)
+    blurAddress()
+    await expectNextMap(hold)
+    expect(located()).toEqual(['예시동 567-8', NEXT])
+  })
+
+  it('005/US2-7: 동시 수정 충돌 뒤 다시 불러오면 새로 채워진 주소로 요청해 그 지도가 보인다', async () => {
+    const saved = server()
+    openAt(EDIT_PAGE)
+    await findMap()
+    Object.assign(saved, { address: NEXT, version: saved.version + 1 })
+    press(SAVE)
+    await screen.findByText(MODIFIED)
+    await settle()
+    expect(located()).toEqual([ADDRESS])
+
+    const hold = holdNext('POST', LOCATE_PATH)
+    press(RELOAD)
+    await expectNextMap(hold)
+    expect(field('주소').value).toBe(NEXT)
+    expect(located()).toEqual([ADDRESS, NEXT])
   })
 })
