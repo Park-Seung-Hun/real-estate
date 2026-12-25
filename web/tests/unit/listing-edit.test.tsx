@@ -36,9 +36,11 @@ import {
   field,
   fill,
   ID,
+  invalidAt,
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  MESSAGES,
   MODIFIED,
   NAME,
   notFound,
@@ -46,6 +48,7 @@ import {
   PAGE,
   PRICE_LINE,
   RELOAD,
+  RETRY,
   SAVE,
   SAVE_FAILED,
   STATUS_PATH,
@@ -55,9 +58,6 @@ import {
 
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
-const RETRY = '잠시 후 다시 시도해 주세요.'
-const DONG_MESSAGE = '동은 1자 이상 20자 이하로 입력해 주세요.'
-const AREA_MESSAGE = '전용면적은 1.00부터 999.99까지 입력해 주세요.'
 
 
 const initial = {
@@ -75,10 +75,6 @@ const unchanged = {
   version: 3,
 }
 const listingModified: Reply = { status: 409, body: { status: 409, code: 'LISTING_MODIFIED' } }
-const invalidAt = (pointer: string): Reply => ({
-  status: 400,
-  body: { status: 400, code: 'VALIDATION_FAILED', errors: [{ pointer, detail: '서버가 보낸 다른 설명입니다.' }] },
-})
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
 
@@ -374,8 +370,8 @@ describe('수정 저장(004/US4-4, 004/FR-018)', () => {
     fill('전용면적', 'custom')
     fill(CUSTOM, '1000')
     press(SAVE)
-    await screen.findByText(DONG_MESSAGE)
-    screen.getByText(AREA_MESSAGE)
+    await screen.findByText(MESSAGES.dong)
+    screen.getByText(MESSAGES.exclusiveArea)
     await settle()
     expect(puts()).toEqual([])
     expect([field('동').value, field(CUSTOM).value]).toEqual([' ', '1000'])
@@ -383,7 +379,7 @@ describe('수정 저장(004/US4-4, 004/FR-018)', () => {
 
   it.each([
     // 수정 화면은 등록 화면과 같은 폼이다. 400 #과 네트워크 오류의 문구는 listing-form.test.tsx가 본다
-    { label: '400 #/dong', reply: invalidAt('#/dong') as Outcome, message: DONG_MESSAGE },
+    { label: '400 #/dong', reply: invalidAt('#/dong') as Outcome, message: MESSAGES.dong },
     { label: '400 #/version', reply: invalidAt('#/version') as Outcome, message: RETRY },
     { label: '500', reply: serverError as Outcome, message: SAVE_FAILED },
   ])('004/FR-014: 저장이 $label 이면 해당 문구가 보이고 입력한 값이 남는다', async ({ reply, message }) => {
@@ -395,7 +391,7 @@ describe('수정 저장(004/US4-4, 004/FR-018)', () => {
     await settle()
     expect(field('호').value).toBe('502호')
     expect(window.location.pathname).toBe(EDIT_PAGE)
-    for (const other of [DONG_MESSAGE, RETRY, SAVE_FAILED, MODIFIED].filter((m) => m !== message)) {
+    for (const other of [MESSAGES.dong, RETRY, SAVE_FAILED, MODIFIED].filter((m) => m !== message)) {
       expect(screen.queryByText(other)).toBeNull()
     }
     expect(button(SAVE).disabled).toBe(false)

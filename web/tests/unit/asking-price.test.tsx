@@ -35,6 +35,7 @@ import {
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  NOW,
   openAt,
   openPriceSheet,
   PRICE_LINE,
@@ -45,15 +46,12 @@ import {
   SAVE_FAILED,
   SERVER_DETAIL,
   submitPrice,
+  TODAY,
+  TOMORROW,
 } from './listing-page'
 
 const CANCEL = '취소'
 const SOURCE = '네이버 부동산'
-
-/** UTC로는 12월 1일, 한국은 12월 2일 */
-const NOW = '2026-12-01T15:30:00Z'
-const TODAY = '2026-12-02'
-const TOMORROW = '2026-12-03'
 
 /** 처음부터 있는 호가(PRICE_LINE)의 이력 줄 */
 const FIRST_ROW = ['2026-12-01 92,000', SOURCE]
@@ -253,30 +251,18 @@ describe('호가 추가(006/US1-1, 006/FR-005)', () => {
 })
 
 describe('시트의 처음 값과 취소(006/US1-3, 006/FR-002)', () => {
-  it('006/US1-3, 006/FR-002: 시트를 열면 금액과 출처가 비어 있고 날짜는 한국 시간 오늘이며, 취소를 누르면 요청 없이 닫힌다', async () => {
+  it('006/US1-3, 006/FR-002: 시트를 열면 금액과 출처가 비어 있고 날짜는 한국 시간 오늘이며, 값을 넣고 취소한 뒤 다시 열어도 처음 값이고 요청이 없다', async () => {
     server()
     await openDetail()
     const before = api.calls.length
     await openPriceSheet()
     expect(sheetValues()).toEqual(['', '', TODAY])
-
-    fireEvent.click(sheetButton(CANCEL))
-    await settle()
-    expectSheetClosed()
-    expect(api.calls.slice(before)).toEqual([])
-    expectPrices(PRICE_LINE, [FIRST_ROW])
-  })
-
-  it('006/US1-3, 006/FR-002: 값을 넣고 취소한 뒤 다시 열면 처음 값이고 요청이 없다', async () => {
-    server()
-    await openDetail()
-    const before = api.calls.length
-    await openPriceSheet()
     fillPrice()
     fill('호가 확인 날짜', '2026-11-20')
     expect(sheetValues()).toEqual(['95000', SOURCE, '2026-11-20'])
     fireEvent.click(sheetButton(CANCEL))
     expectSheetClosed()
+    expectPrices(PRICE_LINE, [FIRST_ROW])
 
     await openPriceSheet()
     await settle()
@@ -284,7 +270,7 @@ describe('시트의 처음 값과 취소(006/US1-3, 006/FR-002)', () => {
     expect(api.calls.slice(before)).toEqual([])
   })
 
-  it('006/FR-002, 006/FR-018: 저장 실패 문구가 보인 뒤 취소하고 다시 열면 문구가 없고 처음 값이다', async () => {
+  it('006/US1-12, 006/FR-002, 006/FR-018: 저장 실패 문구가 보인 뒤 취소하고 다시 열면 문구가 없고 처음 값이다', async () => {
     const next = server()
     next.post.push(serverError)
     await openDetail()
@@ -351,12 +337,6 @@ describe('저장 실패(006/US1-12, 006/FR-018)', () => {
     expect(bodyText()).not.toContain(SAVE_FAILED)
     expect(sentBodies()).toStrictEqual([ADDED_BODY, ADDED_BODY])
   }
-
-  it('006/US1-12, 006/FR-018: 서버 오류면 저장 실패 문구가 보이고 값이 남으며 다시 저장할 수 있다', async () => {
-    await submitAndExpectKept(serverError, SAVE_FAILED)
-    expectMessages([])
-    await expectSavedAgain()
-  })
 
   it('006/US1-12, 006/FR-018: 네트워크가 끊기면 저장 실패 문구가 보이고 값이 남으며 다시 저장할 수 있다', async () => {
     await submitAndExpectKept(networkError, SAVE_FAILED)
@@ -476,25 +456,16 @@ describe('현재 호가와 최근 실거래(006/US2, 006/FR-008~FR-011)', () => 
     expect(byDocument).toEqual(inOrder)
   })
 
-  it('006/US2-3, 006/FR-008, 006/FR-010: 계약일이 늦은 거래가 먼저 보이고, 실거래 금액이 현재 호가보다 높으면 차이에 빼기 기호가 붙고 같으면 0이다', async () => {
+  it('006/US2-3, 006/US2-8, 006/FR-008, 006/FR-010: 계약일이 늦은 거래가 먼저 보이고, 실거래 금액이 현재 호가보다 높으면 차이에 빼기 기호가 붙고 같으면 0이며, 건수가 2인 거래에만 금액 뒤에 (2건)이 붙는다', async () => {
     // 늦은 계약이 금액과 층은 낮고 번호는 커서, 금액이나 층의 내림차순, 번호의 오름차순으로 다시 정렬하면 순서가 달라진다
     server(undefined, [
-      { ...SEPTEMBER, tradeId: 32, floor: 7, amount: 92000 },
+      { ...SEPTEMBER, tradeId: 32, floor: 7, amount: 92000, sameKeyCount: 2 },
       { ...AUGUST, tradeId: 31, floor: 12, amount: 93500 },
     ])
     await openDetail()
     expectTrades([
-      ['2026-09-12', '7층', '92,000', '0'],
+      ['2026-09-12', '7층', '92,000 (2건)', '0'],
       ['2026-08-03', '12층', '93,500', '-1,500'],
-    ])
-  })
-
-  it('006/US2-8, 006/FR-008: 건수가 2인 거래에만 금액 뒤에 (2건)이 붙고 건수가 1인 거래에는 붙지 않는다', async () => {
-    server(undefined, [{ ...SEPTEMBER, sameKeyCount: 2 }, AUGUST])
-    await openDetail()
-    expectTrades([
-      ['2026-09-12', '12층', '92,000 (2건)', '0'],
-      ['2026-08-03', '7층', '90,500', '1,500'],
     ])
   })
 

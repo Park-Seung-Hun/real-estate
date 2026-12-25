@@ -38,12 +38,16 @@ import {
   invalidAt,
   MESSAGES,
   NAME,
+  NOW,
   openAt,
   PAGE,
   PRICE_LINE,
   priceHistory,
+  RETRY,
   SAVE_FAILED,
   SERVER_DETAIL,
+  TODAY,
+  TOMORROW,
 } from './listing-page'
 
 const SUBMIT = '매물 등록'
@@ -51,7 +55,6 @@ const BACK = '<'
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
 const LOGIN = 'Google 계정으로 로그인'
-const RETRY = '잠시 후 다시 시도해 주세요.'
 const NO_VISIT = '방문 일시 없음'
 const NO_LISTINGS = '등록한 매물이 없습니다.'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
@@ -64,11 +67,6 @@ const NEW_LISTING_PAGE = `${PAGE}/listings/${NEW_ID}`
 const DETAIL_PATH = `/api/v1/complexes/${ID}`
 const TRADES_PATH = `/api/v1/complexes/${ID}/trades`
 const POST_PATH = '/api/v1/household/listings'
-
-/** UTC로는 12월 1일, 한국은 12월 2일 */
-const NOW = '2026-12-01T15:30:00Z'
-const TODAY = '2026-12-02'
-const TOMORROW = '2026-12-03'
 
 type Listing = {
   listingId: number

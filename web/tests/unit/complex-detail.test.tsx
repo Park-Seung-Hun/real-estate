@@ -545,8 +545,8 @@ describe('실거래 추이(006/US3)', () => {
   })
 
   /** 첫 면적의 추이만 500이다. 안내는 추이 자리에만 있고 거래 목록은 그대로다. */
-  async function openWithFailedTrend(interest: boolean) {
-    server({ interest, trend: (area) => (area === '59.9' ? serverError : trendOf(deal('2025-02-11', 92000))) })
+  async function openWithFailedTrend() {
+    server({ interest: true, trend: (area) => (area === '59.9' ? serverError : trendOf(deal('2025-02-11', 92000))) })
     await openDetail()
     await within(trendBox()).findByText(RETRY)
     expect(screen.getAllByText(RETRY)).toHaveLength(1)
@@ -570,20 +570,15 @@ describe('실거래 추이(006/US3)', () => {
     await findTrend(trendLabel('84.97', 1, '92,000', '92,000'))
   }
 
-  it('006/US3-7, 006/FR-014: 관심 단지에서 추이만 500이면 추이 자리에만 안내가 보이고 거래와 매물 목록, 빼기가 되며, 다른 면적을 고르면 안내가 사라진다', async () => {
-    await openWithFailedTrend(true)
+  it('006/US3-7, 006/FR-014: 관심 단지에서 추이만 500이면 추이 자리에만 안내가 보이고 거래와 매물 목록이 그대로이며, 빼기와 임장 후보로 추가가 되고, 다른 면적을 고르면 안내가 사라진다', async () => {
+    await openWithFailedTrend()
     expectInterestView()
     press(REMOVE)
     await screen.findByRole('button', { name: ADD })
     await settle()
     expectNotInterestView()
     expect(shownRows()).toEqual(rowsOf(1, 20))
-    await expectNoticeGoneOnNextArea()
-  })
-
-  it('006/US3-7, 006/FR-014: 관심 단지가 아닌 단지에서 추이만 500이면 추이 자리에만 안내가 보이고 거래 목록과 임장 후보로 추가가 되며, 다른 면적을 고르면 안내가 사라진다', async () => {
-    await openWithFailedTrend(false)
-    expectNotInterestView()
+    within(trendBox()).getByText(RETRY)
     press(ADD)
     await screen.findByRole('button', { name: REMOVE })
     await settle()

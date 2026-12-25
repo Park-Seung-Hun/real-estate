@@ -19,6 +19,11 @@ export const RETRY = '잠시 후 다시 시도해 주세요.'
 export const ADD_PRICE = '호가 추가'
 export const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
 
+/** UTC로는 12월 1일, 한국은 12월 2일 */
+export const NOW = '2026-12-01T15:30:00Z'
+export const TODAY = '2026-12-02'
+export const TOMORROW = '2026-12-03'
+
 /** 입력란마다 화면이 가진 문구 */
 export const MESSAGES = {
   dong: '동은 1자 이상 20자 이하로 입력해 주세요.',
@@ -32,7 +37,7 @@ export const MESSAGES = {
 }
 export type Field = keyof typeof MESSAGES
 export const FIELDS = Object.keys(MESSAGES) as Field[]
-export const LABELS: Record<Field, string> = {
+const LABELS: Record<Field, string> = {
   dong: '동',
   ho: '호',
   exclusiveArea: '전용면적',

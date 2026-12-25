@@ -76,6 +76,7 @@ import {
   PRICE_LINE,
   PRICES_PATH,
   RELOAD,
+  RETRY,
   SAVE,
   SAVE_FAILED,
   STATUS_PATH,
@@ -90,7 +91,6 @@ const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const CREATE = '가구 만들기'
 const HOME = '관심 단지'
 const TRADES = '최근 실거래'
-const RETRY = '잠시 후 다시 시도해 주세요.'
 const HOUSEHOLD_PATH = '/api/v1/household'
 const LIST_PATH = '/api/v1/household/interest-complexes'
 
