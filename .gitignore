@@ -29,3 +29,6 @@ web/playwright-report/
 
 # SpecKit 확장 카탈로그 캐시
 .specify/extensions/.cache/
+
+# Vitest 실행 산출물
+web/.vitest/
