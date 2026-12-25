@@ -1,9 +1,13 @@
 package estate.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import jakarta.servlet.http.Cookie;
 
@@ -60,6 +64,27 @@ public class VisitPhotos {
     public List<Photo> rows(long visitLogId) {
         return jdbc.sql("select id, storage_key from visit_photo where visit_log_id = :id order by id").param("id", visitLogId)
                 .query((rs, n) -> new Photo(rs.getLong("id"), rs.getString("storage_key"))).list();
+    }
+
+    /** 사진 행의 번호와 저장소의 파일 키가 넘긴 사진들과 정확히 같음을 확인하고 행 전체를 번호 오름차순으로 준다. */
+    public List<Map<String, Object>> expectExactly(List<Photo> photos) {
+        List<Map<String, Object>> rows = allRows();
+        assertThat(rows).as("삭제 전의 사진 행").extracting(row -> row.get("id"))
+                .containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::id).toList());
+        assertThat(store.keys()).as("삭제 전의 파일").containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::key).toList());
+        return rows;
+    }
+
+    /** 남을 사진의 행은 {@code before}의 값까지 그대로이고 그 행뿐이며, 파일도 남을 사진의 것뿐이다. */
+    public void expectOnly(List<Map<String, Object>> before, List<Photo> kept) {
+        Set<Long> ids = kept.stream().map(Photo::id).collect(Collectors.toSet());
+        assertThat(allRows()).as("남을 사진의 행만 그대로 있다")
+                .isEqualTo(before.stream().filter(row -> ids.contains(row.get("id"))).toList()).hasSize(kept.size());
+        assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
+    }
+
+    private List<Map<String, Object>> allRows() {
+        return jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows();
     }
 
     /** 이 데이터베이스의 fingerprint. 운영 코드가 잘못 이어 붙인 값을 놓치지 않게 {@code PhotoBucketPair}를 부르지 않고 직접 조회한다. */

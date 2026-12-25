@@ -253,18 +253,11 @@ class HouseholdDeletionCascadeSecurityTest {
         long logB = visitLog(listingB, world.ownerB().userId());
         List<Photo> photosB = List.of(photos.insert(logB), photos.insert(logB));
 
-        Snapshot before = snapshot();
-        assertThat(before.visitPhotos()).as("두 가구의 사진 행이 있었다").extracting(row -> row.get("id"))
-                .containsExactlyElementsOf(Stream.concat(photosA.stream(), photosB.stream()).map(Photo::id).toList());
-        assertThat(store.keys()).as("두 가구의 파일이 있었다")
-                .containsExactlyInAnyOrderElementsOf(Stream.concat(photosA.stream(), photosB.stream()).map(Photo::key).toList());
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(photosA.stream(), photosB.stream()).toList());
 
         deleteHousehold(world.ownerA()).andExpect(status().isNoContent());
 
-        assertThat(snapshot().visitPhotos()).as("가구 B의 사진 행만 그대로 남는다")
-                .isEqualTo(rowsOf(before.visitPhotos(), "visit_log_id", logB)).hasSize(2);
-        assertThat(store.keys()).as("가구 B의 파일만 남는다")
-                .containsExactlyInAnyOrderElementsOf(photosB.stream().map(Photo::key).toList());
+        photos.expectOnly(before, photosB);
     }
 
     /** 체크 결과 하나가 있는 기록을 SQL로 넣는다. authorId가 null이면 작성자가 비워진 기록이다. */
@@ -359,7 +352,7 @@ class HouseholdDeletionCascadeSecurityTest {
     private record Snapshot(List<Map<String, Object>> users, List<Map<String, Object>> sessions, List<Map<String, Object>> invitations,
                             List<Map<String, Object>> households, List<Map<String, Object>> members,
                             List<Map<String, Object>> checklistItems, List<Map<String, Object>> visitLogs,
-                            List<Map<String, Object>> visitLogChecks, List<Map<String, Object>> visitPhotos) {
+                            List<Map<String, Object>> visitLogChecks) {
     }
 
     private void assertOnlyMembershipDeleted(Snapshot before, Person target) {
@@ -398,7 +391,6 @@ class HouseholdDeletionCascadeSecurityTest {
                         select id, listing_id, author_id, visited_on, score, memo, created_at, updated_at
                         from visit_log order by id""").query().listOfRows(),
                 jdbc.sql("select visit_log_id, item_label, sort_order, checked from visit_log_check order by visit_log_id, sort_order")
-                        .query().listOfRows(),
-                jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows());
+                        .query().listOfRows());
     }
 }

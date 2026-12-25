@@ -14,8 +14,6 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -283,12 +281,12 @@ class DeleteCascadeSecurityTest {
                 photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
                 photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
                 photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
-        List<Map<String, Object>> before = expectPhotos(removed, kept);
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(removed.stream(), kept.stream()).toList());
 
         assertThat(mvc.perform(VisitLogs.deleteRequest(String.valueOf(target)).cookie(w.memberA().cookie())).andReturn()
                 .getResponse().getStatus()).as("기록 삭제").isEqualTo(204);
 
-        expectOnlyKept(before, kept);
+        photos.expectOnly(before, kept);
     }
 
     @Test
@@ -304,11 +302,11 @@ class DeleteCascadeSecurityTest {
         List<Photo> kept = List.of(
                 photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
                 photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
-        List<Map<String, Object>> before = expectPhotos(removed, kept);
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(removed.stream(), kept.stream()).toList());
 
         assertThat(deleteListing(w.memberA(), target).getResponse().getStatus()).as("매물 삭제").isEqualTo(204);
 
-        expectOnlyKept(before, kept);
+        photos.expectOnly(before, kept);
     }
 
     @Test
@@ -320,37 +318,15 @@ class DeleteCascadeSecurityTest {
         List<Photo> kept = List.of(
                 photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
                 photos.insert(createLog(w.memberA(), listing, VISITED_ON)));
-        List<Map<String, Object>> before = expectPhotos(List.of(), kept);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
 
         expectBlocked(new VisitLogs(jdbc), w.ownerA(), listing);
 
-        expectOnlyKept(before, kept);
+        photos.expectOnly(before, kept);
     }
 
     private long createLog(Person author, long listingId, LocalDate visitedOn) throws Exception {
         return VisitLogs.create(mvc, author.cookie(), listingId, VisitLogs.body(visitedOn, List.of(), null, null));
-    }
-
-    /** 삭제하기 전에 없어질 사진과 남을 사진의 행과 파일이 모두 있음을 확인하고 행 전체를 준다. */
-    private List<Map<String, Object>> expectPhotos(List<Photo> removed, List<Photo> kept) {
-        List<Map<String, Object>> rows = photoRows();
-        assertThat(rows).as("삭제 전의 사진 행").extracting(row -> row.get("id"))
-                .containsExactlyInAnyOrderElementsOf(Stream.concat(removed.stream(), kept.stream()).map(Photo::id).toList());
-        assertThat(store.keys()).as("삭제 전의 파일")
-                .containsExactlyInAnyOrderElementsOf(Stream.concat(removed.stream(), kept.stream()).map(Photo::key).toList());
-        return rows;
-    }
-
-    /** 남을 사진의 행은 값까지 그대로이고 파일은 남을 사진의 것만 있다. */
-    private void expectOnlyKept(List<Map<String, Object>> before, List<Photo> kept) {
-        Set<Long> ids = kept.stream().map(Photo::id).collect(Collectors.toSet());
-        assertThat(photoRows()).as("남을 사진의 행만 그대로 있다")
-                .isEqualTo(before.stream().filter(row -> ids.contains(row.get("id"))).toList()).hasSize(kept.size());
-        assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
-    }
-
-    private List<Map<String, Object>> photoRows() {
-        return jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows();
     }
 
     /** 가구 A의 매물에 author의 기록과 다른 사람의 기록을 하나씩 둔다. other가 null이면 작성자가 비워진 기록이다. */
