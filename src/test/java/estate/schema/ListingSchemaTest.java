@@ -16,7 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** V4__interest_listings.sql과 V7__visit_logs.sql의 제약(기본 키, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
+/** V4__interest_listings.sql과 V7__visit_logs.sql의 제약(기본 키, 유니크, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
 @IntegrationTest
 class ListingSchemaTest {
 
@@ -198,7 +198,7 @@ class ListingSchemaTest {
     }
 
     @Test
-    @DisplayName("007/FR-004: 체크리스트 항목 이름은 한 가구에서 겹치지 못하고 다른 가구에는 같은 이름이 들어간다")
+    @DisplayName("007/FR-014: 체크리스트 항목 이름은 한 가구에서 겹치지 못하고 다른 가구에는 같은 이름이 들어간다")
     void rejectsDuplicateChecklistLabel() {
         long household = insertHousehold();
         insertChecklistItem(household, "예시 항목", 1);
@@ -228,7 +228,7 @@ class ListingSchemaTest {
     }
 
     @Test
-    @DisplayName("007/FR-004: 기록의 점수는 1과 5와 빈 값이 들어가고 0과 6은 거절된다")
+    @DisplayName("007/FR-003: 기록의 점수는 1과 5와 빈 값이 들어가고 0과 6은 거절된다")
     void rejectsScoreOutsideRange() {
         long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
         insertVisitLog(listing, null, "2026-11-01", 1);
@@ -242,7 +242,7 @@ class ListingSchemaTest {
     }
 
     @Test
-    @DisplayName("007/FR-004: 기록이 있는 매물은 외래 키로 삭제가 거절되고 기록을 지우면 삭제된다")
+    @DisplayName("007/FR-017: 기록이 있는 매물은 외래 키로 삭제가 거절되고 기록을 지우면 삭제된다")
     void keepsListingWithVisitLog() {
         long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
         long visitLog = insertVisitLog(listing, insertAuthor("a"), "2026-11-01", null);
@@ -255,7 +255,7 @@ class ListingSchemaTest {
     }
 
     @Test
-    @DisplayName("007/FR-004: 체크 결과가 있는 기록은 외래 키로 삭제가 거절되고 체크 결과를 지우면 삭제된다")
+    @DisplayName("007/FR-010: 체크 결과가 있는 기록은 외래 키로 삭제가 거절되고 체크 결과를 지우면 삭제된다")
     void keepsVisitLogWithCheck() {
         long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
         long visitLog = insertVisitLog(listing, null, "2026-11-01", null);
@@ -270,7 +270,7 @@ class ListingSchemaTest {
     }
 
     @Test
-    @DisplayName("007/FR-004: 체크리스트 항목이 있는 가구는 외래 키로 삭제가 거절되고 항목을 지우면 삭제된다")
+    @DisplayName("007/FR-021: 체크리스트 항목이 있는 가구는 외래 키로 삭제가 거절되고 항목을 지우면 삭제된다")
     void keepsHouseholdWithChecklistItem() {
         long household = insertHousehold();
         insertChecklistItem(household, "예시 항목", 1);
