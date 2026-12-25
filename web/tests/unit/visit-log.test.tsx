@@ -87,6 +87,10 @@ type Options = {
   post?: Outcome[]
   /** 저장된 기록 대신 주는 목록 응답 */
   list?: Outcome
+  /** 매물 조회의 본문에서 바꿀 값 */
+  listing?: object
+  /** 이 경로의 조회는 500이다 */
+  broken?: string
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -112,7 +116,7 @@ afterEach(async () => {
 })
 
 /** 저장된 기록 목록과 매물 상태를 갖는 서버 흉내. 기록 작성은 본문과 체크리스트로 오늘 작성한 기록을 만들어 목록 앞에 넣는다. */
-function server({ logs = [], household = members, post = [], list }: Options = {}) {
+function server({ logs = [], household = members, post = [], list, listing, broken }: Options = {}) {
   let saved = logs
   let status = listingBody.status
   api = mockApi((call): Outcome => {
@@ -130,9 +134,10 @@ function server({ logs = [], household = members, post = [], list }: Options = {
       return noContent
     }
     if (call.method !== 'GET') return undefined
+    if (call.path === broken) return serverError
     if (call.path === LOGS_PATH) return list ?? { status: 200, body: { visitLogs: saved } }
     if (call.path === CHECKLIST_PATH) return { status: 200, body: checklistBody }
-    if (call.path === LISTING_PATH) return { status: 200, body: { ...listingBody, status } }
+    if (call.path === LISTING_PATH) return { status: 200, body: { ...listingBody, ...listing, status } }
     if (call.path === '/api/v1/me') return me
     if (call.path === '/api/v1/household') return household
     if (call.path === `/api/v1/complexes/${ID}`) {
@@ -241,6 +246,49 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     server({ household: { status: 200, body: { members: [{ ...mine, displayName: null }] } } })
     await openForm()
     screen.getByText('작성자: (나)')
+  })
+
+  it('007/US1-2 007/FR-002: 구성원 목록의 첫 사람이 내가 아니면 작성자 문단은 첫 사람이 아니라 내 표시 이름이다', async () => {
+    const [mine] = (members.body as { members: object[] }).members
+    const other = { ...mine, userId: 2, displayName: '아빠', role: 'member', loginEmail: 'user2@example.com', me: false }
+    server({ household: { status: 200, body: { members: [other, mine] } } })
+    await openForm()
+    screen.getByText('작성자: 엄마(나)')
+  })
+
+  it('007/US1-2 007/FR-002: 호가 없는 매물의 동호수 문단은 동만 보인다', async () => {
+    server({ listing: { ho: null } })
+    await openForm()
+    screen.getByText('101동')
+    expect(bodyText()).not.toContain('null')
+  })
+
+  it('007/FR-002: 주소의 단지 번호가 매물의 단지와 다르면 매물의 단지 번호로 주소를 replace 한다', async () => {
+    server()
+    openAt(NEW_LOG_PAGE.replace(PAGE, '/complexes/99'))
+    await logFormReady()
+    expect(window.location.pathname).toBe(NEW_LOG_PAGE)
+    await backTo('관심 단지', '/')
+  })
+
+  it('007/FR-002: 작성 화면의 "<"를 누르면 단지 상세가 아니라 매물 상세다', async () => {
+    server()
+    await openForm()
+    press('<')
+    await detailReady()
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+  })
+
+  it.each([
+    { label: '매물 조회가', path: LISTING_PATH },
+    { label: '체크리스트 조회가', path: CHECKLIST_PATH },
+  ])('007 research R11: 작성 화면의 $label 500이면 다시 시도 안내가 보이고 입력란이 없다', async ({ path }) => {
+    server({ broken: path })
+    openAt(NEW_LOG_PAGE)
+    await screen.findByText(RETRY)
+    await settle()
+    expect(controls()).toEqual([])
+    expect(screen.queryByRole('button', { name: SAVE_LOG })).toBeNull()
   })
 })
 
@@ -401,6 +449,13 @@ describe('저장 실패(007/US1-5, 007/US1-6, 007/US1-11, 007/FR-007)', () => {
     await saveFails(invalidAt('#/checkedItemIds'), RETRY)
     expect(errors()).toEqual([null, null, null])
     expect(bodyText()).not.toContain(SAVE_FAILED)
+  })
+
+  it('007/US1-5 007/FR-003: 서버 400의 pointer가 점수면 점수 아래에 화면의 문구가 보이고 값이 남는다', async () => {
+    const message = '점수는 1에서 5 사이여야 합니다.'
+    await saveFails(invalidAt('#/score'), message)
+    expect(errors()).toEqual([null, null, message])
+    for (const text of [RETRY, SAVE_FAILED]) expect(bodyText()).not.toContain(text)
   })
 
   it('007/US1-6 007/FR-004: 같은 방문일의 내 기록이 있어 409면 방문일 아래에 안내가 보이고 값이 남는다', async () => {
