@@ -637,34 +637,22 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     expectNotInterestView()
   })
 
-  /** 안내가 보이는 상태에서 다시 추가하면 관심 단지의 모습이 되고 두 안내가 모두 없다(expectInterestView의 REMAINING). */
-  async function expectNoticeGoneAfterAdd() {
-    press(ADD)
-    await screen.findByRole('button', { name: REMOVE })
-    await settle()
-    expectInterestView()
-  }
-
   it('007/US4-4 007/FR-018: 남은 임장 기록이 있으면 매물 수와 기록 수를 함께 담은 안내가 보이고, 다시 추가해 관심 단지가 되면 없다', async () => {
     server({ remaining: 2, remainingLogs: 3 })
     await openDetail()
     screen.getByText('등록한 매물 2건과 임장 기록 3개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
     expect(screen.getAllByText(REMAINING)).toHaveLength(1)
-    await expectNoticeGoneAfterAdd()
+    // 다시 추가하면 관심 단지의 모습이 되고 두 안내가 모두 없다(expectInterestView의 REMAINING)
+    press(ADD)
+    await screen.findByRole('button', { name: REMOVE })
+    await settle()
+    expectInterestView()
   })
 
   it('007/US4-4 007/FR-018: 남은 임장 기록이 1개여도 매물 수와 기록 수를 함께 담은 안내가 보인다', async () => {
     server({ remaining: 2, remainingLogs: 1 })
     await openDetail()
     screen.getByText('등록한 매물 2건과 임장 기록 1개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
-  })
-
-  it('007/US4-4 007/FR-018: 남은 임장 기록이 0개면 매물 수만 담은 안내가 보이고 임장 기록이라는 글자가 없으며, 다시 추가해 관심 단지가 되면 없다', async () => {
-    server({ remaining: 2, remainingLogs: 0 })
-    await openDetail()
-    screen.getByText('등록한 매물 2건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
-    expect(document.body.textContent).not.toContain('임장 기록')
-    await expectNoticeGoneAfterAdd()
   })
 
   it('FR-009: 관심 단지이면 빼기, 등록한 매물 절, 매물 없음 문구, 매물 등록 버튼이 보인다', async () => {

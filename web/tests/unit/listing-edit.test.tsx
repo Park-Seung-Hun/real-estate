@@ -52,6 +52,7 @@ import {
   RETRY,
   SAVE,
   SAVE_FAILED,
+  SERVER_DETAIL,
   STATUS_PATH,
   statusSelect,
   wait,
@@ -76,14 +77,14 @@ const unchanged = {
   version: 3,
 }
 const listingModified: Reply = { status: 409, body: { status: 409, code: 'LISTING_MODIFIED' } }
-// 계약(specs/007-visit-log/contracts/openapi.yaml)의 예시
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 예시. detail은 화면 문구와 다르게 두었다
 const hasOthersVisitLog: Reply = {
   status: 409,
   body: {
     type: 'https://example.com/problems/listing-has-others-visit-log',
     title: '다른 구성원의 기록이 있는 매물입니다',
     status: 409,
-    detail: '다른 구성원의 기록이 있어 지울 수 없습니다',
+    detail: SERVER_DETAIL,
     code: 'LISTING_HAS_OTHERS_VISIT_LOG',
   },
 }

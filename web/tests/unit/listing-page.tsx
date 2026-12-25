@@ -75,6 +75,8 @@ export const DELETE_LOG = '기록 삭제'
 export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
 export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
 export const EDIT_ITEMS = '항목 편집'
+export const EDITOR = '체크리스트 편집'
+export const NO_ITEMS = '체크할 항목이 없습니다. 항목 편집에서 추가하세요.'
 export const DONE = '완료'
 export const TOO_MANY = '항목은 30개까지 둘 수 있습니다.'
 export const LABEL_MESSAGE = '항목 이름은 1자 이상 20자 이하로 입력해 주세요.'
@@ -236,10 +238,17 @@ export async function logFormReady(title = WRITE_LOG) {
   await screen.findByLabelText('방문일')
   await settle()
 }
+export const TYPED = { visitedOn: '2026-11-30', memo: '거실이 밝음', score: 4 }
+/** 임장 기록 작성란의 방문일, 메모, 점수를 처음 값과 다른 {@link TYPED}로 채운다. */
+export function typeLog() {
+  fill('방문일', TYPED.visitedOn)
+  fill('메모', TYPED.memo)
+  fill(SCORE, String(TYPED.score))
+}
 /** 작성 화면에서 "항목 편집"을 눌러 편집 화면이 보일 때까지 기다린다. */
 export async function openEditor() {
   press(EDIT_ITEMS)
-  await screen.findByRole('heading', { name: '체크리스트 편집' })
+  await screen.findByRole('heading', { name: EDITOR })
   await settle()
 }
 /** 매물 상세의 임장 기록 카드 */

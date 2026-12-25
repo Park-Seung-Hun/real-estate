@@ -10,6 +10,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  backTo,
+  bodiesOf,
   bodyText,
   button,
   callsOf,
@@ -56,6 +58,7 @@ import {
   logFormReady,
   LOGS_PATH,
   NEW_LOG_PAGE,
+  NO_ITEMS,
   NOW,
   openAt,
   openLogDialog,
@@ -70,11 +73,12 @@ import {
   statusSelect,
   TODAY,
   TOMORROW,
+  TYPED,
+  typeLog,
   visitLogOf,
   WRITE_LOG,
 } from './listing-page'
 
-const NO_ITEMS = '체크할 항목이 없습니다. 항목 편집에서 추가하세요.'
 const LOGS = '임장 기록'
 const NO_LOGS = '아직 임장 기록이 없습니다.'
 const VISITED_ON_ERROR = '방문일은 오늘이나 그 이전 날짜로 입력해 주세요.'
@@ -200,9 +204,9 @@ function server({ logs = [], household = members, post = [], change, list, listi
 }
 
 const posts = () => callsOf(api, 'POST', LOGS_PATH)
-const updates = () => callsOf(api, 'PUT', LOG_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)
+const updates = () => bodiesOf(api, 'PUT', LOG_PATH)
 const deletes = () => callsOf(api, 'DELETE', LOG_PATH)
-const sentBodies = () => posts().map((call) => JSON.parse(call.body ?? '') as unknown)
+const sentBodies = () => bodiesOf(api, 'POST', LOGS_PATH)
 const checkbox = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
 const values = () => controls().map((c) => (c.type === 'checkbox' ? c.checked : c.value))
 /** 요소 안 체크박스의 이름, 체크 여부, 비활성 여부 */
@@ -255,26 +259,17 @@ async function openDetail() {
 
 /** 모든 입력란을 처음 값과 다르게 채운다. */
 function fillTyped() {
-  fill('방문일', '2026-11-30')
+  typeLog()
   fireEvent.click(checkbox('주차'))
   fireEvent.click(checkbox('채광'))
-  fill('메모', '거실이 밝음')
-  fill(SCORE, '4')
 }
-const TYPED_BODY = { visitedOn: '2026-11-30', checkedItemIds: [1, 6], memo: '거실이 밝음', score: 4 }
+const TYPED_BODY = { ...TYPED, checkedItemIds: [1, 6] }
 
 /** 저장이 끝나 매물 상세에 기록 카드가 하나 보일 때까지 기다린다. */
 async function savedToDetail() {
   await detailReady()
   await waitFor(() => expect(logCards()).toHaveLength(1))
   expect(window.location.pathname).toBe(LISTING_PAGE)
-}
-
-async function backTo(heading: string, path: string) {
-  act(() => window.history.back())
-  await screen.findByRole('heading', { name: heading })
-  await settle()
-  expect(window.location.pathname).toBe(path)
 }
 
 /** 구성원 목록의 첫 사람이 내가 아닌 가구 */
@@ -296,8 +291,8 @@ async function loadFails(path: string, page = NEW_LOG_PAGE) {
 }
 
 describe('작성 화면(007/US1-2, 007/FR-002)', () => {
-  it('007/US1-2 007/FR-002 007/SC-001: 매물 상세에서 버튼을 한 번 누르면 동호수와 작성자, 처음 값이 보이고 매물과 체크리스트만 요청한다', async () => {
-    server()
+  it('007/US1-2 007/FR-002 007/SC-001: 매물 상세에서 버튼을 한 번 누르면 동호수와 작성자, 처음 값이 보이고 매물과 체크리스트만 요청하며, 작성자는 구성원 목록의 첫 사람이 아니라 내 표시 이름이다', async () => {
+    server(otherFirst())
     await openDetail()
     const at = api.calls.length
     press(WRITE_LOG)
@@ -331,18 +326,6 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     screen.getByText('작성자: (나)')
   })
 
-  it('007/US1-2 007/FR-002: 구성원 목록의 첫 사람이 내가 아니면 작성자 문단은 첫 사람이 아니라 내 표시 이름이다', async () => {
-    server(otherFirst())
-    await openForm()
-    screen.getByText('작성자: 엄마(나)')
-  })
-
-  it('007/FR-010: 작성 화면에는 "기록 삭제"가 없다', async () => {
-    server()
-    await openForm()
-    expect(screen.queryByRole('button', { name: DELETE_LOG })).toBeNull()
-  })
-
   it('007/US1-2 007/FR-002: 호가 없는 매물의 동호수 문단은 동만 보인다', async () => {
     server({ listing: { ho: null } })
     await openForm()
@@ -358,9 +341,10 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     await leaveToHome()
   })
 
-  it('007/FR-002: 작성 화면의 "<"를 누르면 단지 상세가 아니라 매물 상세다', async () => {
+  it('007/FR-002 007/FR-010: 작성 화면에는 "기록 삭제"가 없고, "<"를 누르면 단지 상세가 아니라 매물 상세다', async () => {
     server()
     await openForm()
+    expect(screen.queryByRole('button', { name: DELETE_LOG })).toBeNull()
     press('<')
     await detailReady()
     expect(window.location.pathname).toBe(LISTING_PAGE)
@@ -404,14 +388,6 @@ describe('저장(007/US1-3, 007/US1-4, 007/FR-007)', () => {
       },
     ])
     await backTo('최근 실거래', PAGE)
-  })
-
-  it('007/US1-3 007/FR-007: 주소로 바로 연 작성 화면도 저장하면 매물 상세이고, 뒤로 가면 작성 화면이 아니라 그 앞의 화면이다', async () => {
-    server()
-    await openForm()
-    press(SAVE_LOG)
-    await savedToDetail()
-    await leaveToHome()
   })
 
   it('007/US1-4 007/SC-001: 처음 값 그대로 저장 버튼을 한 번 누르면 저장되고, 카드에 점수와 메모 줄이 없고 모든 항목이 체크되지 않았다', async () => {
@@ -558,20 +534,23 @@ describe('저장 실패(007/US1-5, 007/US1-6, 007/US1-11, 007/FR-007)', () => {
     expect(errors()).toEqual([null, null, null])
   })
 
-  it('007/US1-11 007/FR-007: 응답을 기다리는 동안 저장 버튼은 비활성이고 다시 눌러도 요청이 하나다', async () => {
+  it('007/US1-3 007/US1-11 007/FR-007: 응답을 기다리는 동안 저장 버튼과 "항목 편집"은 비활성이고 다시 눌러도 요청이 하나이며, 응답이 오면 매물 상세이고 뒤로 가면 작성 화면이 아니라 그 앞의 화면이다', async () => {
     server()
     await openForm()
+    expect(button(EDIT_ITEMS).disabled).toBe(false)
     const hold = holdNext('POST', LOGS_PATH)
     press(SAVE_LOG)
     press(SAVE_LOG)
     await waitFor(() => expect(hold.held).toBe(true))
     await settle()
     expect(button(SAVE_LOG).disabled).toBe(true)
+    expect(button(EDIT_ITEMS).disabled).toBe(true)
     expect(posts()).toHaveLength(1)
 
     act(() => hold.release())
     await savedToDetail()
     expect(posts()).toHaveLength(1)
+    await leaveToHome()
   })
 })
 
@@ -583,11 +562,11 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
     await waitFor(() => expect(logCards()).toHaveLength(count))
   }
 
-  it('007/US1-7 007/US1-8 007/FR-008: 서버가 준 순서대로 이름, 점수, 작성일이나 수정일, 메모, 체크 결과가 보이고 "수정" 버튼은 내 기록에만 있다', async () => {
+  it('007/US1-7 007/US1-8 007/US1-9 007/FR-008: 서버가 준 순서대로 이름, 점수, 작성일이나 수정일, 메모, 체크 결과가 보이고 "수정" 버튼은 내 기록에만 있으며, 메모의 줄바꿈이 한 요소 안에 그대로 있다', async () => {
     // 번호나 내 기록 여부로 다시 정렬하면 순서가 달라지는 응답이다
     server({
       logs: [
-        visitLogOf({ visitLogId: 902 }),
+        visitLogOf({ visitLogId: 902, memo: '첫 줄\n둘째 줄' }),
         visitLogOf({
           visitLogId: 903,
           mine: false,
@@ -613,7 +592,7 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
     expect(cards()).toEqual([
       {
         name: '엄마(나)',
-        lines: ['점수 4', '10월 18일 방문, 10월 19일 작성', '메모: 거실이 밝고 소음이 적음'],
+        lines: ['점수 4', '10월 18일 방문, 10월 19일 작성', '메모: 첫 줄\n둘째 줄'],
         checks: [
           ['채광', true, true],
           ['소음', false, true],
@@ -638,6 +617,11 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
         buttons: [EDIT_LOG],
       },
     ])
+    expect(Array.from(document.querySelectorAll('.memo'), (memo) => memo.textContent)).toEqual([
+      '메모: 첫 줄\n둘째 줄',
+      '메모: 주차가 좁음',
+      '메모: 거실이 밝고 소음이 적음',
+    ])
   })
 
   it('007/US1-8 007/FR-008: 기록이 없으면 응답이 온 뒤 "임장 기록" 자리에 없다는 문구만 보인다', async () => {
@@ -651,12 +635,6 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
     await screen.findByText(NO_LOGS)
     expect(underTitle()?.textContent).toBe(NO_LOGS)
     expect(logCards()).toEqual([])
-  })
-
-  it('007/US1-9 007/FR-008: 메모의 줄바꿈이 한 요소 안에 그대로 있다', async () => {
-    server({ logs: [visitLogOf({ memo: '첫 줄\n둘째 줄' })] })
-    await cardsReady(1)
-    expect(Array.from(document.querySelectorAll('.memo'), (memo) => memo.textContent)).toEqual(['메모: 첫 줄\n둘째 줄'])
   })
 
   it('007/FR-008: 올해가 아닌 방문일과 작성일에는 저마다 연도가 붙는다', async () => {
@@ -699,17 +677,17 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
     fireEvent.change(statusSelect(), { target: { value: '보류' } })
     await detailReady('보류')
     await waitFor(() => expect(statusSelect().disabled).toBe(false))
-    expect(callsOf(api, 'PUT', STATUS_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)).toEqual([{ status: '보류' }])
+    expect(bodiesOf(api, 'PUT', STATUS_PATH)).toEqual([{ status: '보류' }])
     expect(statusSelect().value).toBe('보류')
     expect(underTitle()?.textContent).toBe(RETRY)
   })
 })
 
 describe('수정 화면(007/US2-1, 007/US2-2, 007/FR-009)', () => {
-  it('007/US2-1 007/FR-009: 내 기록의 "수정"을 누르면 그 기록의 값이 채워져 보이고 "기록 저장"과 "기록 삭제"가 있으며, "항목 편집"이 없고 체크리스트를 요청하지 않는다', async () => {
+  it('007/US2-1 007/FR-009: 내 기록의 "수정"을 누르면 그 기록의 값이 채워져 보이고 "기록 저장"과 "기록 삭제"가 있으며, "항목 편집"이 없고 체크리스트를 요청하지 않으며, 작성자는 구성원 목록의 첫 사람이 아니라 내 표시 이름이다', async () => {
     // 먼저 온 내 기록의 값은 모두 다르다
     const first = visitLogOf({ visitLogId: 902, visitedOn: '2026-10-25', score: 2, memo: '다른 방문', checks: [{ label: '채광', checked: false }] })
-    server({ logs: [first, visitLogOf()] })
+    server({ ...otherFirst(), logs: [first, visitLogOf()] })
     await openDetail()
     await waitFor(() => expect(logCards()).toHaveLength(2))
     const at = api.calls.length
@@ -732,12 +710,6 @@ describe('수정 화면(007/US2-1, 007/US2-2, 007/FR-009)', () => {
 
     const sent = api.calls.slice(at).map((call) => `${call.method} ${call.path}`)
     expect(sent.sort()).toEqual([`GET ${LISTING_PATH}`, `GET ${LOGS_PATH}`])
-  })
-
-  it('007/US2-1 007/FR-009: 구성원 목록의 첫 사람이 내가 아니면 수정 화면의 작성자 문단은 첫 사람이 아니라 내 표시 이름이다', async () => {
-    server({ ...otherFirst(), logs: [visitLogOf()] })
-    await openEdit()
-    screen.getByText('작성자: 엄마(나)')
   })
 
   it('007/US2-1 007/FR-009: 메모와 점수가 없는 기록은 두 입력란이 비어 있다', async () => {

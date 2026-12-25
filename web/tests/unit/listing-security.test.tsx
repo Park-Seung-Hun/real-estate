@@ -331,11 +331,7 @@ async function reachEditor(target: Target) {
 
 /** 첫 화면으로 떠난다. 편집 화면에서는 작성 화면을 지나 두 칸 뒤다. */
 async function leave({ editor }: Case) {
-  if (!editor) return leaveToHome()
-  act(() => window.history.go(-2))
-  await screen.findByRole('heading', { name: HOME })
-  await settle()
-  expect(window.location.pathname).toBe('/')
+  await leaveToHome(editor ? 2 : 1)
 }
 
 /** 뒤로 가기가 첫 화면이다. 매물 화면이 기록에 남지 않았다(replace 이동). */
@@ -1001,10 +997,7 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
     await send()
     await waitFor(() => expect(hold.held).toBe(true))
 
-    act(() => window.history.go(-2))
-    await screen.findByRole('heading', { name: HOME })
-    await settle()
-    expect(window.location.pathname).toBe('/')
+    await leaveToHome(2)
     const at = api.calls.length
 
     act(() => hold.release())

@@ -216,13 +216,16 @@ export function once<S>(reply: Reply | ((s: S) => Reply)) {
   }
 }
 
-/** 브라우저 뒤로 가기로 첫 화면(관심 단지 목록)에 돌아간다. */
-export async function leaveToHome() {
-  act(() => window.history.back())
-  await screen.findByRole('heading', { name: '관심 단지' })
+/** 브라우저 뒤로 가기로 steps칸 돌아가 그 화면의 제목과 주소를 확인한다. */
+export async function backTo(heading: string, path: string, steps = 1) {
+  act(() => window.history.go(-steps))
+  await screen.findByRole('heading', { name: heading })
   await settle()
-  expect(window.location.pathname).toBe('/')
+  expect(window.location.pathname).toBe(path)
 }
+
+/** 브라우저 뒤로 가기로 첫 화면(관심 단지 목록)에 돌아간다. */
+export const leaveToHome = (steps = 1) => backTo('관심 단지', '/', steps)
 
 /** 기록을 남기지 않고 path를 연다(첫 화면 다음 기록이 없다). */
 export function openPage(path: string) {
@@ -232,6 +235,9 @@ export function openPage(path: string) {
 
 export const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
 export const callsOf = (api: { calls: ApiCall[] }, method: string, path: string) => api.calls.filter((c) => is(c, method, path))
+/** method path 요청들이 보낸 JSON 본문 */
+export const bodiesOf = (api: { calls: ApiCall[] }, method: string, path: string) =>
+  callsOf(api, method, path).map((call) => JSON.parse(call.body ?? '') as unknown)
 export const householdReads = (api: { calls: ApiCall[] }) => callsOf(api, 'GET', '/api/v1/household')
 export const bodyText = () => document.body.textContent ?? ''
 export const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))

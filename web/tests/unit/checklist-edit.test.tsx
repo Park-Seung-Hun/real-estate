@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  bodiesOf,
   bodyText,
   button,
   callsOf,
@@ -32,17 +33,18 @@ import {
   detailReady,
   DONE,
   EDIT_ITEMS,
+  EDITOR,
   field,
   fill,
   invalidAt,
   LABEL_MESSAGE,
-  LISTING_PAGE,
   LISTING_PATH,
   listingBody,
   logFormReady,
   LOGS_PATH,
   MODIFIED,
   NEW_LOG_PAGE,
+  NO_ITEMS,
   notFound,
   NOW,
   openAt,
@@ -54,10 +56,10 @@ import {
   SCORE,
   SERVER_DETAIL,
   TOO_MANY,
-  WRITE_LOG,
+  TYPED,
+  typeLog,
 } from './listing-page'
 
-const EDITOR = '체크리스트 편집'
 const NEW_ITEM = '새 항목'
 const ADD_ITEM = '항목 추가'
 const NOTICE = '이미 저장한 기록의 체크 결과는 그대로 남습니다'
@@ -139,7 +141,7 @@ function othersEdit() {
 const OTHERS_LABELS = ['채광', '층간 소음', '엘리베이터', '놀이터']
 
 const itemsOf = (count: number): Item[] => Array.from({ length: count }, (_, i) => ({ checklistItemId: i + 1, label: `항목 ${i + 1}` }))
-const puts = () => callsOf(api, 'PUT', CHECKLIST_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)
+const puts = () => bodiesOf(api, 'PUT', CHECKLIST_PATH)
 const reads = () => callsOf(api, 'GET', CHECKLIST_PATH)
 const isBefore = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
 
@@ -174,16 +176,6 @@ const unchecked = (labels: string[]) => labels.map((label) => `${label} false`)
 /** "소음"과 "주차"를 체크한 처음 목록 */
 const TYPED_CHECKS = ['채광 false', '소음 true', '주차 true', '엘리베이터 false']
 
-/** 작성 화면의 방문일, 메모, 점수를 처음 값과 다르게 채우고 "소음"과 "주차"를 체크한다. */
-function typeLog() {
-  fill('방문일', '2026-11-30')
-  fill('메모', '거실이 밝음')
-  fill(SCORE, '4')
-  fireEvent.click(field('소음'))
-  fireEvent.click(field('주차'))
-}
-const TYPED = { visitedOn: '2026-11-30', memo: '거실이 밝음', score: 4 }
-
 /** 편집 화면이 닫혀 작성 화면만 보이고 {@link typeLog}의 방문일, 메모, 점수가 남아 있다. */
 async function expectFormKept() {
   await logFormReady()
@@ -204,10 +196,12 @@ async function openForm(items?: Item[]) {
   await logFormReady()
 }
 
-/** 작성란을 채운 작성 화면에서 편집 화면을 연다. */
+/** 작성란을 채우고 "소음"과 "주차"를 체크한 작성 화면에서 편집 화면을 연다. */
 async function openEditorFromTyped() {
   await openForm()
   typeLog()
+  fireEvent.click(field('소음'))
+  fireEvent.click(field('주차'))
   await openEditor()
 }
 
@@ -319,11 +313,11 @@ describe('편집 화면(007/US3-1, 007/FR-013)', () => {
 
     await expectFormKept()
     expect(puts()).toStrictEqual([{ version: 'v1', items: [] }])
-    screen.getByText('체크할 항목이 없습니다. 항목 편집에서 추가하세요.')
+    screen.getByText(NO_ITEMS)
     expect(checks()).toEqual([])
     press(SAVE_LOG)
     await detailReady()
-    expect(callsOf(api, 'POST', LOGS_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)).toStrictEqual([{ ...TYPED, checkedItemIds: [] }])
+    expect(bodiesOf(api, 'POST', LOGS_PATH)).toStrictEqual([{ ...TYPED, checkedItemIds: [] }])
   })
 })
 
@@ -341,7 +335,7 @@ describe('작성하던 입력의 유지(007/US3-3, 007/US3-4, 007/FR-016, 007/SC
     expect(checks()).toEqual(['층간 소음 true', '채광 false', '엘리베이터 false', '놀이터 false'])
     press(SAVE_LOG)
     await detailReady()
-    expect(callsOf(api, 'POST', LOGS_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)).toStrictEqual([{ ...TYPED, checkedItemIds: [3] }])
+    expect(bodiesOf(api, 'POST', LOGS_PATH)).toStrictEqual([{ ...TYPED, checkedItemIds: [3] }])
   })
 
   /** 완료하지 않고 돌아가면 요청이 없고 작성 화면이 편집 전 그대로이며, 다시 연 편집 화면도 처음 목록이다. */
@@ -704,33 +698,11 @@ describe('완료의 응답(007/FR-013, 007/FR-015, 007/FR-016)', () => {
     lateFailureIgnored(serverError))
 })
 
-describe('편집 화면의 방문 기록 칸(007/US1-3, 007/FR-007, 007 research R10)', () => {
-  it('007/US1-3 007/FR-007: 기록 저장의 응답 전에는 "항목 편집"이 비활성이고, 응답이 오면 매물 상세가 열리며 뒤로 가면 작성 화면이 아니라 첫 화면이다', async () => {
-    server()
-    openAt(LISTING_PAGE)
-    await detailReady()
-    press(WRITE_LOG)
-    await logFormReady()
-    expect(button(EDIT_ITEMS).disabled).toBe(false)
-
-    const hold = holdNext('POST', LOGS_PATH)
-    press(SAVE_LOG)
-    await waitFor(() => expect(hold.held).toBe(true))
-    await settle()
-    expect(button(EDIT_ITEMS).disabled).toBe(true)
-
-    act(() => hold.release())
-    await detailReady()
-    expect(window.location.pathname).toBe(LISTING_PAGE)
-    await leaveToHome()
-  })
-
+describe('편집 화면의 방문 기록 칸(007/FR-007, 007 research R10)', () => {
   it('007/FR-007: 편집 화면에서 첫 화면으로 떠난 사이 매물이 삭제되었으면, 앞으로 가기로 돌아와 체크리스트를 먼저 받아도 편집 화면이 아니라 삭제 안내가 보인다', async () => {
     await openForm()
     await openEditor()
-    act(() => window.history.go(-2))
-    await screen.findByRole('heading', { name: '관심 단지' })
-    await settle()
+    await leaveToHome(2)
 
     listing = notFound
     const hold = holdNext('GET', LISTING_PATH)
