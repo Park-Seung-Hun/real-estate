@@ -408,7 +408,7 @@ describe('응답을 기다리는 동안(006/US1-13, 006/FR-018)', () => {
 describe('저장 뒤 다시 읽지 못함(006/US1-14, 006/FR-018, 006/FR-005)', () => {
   /** 호가는 저장되고 그 뒤의 매물 조회가 500인 상태까지 진행한다. */
   async function addWithFailedReread() {
-    const next = server()
+    const next = server(undefined, [SEPTEMBER, AUGUST])
     await openDetail()
     next.read.push(serverError)
     await addPrice()
@@ -422,6 +422,10 @@ describe('저장 뒤 다시 읽지 못함(006/US1-14, 006/FR-018, 006/FR-005)', 
     screen.getByText(RETRY)
     expect(bodyText()).not.toContain(SAVE_FAILED)
     expectPrices(PRICE_LINE, [FIRST_ROW])
+    expectTrades([
+      ['2026-09-12', '12층', '92,000', '0'],
+      ['2026-08-03', '7층', '90,500', '1,500'],
+    ])
 
     press('<')
     fireEvent.click(await screen.findByRole('button', { name: /101동 1203호/ }))
@@ -472,12 +476,16 @@ describe('현재 호가와 최근 실거래(006/US2, 006/FR-008~FR-011)', () => 
     expect(byDocument).toEqual(inOrder)
   })
 
-  it('006/US2-3, 006/FR-010: 실거래 금액이 현재 호가보다 높으면 차이에 빼기 기호가 붙고 같으면 0이다', async () => {
-    server(undefined, [{ ...SEPTEMBER, amount: 93500 }, { ...AUGUST, amount: 92000 }])
+  it('006/US2-3, 006/FR-008, 006/FR-010: 계약일이 늦은 거래가 먼저 보이고, 실거래 금액이 현재 호가보다 높으면 차이에 빼기 기호가 붙고 같으면 0이다', async () => {
+    // 늦은 계약이 금액과 층은 낮고 번호는 커서, 금액이나 층의 내림차순, 번호의 오름차순으로 다시 정렬하면 순서가 달라진다
+    server(undefined, [
+      { ...SEPTEMBER, tradeId: 32, floor: 7, amount: 92000 },
+      { ...AUGUST, tradeId: 31, floor: 12, amount: 93500 },
+    ])
     await openDetail()
     expectTrades([
-      ['2026-09-12', '12층', '93,500', '-1,500'],
-      ['2026-08-03', '7층', '92,000', '0'],
+      ['2026-09-12', '7층', '92,000', '0'],
+      ['2026-08-03', '12층', '93,500', '-1,500'],
     ])
   })
 
