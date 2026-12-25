@@ -142,7 +142,7 @@ class GeocoderClientTest {
     }
 
     @Test
-    @DisplayName("005/FR-010: 지오코더의 OVER_REQUEST_LIMIT는 LIMIT_EXCEEDED이고 도로명을 시도하지 않는다")
+    @DisplayName("005/FR-009: 지오코더의 OVER_REQUEST_LIMIT는 LIMIT_EXCEEDED이고 도로명을 시도하지 않는다")
     void isLimitExceededWhenTheGeocoderLimitIsOver() {
         FakeGeocoderServer.willReturn(ADDRESS, "PARCEL",
                 Reply.body(FakeGeocoderServer.error("OVER_REQUEST_LIMIT", "가짜 오류 문장")));
@@ -231,7 +231,7 @@ class GeocoderClientTest {
     }
 
     @Test
-    @DisplayName("005/FR-013: 사용자별 상한은 1부터이고 0이면 설정 이름만 알리고 키 없이 거절한다")
+    @DisplayName("005/FR-008 005/FR-013: 사용자별 상한은 1부터이고 0이면 설정 이름만 알리고 키 없이 거절한다")
     void rejectsDailyLimitBelowOne() {
         assertThat(settings("http://localhost/fake", 1, TIMEOUT, TIMEOUT).dailyLimitPerUser()).isEqualTo(1);
 
