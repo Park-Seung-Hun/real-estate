@@ -53,7 +53,8 @@ done
 mkdir -p "$LOG_DIR"
 STARTED=1
 
-if dc ps --status running --services | grep -qx garage; then
+running="$(dc ps --status running --services)" || fail "떠 있는 컨테이너 목록을 받지 못했습니다."
+if grep -qx garage <<<"$running"; then
   echo "garage는 이미 떠 있어 그대로 둡니다."
 else
   GARAGE_STARTED=1
@@ -63,7 +64,7 @@ garage_output="$(cd "$ROOT" && scripts/garage-init.sh --e2e)" \
   || fail "e2e용 사진 버킷을 준비하지 못했습니다. 이유는 바로 위 garage-init 줄에 있습니다."
 photo_key() { printf '%s\n' "$garage_output" | sed -n "s/^ESTATE_PHOTO_S3_$1=//p"; }
 
-if dc ps --status running --services | grep -qx postgres; then
+if grep -qx postgres <<<"$running"; then
   echo "postgres는 이미 떠 있어 그대로 둡니다."
 else
   dc up -d --wait postgres
