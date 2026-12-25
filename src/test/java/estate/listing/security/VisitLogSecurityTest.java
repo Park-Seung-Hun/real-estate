@@ -434,7 +434,7 @@ class VisitLogSecurityTest {
     }
 
     @Test
-    @DisplayName("007/FR-015 007/FR-022: 앞 버전과 없는 항목 번호를 함께 보낸 체크리스트 저장은 그 번호의 400이 아니라 409 CHECKLIST_MODIFIED이고 항목이 그대로다")
+    @DisplayName("007/FR-015: 앞 버전과 없는 항목 번호를 함께 보낸 체크리스트 저장은 그 번호의 400이 아니라 409 CHECKLIST_MODIFIED이고 항목이 그대로다")
     void oldVersionIsCheckedBeforeItemIds() throws Exception {
         JsonNode old = VisitLogs.checklist(mvc, world.ownerA().cookie());
         List<Item> missing = List.of(VisitLogs.items(old).getFirst(), new Item(Long.MAX_VALUE, "바꾼 이름"));

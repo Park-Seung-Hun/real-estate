@@ -891,7 +891,7 @@ class LockOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 가구 삭제, 체크리스트 저장이 줄 서면 삭제가 204, 저장이 403 NO_HOUSEHOLD이고 항목과 가구 행이 없다(저장의 가구 행 for update를 지우면 삽입이 외래 키 위반이 되어 403이 아니게 실패)")
+    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 가구 삭제, 체크리스트 저장이 줄 서면 삭제가 204, 저장이 403 NO_HOUSEHOLD이고 항목과 가구 행이 없다(저장의 가구 행 for update를 지우면 저장의 삽입이 잠금 오류로 중단되어 403이 아니게 실패)")
     void saveChecklistAfterHouseholdDeletionIsForbidden() throws Exception {
         World w = households.world();
         JsonNode checklist = VisitLogs.checklist(mvc, w.memberA().cookie());
