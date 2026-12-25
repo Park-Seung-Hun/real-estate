@@ -270,7 +270,7 @@ describe('시트의 처음 값과 취소(006/US1-3, 006/FR-002)', () => {
     expect(api.calls.slice(before)).toEqual([])
   })
 
-  it('006/US1-12, 006/FR-002, 006/FR-018: 저장 실패 문구가 보인 뒤 취소하고 다시 열면 문구가 없고 처음 값이다', async () => {
+  it('006/US1-12, 006/FR-002, 006/FR-018: 서버 오류면 저장 실패 문구가 보이고 값이 남으며, 취소하고 다시 열면 문구가 없고 처음 값이다', async () => {
     const next = server()
     next.post.push(serverError)
     await openDetail()
@@ -278,6 +278,7 @@ describe('시트의 처음 값과 취소(006/US1-3, 006/FR-002)', () => {
     fillPrice()
     submitPrice()
     await screen.findByText(SAVE_FAILED)
+    expect(sheetValues()).toEqual(['95000', SOURCE, TODAY])
     fireEvent.click(sheetButton(CANCEL))
     expectSheetClosed()
 
