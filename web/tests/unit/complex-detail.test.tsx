@@ -397,6 +397,8 @@ function expectDots(expected: [number, number][]) {
   })
 }
 const axisTexts = () => Array.from(document.querySelectorAll('.trend text'), (t) => t.textContent).sort()
+const axisAt = (text: string, attr: 'x' | 'y') =>
+  Number(Array.from(document.querySelectorAll('.trend text')).find((t) => t.textContent === text)?.getAttribute(attr))
 /** 앞의 것이 문서에서 뒤의 것보다 먼저다. */
 function expectInOrder(...elements: Element[]) {
   for (let i = 1; i < elements.length; i++) {
@@ -430,15 +432,17 @@ describe('실거래 추이(006/US3)', () => {
     )
   })
 
-  it('006/US3-1, 006/FR-012: 처음 달과 마지막 달의 점은 가로의 양 끝에, 가장 높은 금액과 가장 낮은 금액의 점은 위와 아래 끝에 있고 가운데 값은 가운데다', async () => {
-    server({ trend: () => trendOf(deal('2021-12-28', 80000), deal('2024-06-15', 90000), deal('2026-12-01', 100000)) })
+  it('006/US3-1, 006/FR-012: 처음 달과 마지막 달의 점은 가로의 양 끝에, 가장 높은 금액과 가장 낮은 금액의 점은 위와 아래 끝에 있고 사이 금액은 금액의 비율만큼의 높이에 있다', async () => {
+    server({ trend: () => trendOf(deal('2021-12-28', 80000), deal('2024-06-15', 85000), deal('2026-12-01', 100000)) })
     await openDetail()
     await findTrend(trendLabel('59.90', 3, '80,000', '100,000'))
     expectDots([
       [60, 132],
-      [186, 72],
+      [186, 102],
       [312, 12],
     ])
+    expect(axisAt('100,000', 'y')).toBeLessThan(axisAt('80,000', 'y'))
+    expect(axisAt('2021-12', 'x')).toBeLessThan(axisAt('2026-12', 'x'))
   })
 
   it('006/FR-012: 거래가 처음 달과 마지막 달에 없어도 가로축은 5년 전 달부터 이번 달까지 그대로다', async () => {

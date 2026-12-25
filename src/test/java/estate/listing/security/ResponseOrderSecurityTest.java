@@ -334,7 +334,7 @@ class ResponseOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("006/FR-015 006/US3-9: area가 없거나 틀린 실거래 추이는 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 없는 단지와 abc와 long 범위를 넘는 번호면 404가 먼저이고, 있는 단지에서만 pointer가 area인 400이며 보낸 값을 되돌려 주지 않고, 올바른 area는 200(MockMvc)")
+    @DisplayName("006/FR-015 006/US3-9: area가 없거나 틀린 실거래 추이는 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 없는 단지와 abc와 long 범위를 넘는 번호면 404가 먼저이고, 있는 단지에서만 pointer가 area인 400이며 보낸 값을 되돌려 주지 않고, 올바른 area는 있는 단지면 200이고 없는 단지면 404(MockMvc)")
     void trendOrderOnMockMvc() throws Exception {
         String complex = String.valueOf(new Complexes(jdbc).complex("예시마을 1단지"));
         List<String> missing = missingComplexIds();
@@ -360,6 +360,9 @@ class ResponseOrderSecurityTest {
 
         // 짝: 올바른 area는 200이다(위 거절이 경로 전체를 막은 것이 아니다)
         expectOk(mvc.perform(trend(complex, "?area=84.97").cookie(person.cookie())).andReturn(), "trade-trend");
+        for (String id : missing) {
+            expectExactProblem(mvc.perform(trend(id, "?area=84.97").cookie(person.cookie())).andReturn(), 404, NOT_FOUND);
+        }
     }
 
     static final String LISTINGS = "/api/v1/household/listings";
