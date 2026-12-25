@@ -7,7 +7,7 @@ const MAX_SIDE = 2048
 export async function toPhoto(file: File): Promise<PickedPhoto | null> {
   let image: ImageBitmap | undefined
   try {
-    image = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    image = await createImageBitmap(file)
     const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(image.width * scale))
