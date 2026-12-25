@@ -137,17 +137,17 @@ async function openDetail() {
   await detailReady()
 }
 
-/** 시트의 세 값을 채운다. 날짜는 처음 값(오늘)과 같다. */
-function fillPrice(amount = '95000') {
+/** 시트의 세 값을 채운다. 날짜를 넘기지 않으면 처음 값(오늘)과 같다. */
+function fillPrice(amount = '95000', source = SOURCE, checkedOn = TODAY) {
   fill('호가(만원)', amount)
-  fill('호가 출처', SOURCE)
-  fill('호가 확인 날짜', TODAY)
+  fill('호가 출처', source)
+  fill('호가 확인 날짜', checkedOn)
 }
 
 /** 시트를 열어 호가를 저장하고 시트가 닫힐 때까지 기다린다. */
-async function addPrice(amount?: string) {
+async function addPrice(amount?: string, source?: string, checkedOn?: string) {
   await openPriceSheet()
-  fillPrice(amount)
+  fillPrice(amount, source, checkedOn)
   submitPrice()
   await waitFor(expectSheetClosed)
 }
@@ -197,7 +197,7 @@ describe('호가 추가(006/US1-1, 006/FR-005)', () => {
     expect(bodyText()).not.toContain(RETRY)
   })
 
-  it('006/FR-005: 연달아 추가하면 앞 조회의 응답이 나중 조회보다 늦게 와도 나중 조회의 값이 남는다', async () => {
+  it('006/US1-4, 006/FR-002, 006/FR-005: 지난 날짜의 호가를 이어 추가하면 앞 조회의 응답이 나중 조회보다 늦게 와도 나중 조회의 값이 남는다', async () => {
     server()
     await openDetail()
     const first = holdNext('GET', LISTING_PATH)
@@ -206,15 +206,15 @@ describe('호가 추가(006/US1-1, 006/FR-005)', () => {
     await settle()
     expectPrices(PRICE_LINE, [FIRST_ROW])
 
-    await addPrice('94000')
-    const latest = `94,000 (${SOURCE}, ${TODAY})`
-    const rows = [[`${TODAY} 94,000`, SOURCE], ADDED_ROW, FIRST_ROW]
-    await screen.findByText(latest)
-    expectPrices(latest, rows)
+    await addPrice('94000', '중개사무소', '2026-11-20')
+    const rows = [ADDED_ROW, FIRST_ROW, ['2026-11-20 94,000', '중개사무소']]
+    await screen.findByText(ADDED_LINE)
+    expectPrices(ADDED_LINE, rows)
+    expect(sentBodies()).toStrictEqual([ADDED_BODY, { askingPrice: 94000, priceSource: '중개사무소', checkedOn: '2026-11-20' }])
 
     act(() => first.release())
     await settle()
-    expectPrices(latest, rows)
+    expectPrices(ADDED_LINE, rows)
   })
 
   it('006/FR-005: 연달아 추가하면 앞 조회의 실패가 나중 조회보다 늦게 와도 안내가 보이지 않고 나중 조회의 값이 남는다', async () => {
@@ -353,6 +353,7 @@ describe('저장 실패(006/US1-12, 006/FR-018)', () => {
     expectMessages(['checkedOn'])
     expect(bodyText()).not.toContain(SAVE_FAILED)
     expect(bodyText()).not.toContain(SERVER_DETAIL)
+    await expectSavedAgain()
   })
 
   it('006/FR-018: 서버 400의 pointer가 #이면 저장 실패 문구만 보이고 값이 남는다', async () => {
