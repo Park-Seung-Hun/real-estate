@@ -104,11 +104,11 @@
 
 ### 지도 API
 
-무료로 사용할 수 있는 지도 API만 사용합니다. 아래 조건은 2026-10-12에 각 링크의 공식 페이지에서 확인했습니다. 브이월드 사이트 안에서는 웹 2D 지도 API의 무료 문구를 찾지 못했고, 무료 여부는 공공데이터포털에 등록된 브이월드 API의 정보로 확인했습니다.
+무료로 사용할 수 있는 지도 API만 사용합니다. 아래 조건은 2026-10-12에 각 링크의 공식 페이지에서 확인했고, StaticMap API의 조건은 2026-12-25에 확인했습니다. 브이월드 사이트 안에서는 웹 2D 지도 API의 무료 문구를 찾지 못했고, 무료 여부는 공공데이터포털에 등록된 브이월드 API의 정보로 확인했습니다.
 
 | 구분 | API | 확인한 조건 |
 |---|---|---|
-| 기본 | [브이월드(국토교통부 공간정보 오픈플랫폼)](https://www.vworld.kr) | 공공데이터포털에 등록된 브이월드 [벡터지도 API](https://www.data.go.kr/data/15140371/openapi.do)와 [2D모바일 API](https://www.data.go.kr/data/15140369/openapi.do)는 무료입니다. 출처를 표시해야 합니다(공공저작물 제1유형). 개발 단계는 자동승인, 운영 단계는 심의승인입니다. [지오코더 API](https://www.vworld.kr/dev/v4dv_geocoderguide2_s001.do)의 하루 호출 한도는 최대 40,000회입니다 |
+| 기본 | [브이월드(국토교통부 공간정보 오픈플랫폼)](https://www.vworld.kr) | 공공데이터포털에 등록된 브이월드 [벡터지도 API](https://www.data.go.kr/data/15140371/openapi.do)와 [2D모바일 API](https://www.data.go.kr/data/15140369/openapi.do)는 무료입니다. 출처를 표시해야 합니다(공공저작물 제1유형). 개발 단계는 자동승인, 운영 단계는 심의승인입니다. [지오코더 API](https://www.vworld.kr/dev/v4dv_geocoderguide2_s001.do)의 하루 호출 한도는 최대 40,000회입니다. 이 서비스는 지도를 표시할 때 [StaticMap API](https://www.data.go.kr/data/15101108/openapi.do)를 사용합니다. 무료이고 이용허락범위 제한이 없으며, 개발 단계는 자동승인, 운영 단계는 심의승인입니다 |
 | 대안 | [카카오맵](https://developers.kakao.com/docs/ko/getting-started/quota) | 지도 Web SDK의 일간 무료 쿼터는 300,000회입니다. 개발자 계정에서 첫 번째로 활성화한 앱에만 무료 쿼터를 줍니다 |
 | 제외 | [네이버 지도](https://guide.ncloud-docs.com/docs/application-maps-app-vpc) | 대표 계정에만 무료 이용량을 줍니다 |
 

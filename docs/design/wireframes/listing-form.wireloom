@@ -34,8 +34,8 @@ window:
     section "위치":
       input placeholder="새벽동 123 (단지 주소, 고칠 수 있음)"
       image label="지도 영역" width=320 height=120
-      text "주소의 위치를 표시합니다" muted
       text "출처: 브이월드" muted size=small
+      text "찾은 주소: 가상시 가상구 새벽동 123" muted size=small
     divider
     row:
       col 160:
