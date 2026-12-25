@@ -170,7 +170,8 @@ class VisitLogBodyTest {
     @Test
     @DisplayName("007/FR-003: 메모의 U+0000과 짝이 없는 서로게이트는 길이와 같은 문구의 400이고, 짝이 맞는 이모지는 받는다")
     void rejectsUnstorableMemo() {
-        for (String raw : List.of("\"메모\\u0000\"", "\"메모\\ud83d\"", "\"\\ude00메모\"")) {
+        for (String raw : List.of("\"메모\\u0000\"", "\"메모\\ud83d\"", "\"\\ude00메모\"", "\"메모\\ud800\"",
+                "\"메모\\udfff\"")) {
             rejectedInBoth("memo", raw, MEMO);
         }
         assertMemo("\"메모\\ud83d\\ude00\"", "메모😀");
