@@ -126,7 +126,7 @@ class VisitLogBodyTest {
     @Test
     @DisplayName("007/FR-003: 체크한 항목 번호가 없거나 배열이 아니거나 1 이상의 정수가 아닌 원소가 있으면 400이다")
     void rejectsCheckedItemIds() {
-        for (String raw : List.of(ABSENT, "null", "3", "[0]", "[3, \"1\"]", "[1.5]")) {
+        for (String raw : List.of(ABSENT, "null", "3", "[0]", "[3, \"1\"]", "[1.5]", "[9223372036854775808]")) {
             rejected(() -> bodies.createVisitLog(create("checkedItemIds", raw)), "#/checkedItemIds", RETRY);
         }
     }
@@ -222,7 +222,7 @@ class VisitLogBodyTest {
     @Test
     @DisplayName("007/FR-014: 항목 번호가 1 이상의 정수가 아니거나 앞 항목과 같은 번호면 그 항목의 번호를 가리키는 400이다")
     void rejectsItemId() {
-        for (String raw : List.of("0", "\"4\"", "1.5", "3")) {
+        for (String raw : List.of("0", "\"4\"", "1.5", "3", "9223372036854775808")) {
             rejected(() -> bodies.checklist(checklist(item("3", "\"채광\""), item(raw, "\"통풍\""))),
                     "#/items/1/checklistItemId", RETRY);
         }
