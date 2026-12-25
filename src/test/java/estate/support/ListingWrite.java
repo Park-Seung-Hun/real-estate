@@ -105,10 +105,15 @@ public enum ListingWrite {
     public static long register(MockMvc mvc, Cookie cookie, long complexId, String address) throws Exception {
         Map<String, Object> body = createBody(complexId);
         body.put("address", address);
+        return registered(mvc, cookie, body).path("listingId").longValue();
+    }
+
+    /** 본문을 등록(POST)하고 201을 확인한 뒤 응답 본문을 준다. */
+    public static JsonNode registered(MockMvc mvc, Cookie cookie, Map<String, Object> body) throws Exception {
         MvcResult result = mvc.perform(Https.https(post("/api/v1/household/listings")).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
                 .cookie(cookie).contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(body))).andReturn();
         assertThat(result.getResponse().getStatus()).as("등록").isEqualTo(201);
-        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("listingId").longValue();
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     /** 매물 조회(GET)가 200이고 그 본문을 준다. */

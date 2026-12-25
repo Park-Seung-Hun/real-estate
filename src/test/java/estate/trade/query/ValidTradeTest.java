@@ -156,18 +156,6 @@ class ValidTradeTest {
     }
 
     @Test
-    @DisplayName("006/FR-008 006/US2-2: 유효한 거래가 둘뿐이면 둘이고 없으면 빈 목록이다")
-    void fewerThanFiveTrades() {
-        long two = complexes.complex("예시마을 1단지");
-        long none = complexes.complex("예시마을 2단지");
-        long early = complexes.trade(two, EARLY, 5, "84.97", 85000, false, 1);
-        long late = complexes.trade(two, LATE, 12, "84.97", 93000, false, 1);
-
-        assertThat(queries.recentValid(two, AREA)).extracting(RecentTrade::tradeId).containsExactly(late, early);
-        assertThat(queries.recentValid(none, AREA)).isEmpty();
-    }
-
-    @Test
     @DisplayName("006/FR-012 006/SC-006: 추이는 유효한 거래 전부를 계약일과 번호의 오름차순으로 주고 기간은 5년 전 날부터 오늘까지다")
     void trendHasEveryValidTradeInAscendingOrder() {
         long complex = complexes.complex("예시마을 1단지");

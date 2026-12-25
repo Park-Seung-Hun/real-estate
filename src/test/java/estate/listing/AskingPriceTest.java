@@ -1,8 +1,6 @@
 package estate.listing;
 
-import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -14,8 +12,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -29,7 +25,6 @@ import estate.support.Households.World;
 import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
-import estate.support.RealServerClient;
 import estate.support.SessionRows;
 
 /**
@@ -101,7 +96,7 @@ class AskingPriceTest {
         JsonNode added = add(world.ownerA(), 90000, "직방", "2026-11-01");
         add(world.ownerA(), 97000, "중개사무소", "2026-11-15");
 
-        JsonNode listing = ListingWrite.read(mvc, world.ownerA().cookie(), id);
+        JsonNode listing = read();
         // 201 본문은 현재 호가가 아니라 방금 추가한 호가다. 이력의 맨 끝이 2026-11-01이다
         assertThat(added).isEqualTo(JSON.readTree("""
                 {"askingPriceId": %d, "amount": 90000, "source": "직방", "checkedOn": "2026-11-01"}"""
@@ -117,11 +112,11 @@ class AskingPriceTest {
     void sameDayPricesPutTheLatestFirst() throws Exception {
         long first = add(world.ownerA(), 95000, "호갱노노", today).path("askingPriceId").longValue();
         long second = add(world.ownerA(), 94000, "직방", today).path("askingPriceId").longValue();
-        assertThat(ListingWrite.read(mvc, world.ownerA().cookie(), id).path("askingPrice").path("amount").longValue()).isEqualTo(94000);
+        assertThat(read().path("askingPrice").path("amount").longValue()).isEqualTo(94000);
 
         long same = add(world.memberA(), 94000, "직방", today).path("askingPriceId").longValue();
 
-        assertThat(ListingWrite.read(mvc, world.ownerA().cookie(), id).path("askingPrices"))
+        assertThat(read().path("askingPrices"))
                 .extracting(p -> p.path("askingPriceId").longValue()).hasSize(4).startsWith(same, second, first);
     }
 
@@ -134,7 +129,7 @@ class AskingPriceTest {
                 .cookie(world.ownerA().cookie())).andReturn();
 
         assertThat(updated.getResponse().getStatus()).isEqualTo(204);
-        JsonNode listing = ListingWrite.read(mvc, world.ownerA().cookie(), id);
+        JsonNode listing = read();
         assertThat(listing.path("version").intValue()).isOne();
         assertThat(listing.path("askingPrices")).extracting(p -> p.path("amount").longValue()).containsExactly(95000L, 92000L);
     }
@@ -174,20 +169,12 @@ class AskingPriceTest {
     }
 
     @Test
-    @DisplayName("006/US2-4 006/FR-009: 가장 늦은 계약이 해제되었으면 해제된 거래와 해제 전 행이 모두 없고 그다음 거래부터 온다")
-    void skipsCanceledTradeAndItsOriginal() throws Exception {
-        long next = trade(complex, 40, 7, "84.97", 90500, false, 1);
-        trade(complex, 10, 12, "84.97", 92000, false, 1);
-        trade(complex, 10, 12, "84.97", 92000, true, 1);
-
-        assertThat(recentTradeIds(read())).containsExactly(next);
-    }
-
-    @Test
-    @DisplayName("006/US2-5 006/FR-008: 같은 단지의 다른 면적과 다른 단지의 거래뿐이면 recentTrades가 빈 배열이고 현재 호가와 이력은 있으며, 같은 단지, 같은 면적의 거래가 생기면 그 거래만 온다")
+    @DisplayName("006/US2-4 006/US2-5 006/FR-008 006/FR-009: 같은 단지의 다른 면적과 다른 단지의 거래, 해제된 거래와 그 해제 전 행뿐이면 recentTrades가 빈 배열이고 현재 호가와 이력은 있으며, 같은 단지, 같은 면적의 거래가 생기면 그 거래만 온다")
     void otherAreaAndOtherComplexAreNotCompared() throws Exception {
         trade(complex, 10, 5, "59.98", 70000, false, 1);
         trade(complexes.complex("예시마을 2단지"), 10, 6, "84.97", 91000, false, 1);
+        trade(complex, 10, 12, "84.97", 92000, false, 1);
+        trade(complex, 10, 12, "84.97", 92000, true, 1);
 
         JsonNode listing = read();
 
@@ -218,13 +205,9 @@ class AskingPriceTest {
     void registerResponseHasNoRecentTrades() throws Exception {
         trade(complex, 10, 7, "84.97", 90500, false, 1);
 
-        MvcResult result = mvc.perform(https(post("/api/v1/household/listings")).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
-                .cookie(world.ownerA().cookie()).contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsString(ListingWrite.createBody(complex)))).andReturn();
+        JsonNode registered = ListingWrite.registered(mvc, world.ownerA().cookie(), ListingWrite.createBody(complex));
 
-        assertThat(result.getResponse().getStatus()).isEqualTo(201);
-        assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).propertyNames())
-                .containsExactlyInAnyOrder(LISTING_FIELDS);
+        assertThat(registered.propertyNames()).containsExactlyInAnyOrder(LISTING_FIELDS);
     }
 
     private JsonNode read() throws Exception {
