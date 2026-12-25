@@ -29,7 +29,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 매물 등록, 수정, 상태 변경, 입력한 주소 본문의 해석과 검증(research R8, R10). research R8 표의 순서에서 처음 걸린 필드 하나를 400으로 알린다.
+ * 매물 등록, 수정, 상태 변경 본문의 해석과 검증(004 research R8, R10)과 입력한 주소 본문의 해석(005 research R3). 004 research R8 표의
+ * 순서에서 처음 걸린 필드 하나를 400으로 알린다.
  * detail은 고정 문구이고, 본문 값은 예외와 로그에 담지 않는다.
  */
 @Component
