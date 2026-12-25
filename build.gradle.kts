@@ -79,7 +79,7 @@ tasks.register<JavaExec>("cpd") {
     classpath = cpdTool
     mainClass = "net.sourceforge.pmd.cli.PmdCli"
     args(
-        "cpd", "--language", "java", "--ignore-literals", "--ignore-identifiers", "--dir", "src/test/java",
+        "cpd", "--language", "java", "--ignore-literals", "--ignore-identifiers", "--dir", providers.gradleProperty("cpd.dir").getOrElse("src/test/java"),
         "--minimum-tokens", providers.gradleProperty("cpd.min").getOrElse("80"),
         "--format", "csv_with_linecount_per_file", "--no-fail-on-violation",
     )

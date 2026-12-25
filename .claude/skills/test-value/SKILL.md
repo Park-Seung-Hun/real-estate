@@ -22,9 +22,11 @@ description: 테스트를 쓰는 Step을 계획하거나, 테스트를 리뷰하
 | `unique-kills report XML... [--tests-dir DIR]` | 정리 후보 표에 쓸 테스트 클래스별 고유 검출 수 | PIT를 실행하지 않고 XML만 읽는다 | 클래스별 검출과 고유 검출. A는 고유 0이지만 검출은 하는 클래스, B1은 대상 코드를 실행했지만 검출 0, B2는 이 범위에서 실행되지 않은 클래스(`--tests-dir`를 줄 때만). 행렬을 끈 XML이면 종료 1 |
 | `unique-kills compare --before XML... --after XML...` | 정리 전후를 변이별로 비교 | XML만 읽는다 | 종료 0은 정리 전에 검출하던 변이를 정리 뒤에도 모두 검출하고 한쪽에만 있는 변이가 없음, 3은 손실이나 한쪽에만 있는 변이가 있음, 1은 읽기 실패, 2는 사용법 오류 |
 | `growth-report BASE HEAD`, `growth-report --merge COMMIT`, `growth-report --root-to COMMIT` | 기능 브랜치가 더한 테스트 양과 복사 헬퍼 | git과 소스만 읽는다(시간을 재지 않음) | 테스트 파일 A, M, D, R 수, 구간 추가 줄 수와 test/main 비율, HEAD 시점 `src/test/java` 전체의 복사 헬퍼 그룹(같은 이름, 시그니처, 본문이 둘 이상 파일에) |
-| `spec-trace [--feature ID] [--tests-dir DIR]` | 테스트 `@DisplayName`의 명세 ID를 `spec.md`와 대조 | 소스만 읽는다(시간을 재지 않음) | "명세에 없는 ID를 가리키는 테스트"와 "테스트가 없는 요구사항"(이 기능 패키지의 DisplayName이 가리키지 않은 FR, SC, 시나리오) |
-| `dup-report [--min-tokens N]` | 여러 테스트 파일에 걸친 복사 블록(PMD CPD). `growth-report`가 못 보는 부분 복사 | 2026-12-03 측정에서 수십 초 | 교차 파일 블록만 나열하고 파일 안 반복은 개수만 센다(임계값 없음). 식별자와 리터럴 차이는 무시하므로 글자까지 같은 복사만은 아니다. 기본 80토큰, 최소 20 |
+| `spec-trace [--root DIR] [--feature ID] [--tests-dir DIR] [--strict]`, `spec-trace [--root DIR] --changed BASE [--strict]` | 테스트 `@DisplayName`의 명세 ID를 `spec.md`와 대조 | 소스만 읽는다(시간을 재지 않음) | "명세에 없는 ID를 가리키는 테스트"와 "테스트가 없는 요구사항"(이 기능 패키지의 DisplayName이 가리키지 않은 FR, SC, 시나리오). `--changed`는 바뀐 테스트 이름만 판정하고, `--strict`는 실패 조건이 있으면 종료 1 |
+| `dup-report [--min-tokens N] [--dir DIR]` | 여러 테스트 파일에 걸친 복사 블록(PMD CPD). `growth-report`가 못 보는 부분 복사 | 2026-12-03 측정에서 수십 초 | 교차 파일 블록만 나열하고 파일 안 반복은 개수만 센다(임계값 없음). 식별자와 리터럴 차이는 무시하므로 글자까지 같은 복사만은 아니다. 기본 80토큰, 최소 20. `--dir`는 대상 폴더 |
 | JaCoCo: `./gradlew test -PskipWeb` 뒤 `build/reports/jacoco/test/html/index.html` | 아무 테스트도 실행하지 않는 운영 코드를 찾는 보조 용도. 임계값 없음 | S1: 766건 1분30초 | 줄 커버리지 0인 클래스와 메서드만 본다. 비율은 기준으로 쓰지 않는다 |
+
+이 스킬의 스크립트 가운데 `spec-trace`, `growth-report`, `dup-report`는 `scripts/verify/pre-review`가 리뷰 전에 묶어 실행하고 판정한다(`dup-report`는 `--branch`일 때). 변이 검증은 묶음에 없고 이 스킬의 절차대로 따로 한다.
 
 ## 기준값
 
@@ -107,7 +109,7 @@ description: 테스트를 쓰는 Step을 계획하거나, 테스트를 리뷰하
 | 기존 클래스에는 생존 변이가 이미 있다 | `estate.user`의 `security`, `session`, `web`에 정리 전부터 생존 32, 무커버 11이 있었다. 손으로 확인한 뒤 거짓 생존, 동등, 실제 빈틈으로 갈라야 한다. 그래서 기준값은 생존 수가 아니라 기준 보고서 대비 새 생존으로 잡는다. 컨텍스트 생성 시점 코드는 `compare`가 아니라 손 확인 결과로 판정한다 |
 | 행렬 실행은 변이마다 덮는 테스트를 모두 실행한다(S0 `domain` 변이당 113.7개, `application` 19.8개) | 느리므로 정리 Step에서만 쓴다. `unique-kills report`는 행렬을 켠 XML만 받는다. `compare`는 검출 여부만 보므로 행렬을 끈 XML도 받지만 정리 Step에서는 `report`와 같은 XML을 사용한다 |
 | 통합 테스트는 변이마다 Spring 컨텍스트와 컨테이너를 새로 기동한다 | 기본 timeout에서는 시간 초과가 검출로 세어지므로 `--timeout`을 30000 이상으로 둔다(스크립트 기본값 30000) |
-| `spec-trace`의 "테스트가 없는 요구사항"은 그 기능 패키지의 DisplayName만 센다 | 웹 테스트와 `common` 테스트가 가리키는 ID는 세지 않으므로 "테스트가 없다"가 아니라 "그 기능 패키지의 DisplayName에 없다"로 읽는다. `--feature`는 지금 001, 002, 003만 받는다. 004 이후 기능은 `scripts/test-value/spec-trace` 위쪽 `SPECS`와 `PACKAGE_FEATURE`에 기능과 패키지를 한 줄씩 더한 뒤 쓴다 |
+| `spec-trace`의 "테스트가 없는 요구사항"은 그 기능 패키지의 DisplayName만 센다 | 웹 테스트와 `common` 테스트가 가리키는 ID는 세지 않으므로 "테스트가 없다"가 아니라 "그 기능 패키지의 DisplayName에 없다"로 읽는다. 기능 목록은 `specs/` 폴더에서 읽는다. 새 기능의 패키지는 `scripts/test-value/spec-trace` 위쪽 `PACKAGE_FEATURE`에 한 줄 더한 뒤 쓴다 |
 | 웹(`web/`) 테스트 | 변이 검증은 이번 범위 밖이다 |
 
 ## 판단을 바꿀 조건

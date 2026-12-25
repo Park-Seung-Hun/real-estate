@@ -10,14 +10,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def shown(path):
+    """저장소 안의 파일은 루트 기준 상대 경로로, 밖의 파일(--dir)은 절대 경로 그대로 낸다."""
+    p = Path(path)
+    return (p.relative_to(ROOT) if p.is_relative_to(ROOT) else p).as_posix()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--min-tokens", type=int, default=80, help="복사로 볼 최소 토큰 수 (기본 80)")
+    ap.add_argument("--dir", help="검사할 폴더. 상대 경로는 저장소 루트 기준 (기본 src/test/java)")
     a = ap.parse_args()
     if a.min_tokens < 20:
         print("--min-tokens는 20 이상이어야 합니다(너무 작으면 CPD가 끝나지 않습니다)", file=sys.stderr)
         return 2
-    run = subprocess.run([str(ROOT / "gradlew"), "-q", "cpd", f"-Pcpd.min={a.min_tokens}"],
+    extra = [] if a.dir is None else [f"-Pcpd.dir={ROOT / a.dir}"]
+    run = subprocess.run([str(ROOT / "gradlew"), "-q", "cpd", f"-Pcpd.min={a.min_tokens}", *extra],
                          cwd=ROOT, capture_output=True, text=True)
     if run.returncode != 0:
         print(run.stderr, file=sys.stderr)
@@ -30,7 +38,7 @@ def main():
     cross, within = [], 0
     for row in rows[1:]:
         # 토큰 수, 발생 수, 그리고 발생마다 (시작 줄, 줄 수, 파일)
-        occurrences = [(Path(row[i + 2]).relative_to(ROOT).as_posix(), row[i], row[i + 1]) for i in range(2, len(row), 3)]
+        occurrences = [(shown(row[i + 2]), row[i], row[i + 1]) for i in range(2, len(row), 3)]
         if len({o[0] for o in occurrences}) > 1:
             cross.append((int(row[0]), occurrences))
         else:

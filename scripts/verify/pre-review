@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""리뷰 전에 결정적 검사 C1~C10을 돌려 결과 파일(summary.json, summary.txt, 검사별 로그)을 쓴다.
+
+사용법: pre-review [--base REF] [--root DIR] [--branch] [--only C1,C5,...] [--out DIR]
+
+바뀐 파일은 BASE와 HEAD의 병합 기준점부터 작업 트리까지 추가, 수정, 이름 변경된 추적 파일(스테이징 포함)이다.
+--branch는 기능을 마칠 때의 모드로 C4와 C10을 함께 돈다. 결과는 <out>/<HEAD 앞 12자>[-dirty]에 쓴다.
+
+종료 코드: 0 FAIL 없음, 1 FAIL 있음, 2 사용법 오류나 git 참조를 못 찾음.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+
+OWN_ROOT = Path(__file__).resolve().parents[2]
+TEST_VALUE = OWN_ROOT / "scripts" / "test-value"
+GIT = "/usr/bin/git"
+MAX_DETAILS = 200
+SHOWN_DETAILS = 20
+C6_TIMEOUT = 10 * 60
+C10_TIMEOUT = 20 * 60
+KILL_WAIT = 5  # 시간 초과 때 SIGTERM을 보낸 뒤 SIGKILL까지 기다리는 초
+BRANCH_ONLY = {"C4", "C10"}
+PRIVATE_REF = ".private" + "/"  # 나눠 적어야 이 파일이 C8에 걸리지 않는다
+PRIVATE_REF_ALLOWED = {"CLAUDE.md", ".gitignore", "docs/README.md"}
+
+
+class GitError(Exception):
+    pass
+
+
+def git(root, *args):
+    r = subprocess.run([GIT, "-C", str(root), *args], capture_output=True)
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip() or f"종료 {r.returncode}"
+        raise GitError(f"git {' '.join(args)}: {why}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def stop_group(proc):
+    """proc의 프로세스 그룹에 SIGTERM을 보내고, KILL_WAIT 뒤에도 남아 있으면 SIGKILL을 보낸다."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+            deadline = time.monotonic() + KILL_WAIT
+            while time.monotonic() < deadline:
+                proc.poll()  # 끝난 직속 자식을 거둬야 그룹이 비었는지 알 수 있다
+                os.killpg(proc.pid, 0)
+                time.sleep(0.1)
+        except (ProcessLookupError, PermissionError):  # macOS는 좀비만 남은 그룹에 PermissionError를 낸다
+            return
+
+
+def run_group(cmd, timeout, **kwargs):
+    """새 세션으로 띄워 종료 코드를 돌려준다. 시간 초과나 중단 때는 자손 프로세스까지 종료한다."""
+    with subprocess.Popen(cmd, start_new_session=True, **kwargs) as proc:
+        try:
+            return proc.wait(timeout=timeout)
+        except BaseException:
+            stop_group(proc)
+            raise
+
+
+class Done:
+    def __init__(self, cmd, code, stdout, stderr):
+        self.cmd, self.code, self.stdout, self.stderr = cmd, code, stdout, stderr
+
+    def error(self, what):
+        lines = (self.stderr.strip() or self.stdout.strip()).splitlines()
+        return RuntimeError(f"{what} (종료 {self.code}): {lines[0] if lines else '출력 없음'}")
+
+
+class Context:
+    def __init__(self, root, base, merge_base, head, branch, out):
+        self.root, self.base, self.merge_base, self.head, self.branch, self.out = root, base, merge_base, head, branch, out
+        self.check_id = None
+        self.traced = None
+        self.changed = changed_files(root, merge_base)  # [(상태, 지금 경로, 이전 경로)]
+        self.touched = touched_paths(root, merge_base)  # 삭제한 경로와 옮기기 전 경로까지 포함
+
+    def log(self, text):
+        with (self.out / f"{self.check_id}.log").open("a", encoding="utf-8") as f:
+            f.write(text)
+
+    def log_done(self, done):
+        self.log(f"$ {shlex.join(done.cmd)}\n[종료 {done.code}]\n[stdout]\n{done.stdout}\n[stderr]\n{done.stderr}\n")
+
+    def run(self, cmd, cwd=None, timeout=None):
+        cmd = [str(c) for c in cmd]
+        # 파이프 대신 파일로 받는다. 시간 초과 뒤에 손자 프로세스가 파이프를 붙들면 기다림이 끝나지 않는다
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            code = None
+            try:
+                streams = {"cwd": cwd or self.root, "stdin": subprocess.DEVNULL, "stdout": out, "stderr": err}
+                if timeout is None:
+                    code = subprocess.run(cmd, **streams).returncode
+                else:
+                    code = run_group(cmd, timeout, **streams)
+            finally:
+                out.seek(0)
+                err.seek(0)
+                done = Done(cmd, code, out.read().decode("utf-8", "replace"), err.read().decode("utf-8", "replace"))
+                self.log_done(done)
+        return done
+
+
+def changed_files(root, merge_base):
+    fields = git(root, "diff", "--name-status", "-M", "-z", merge_base, "--").split("\0")
+    out, i = [], 0
+    while i < len(fields) and fields[i]:
+        status = fields[i][0]
+        if status in "RC":
+            old, new, i = fields[i + 1], fields[i + 2], i + 3
+        else:
+            old, new, i = fields[i + 1], fields[i + 1], i + 2
+        if status != "D":
+            out.append((status, new, old))
+    return out
+
+
+def touched_paths(root, merge_base):
+    """삭제와 이름 변경의 옛 경로까지 넣은 경로 집합. 파일을 지우기만 해도 검사를 돌려야 하는 자리에 쓴다."""
+    fields = git(root, "diff", "--name-status", "-M", "-z", merge_base, "--").split("\0")
+    out, i = set(), 0
+    while i < len(fields) and fields[i]:
+        n = 3 if fields[i][0] in "RC" else 2
+        out.update(fields[i + 1 : i + n])
+        i += n
+    return sorted(out)
+
+
+def result(details=(), targets=0, findings=None, failed=None, reason=""):
+    details = list(details)
+    findings = len(details) if findings is None else findings
+    failed = findings > 0 if failed is None else failed
+    return {
+        "status": "FAIL" if failed else "PASS",
+        "targets": targets,
+        "findings": findings,
+        "reason": reason,
+        "details": details,
+    }
+
+
+def skip(reason, targets=0):
+    return {"status": "SKIP", "targets": targets, "findings": 0, "reason": reason, "details": []}
+
+
+def script(path, *args):
+    return [sys.executable, "-I", path, *args]
+
+
+# ---------- C1, C2: 명세 ID ----------
+
+def section(text, title):
+    """title로 시작하는 절의 항목 줄. 빈 줄이나 다음 절에서 끝난다."""
+    out, on = [], False
+    for line in text.splitlines():
+        if line.startswith("["):
+            on = line.startswith(title)
+        elif not line.strip():
+            on = False
+        elif on and line.strip() != "없음":
+            out.append(line.strip())
+    return out
+
+
+def trace_changed(ctx):
+    """(changed_names, missing_id, dangling_id, unreadable, stdout). C1과 C2가 한 번의 실행을 함께 쓴다."""
+    if ctx.traced is None:
+        ctx.traced = ctx.run(
+            script(TEST_VALUE / "spec-trace", "--root", ctx.root, "--changed", ctx.base, "--strict")
+        )
+    else:
+        ctx.log_done(ctx.traced)
+    done = ctx.traced
+    lines = done.stdout.strip().splitlines()
+    pattern = r"changed_names=(\d+) missing_id=(\d+) dangling_id=(\d+) unreadable=(\d+) "
+    m = re.match(pattern, lines[-1] if lines else "")
+    if done.code not in (0, 1) or not m:
+        raise done.error("spec-trace --changed 실패")
+    return (*map(int, m.groups()), done.stdout)
+
+
+def check_spec_id(ctx):
+    names, missing, _, unreadable, stdout = trace_changed(ctx)
+    if not names:
+        return skip(f"{'판정한 이름' if unreadable else '대상'} 0건, unreadable={unreadable}")
+    return result(
+        section(stdout, "[ID 없는 이름]"), targets=names, findings=missing, reason=f"unreadable={unreadable}"
+    )
+
+
+def check_spec_dangling(ctx):
+    _, _, dangling, _, stdout = trace_changed(ctx)
+    full = ctx.run(script(TEST_VALUE / "spec-trace", "--root", ctx.root, "--strict"))
+    features = len(re.findall(r"(?m)^feature=\d+ ", full.stdout))
+    # 요약 줄이 없으면 읽기 실패나 예외다. 명세에 없는 ID 때문인 종료 1과 구분한다
+    if full.code not in (0, 1) or not features:
+        raise full.error("spec-trace 전체 실행 실패")
+    details = section(stdout, "[명세에 없는 ID를 가리키는 이름]")
+    seen = {m.group(1) for m in (re.match(r"(.+?:\d+):", d) for d in details) if m}
+    details += [d for d in section(full.stdout, "[명세에 없는 ID를 가리키는 테스트]") if d.split(" | ")[0] not in seen]
+    return result(details, targets=features, failed=dangling >= 1 or full.code == 1)
+
+
+# ---------- C3: 복사한 헬퍼 ----------
+
+def growth_full_groups(ctx, rev):
+    """growth-report의 함수로 rev의 그룹을 [(시그니처, 전체 파일 목록)]으로 다시 구한다.
+
+    growth-report의 출력은 그룹마다 파일을 앞 5개까지만 적어서, 더 많은 그룹의 나머지는 출력에서 읽을 수 없다.
+    """
+    path = ctx.root / "scripts" / "test-value" / "growth-report"
+    growth = {"__name__": "growth_report", "__file__": str(path)}
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), growth)
+    listed = git(ctx.root, "ls-tree", "-r", "-z", "--name-only", rev, "--", "src/test/java").split("\0")
+    sources = growth["read_blobs"](rev, [p for p in listed if p.endswith(".java")])
+    return [(sig, files) for _, sig, files, _ in growth["find_groups"](sources)]
+
+
+def helper_groups(ctx, rev):
+    """{시그니처: [그룹마다 복사된 파일 경로 집합]}."""
+    done = ctx.run(script(ctx.root / "scripts" / "test-value" / "growth-report", "--root-to", rev))
+    total = re.search(r"(?m)^test_files_added=\d+ deleted=\d+ helper_groups=(\d+) ", done.stdout)
+    lines = done.stdout.splitlines()
+    start = next((i for i, x in enumerate(lines) if x.startswith("== 복사된 헬퍼 메서드")), None)
+    if done.code != 0 or total is None or start is None:
+        raise done.error("growth-report 실패")
+    found, sig = [], None  # [(시그니처, 복사된 파일 수, 출력에 적힌 파일)]
+    for line in lines[start + 1 :]:
+        if line.startswith("test_files_added="):
+            break
+        m = re.match(r"  복사된 파일 수: (\d+)$", line)
+        if m:
+            found.append((sig, int(m.group(1)), []))
+        elif line.startswith("    "):
+            if not re.match(r"    외 \d+개$", line):
+                found[-1][2].append(line[4:])
+        elif line and not line.startswith(" ") and line != "없음":
+            sig = line
+    if len(found) != int(total.group(1)):
+        raise RuntimeError("growth-report의 그룹 수와 읽은 그룹 수가 다름")
+    groups, full = defaultdict(list), None
+    for sig, count, files in found:
+        if len(files) < count:  # 출력이 파일 목록을 줄였다
+            full = growth_full_groups(ctx, rev) if full is None else full
+            files = next((f for s, f in full if s == sig and len(f) == count and f[: len(files)] == files), files)
+        if len(files) != count:
+            raise RuntimeError("growth-report의 파일 수와 읽은 파일 수가 다름")
+        groups[sig].append(set(files))
+    return dict(groups)
+
+
+def check_copied_helpers(ctx):
+    before, now = helper_groups(ctx, ctx.merge_base), helper_groups(ctx, ctx.head)
+    renamed = {old: new for status, new, old in ctx.changed if status == "R"}
+    details = []
+    for sig, groups in now.items():
+        # 이름만 바뀐 파일이 새 복사로 세어지지 않게 지금 경로를 더한다. 커밋 전 이름 변경이면 HEAD에는 옛 경로가 남아 있다
+        old = [files | {renamed[p] for p in files if p in renamed} for files in before.get(sig, [])]
+        # 같은 시그니처에 본문이 다른 그룹이 여럿일 수 있어, 겹치는 파일이 많은 것부터 하나씩 짝짓는다
+        overlaps = sorted((-len(g & o), i, j) for i, g in enumerate(groups) for j, o in enumerate(old) if g & o)
+        match = {}
+        for _, i, j in overlaps:
+            if i not in match and j not in match.values():
+                match[i] = j
+        for i, files in enumerate(groups):
+            if i not in match:
+                details.append(f"{sig}: 새 그룹, 파일 {', '.join(sorted(files))}")
+            elif files - old[match[i]]:
+                details.append(f"{sig}: 새로 들어온 파일 {', '.join(sorted(files - old[match[i]]))}")
+    return result(details, targets=sum(map(len, now.values())))
+
+
+# ---------- C4: 복사 블록 ----------
+
+def dup_blocks(ctx, tree):
+    """(파일 경로 집합별 블록 수, cross_file_blocks). 경로는 tree 기준이다."""
+    done = ctx.run(script(TEST_VALUE / "dup-report", "--dir", tree / "src" / "test" / "java"))
+    total = re.search(r"(?m)^cross_file_blocks=(\d+) ", done.stdout)
+    if done.code != 0 or total is None:
+        raise done.error("dup-report 실패")
+    blocks = []
+    for line in done.stdout.splitlines():
+        m = re.match(r"  (.+):\d+ \(\d+줄\)$", line)
+        if re.match(r"\d+ 토큰$", line):
+            blocks.append(set())
+        elif m:
+            # dup-report는 자기 저장소 안의 파일은 상대 경로로, 밖의 파일은 절대 경로로 낸다
+            blocks[-1].add((OWN_ROOT / m.group(1)).relative_to(tree).as_posix())
+    if len(blocks) != int(total.group(1)):
+        raise RuntimeError("dup-report의 블록 수와 읽은 블록 수가 다름")
+    return Counter(frozenset(b) for b in blocks), len(blocks)
+
+
+def check_dup_blocks(ctx):
+    if not (ctx.root / "src" / "test" / "java").is_dir():
+        return skip("src/test/java 없음")
+    before = Counter()
+    with tempfile.TemporaryDirectory(prefix="pre-review-") as tmp:
+        tmp = Path(tmp).resolve()
+        if git(ctx.root, "ls-tree", "--name-only", ctx.merge_base, "--", "src/test/java").strip():
+            tar = tmp / "base.tar"
+            done = ctx.run(
+                [GIT, "-C", ctx.root, "archive", "--format=tar", f"--output={tar}", ctx.merge_base, "src/test/java"]
+            )
+            if done.code != 0:
+                raise done.error("git archive 실패")
+            with tarfile.open(tar) as f:
+                if hasattr(tarfile, "data_filter"):
+                    f.extractall(tmp, filter="data")
+                else:  # Python 3.12 미만에는 filter 인자가 없다. git archive가 만든 tar라 그대로 푼다
+                    f.extractall(tmp)
+            # 이름만 바뀐 파일이 새 복사로 세어지지 않게 기준의 경로를 지금 경로로 옮긴다
+            renamed = {old: new for status, new, old in ctx.changed if status == "R"}
+            for files, n in dup_blocks(ctx, tmp)[0].items():
+                before[frozenset(renamed.get(p, p) for p in files)] += n
+        now, total = dup_blocks(ctx, ctx.root)
+    changed = {path for _, path, _ in ctx.changed}
+    details = [
+        f"{', '.join(sorted(files))}: 블록 {before[files]}개에서 {n}개로 늘어남"
+        for files, n in sorted(now.items(), key=lambda x: sorted(x[0]))
+        if files & changed and n > before[files]
+    ]
+    return result(details, targets=total)
+
+
+# ---------- C5: 새 테스트 파일의 사유 ----------
+
+def check_new_test_file_reason(ctx):
+    added = [p for status, p, _ in ctx.changed if status == "A" and p.startswith(("src/test/", "web/tests/"))]
+    if not re.fullmatch(r"\d{3}-[^/]+", ctx.branch):
+        return skip("브랜치 이름이 NNN-이름 형식이 아님", targets=len(added))
+    tasks = ctx.root / "specs" / ctx.branch / "tasks.md"
+    if not tasks.is_file():
+        return skip(f"specs/{ctx.branch}/tasks.md 없음", targets=len(added))
+    reasons = [x for x in tasks.read_text(encoding="utf-8").splitlines() if "새 파일" in x]
+    details = []
+    for path in added:
+        # 뒤에 글자가 더 붙은 다른 경로(a.test.ts와 a.test.tsx)는 같은 경로로 치지 않는다
+        exact = re.compile(re.escape(path) + r"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
+        if not any(exact.search(line) for line in reasons):
+            details.append(f"{path}: tasks.md에 '새 파일' 사유 줄 없음")
+    return result(details, targets=len(added))
+
+
+# ---------- C6: 웹 검사 ----------
+
+def check_web_unit(ctx):
+    changed = [p for p in ctx.touched if p.startswith("web/")]
+    if not changed:
+        return skip("web/ 변경 없음")
+    web = ctx.root / "web"
+    if not (web / "node_modules").is_dir():
+        return result(targets=len(changed), failed=True, reason="npm ci 필요")
+    deadline = time.monotonic() + C6_TIMEOUT
+    details, failed = [], []
+    for args in (["tsc", "--noEmit"], ["vitest", "run"]):
+        done = ctx.run(["npx", "--no-install", *args], cwd=web, timeout=max(deadline - time.monotonic(), 1))
+        if done.code != 0:
+            failed.append(args[0])
+            tail = [x for x in (done.stdout + done.stderr).splitlines() if x.strip()]
+            details.append(f"{' '.join(args)} 종료 {done.code}")
+            details += tail[1 - SHOWN_DETAILS :]
+    reason = f"실패: {', '.join(failed)}" if failed else ""
+    return result(details, targets=len(changed), findings=len(failed), reason=reason)
+
+
+# ---------- C7, C8, C9: 산출물과 공개 점검 ----------
+
+def check_leftovers(ctx):
+    done = ctx.run([GIT, "-C", ctx.root, "-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all"])
+    if done.code != 0:
+        raise done.error("git status 실패")
+    lines = done.stdout.splitlines()
+    return result([x for x in lines if x.startswith("??")], targets=len(lines))
+
+
+def added_lines(ctx, path, old_path):
+    """병합 기준점부터 작업 트리까지 새로 더해진 줄을 [(지금 파일의 줄 번호, 내용)]으로 돌려준다."""
+    paths = [path] if old_path == path else [old_path, path]  # 옛 경로를 함께 줘야 이름 변경으로 짝지어진다
+    diff = git(
+        ctx.root, "--literal-pathspecs", "diff", "-U0", "-M", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+        ctx.merge_base, "--", *paths,
+    )
+    out, number = [], None
+    for line in diff.split("\n"):
+        hunk = re.match(r"@@ -\S+ \+(\d+)", line)
+        if hunk:
+            number = int(hunk.group(1))
+        elif line.startswith("diff --git "):
+            number = None  # 다음 @@까지는 +++ 같은 헤더 줄이다
+        elif number is not None and line.startswith("+"):
+            out.append((number, line[1:]))
+            number += 1
+    return out
+
+
+def check_private_ref(ctx):
+    details, seen = [], 0
+    for _, path, old_path in ctx.changed:
+        file = ctx.root / path
+        if path in PRIVATE_REF_ALLOWED or not file.is_file():
+            continue
+        if b"\0" in file.read_bytes():
+            continue
+        seen += 1
+        for i, line in added_lines(ctx, path, old_path):
+            if PRIVATE_REF in line:
+                details.append(f"{path}:{i}: {line.strip()[:200]}")
+    return result(details, targets=seen)
+
+
+def check_public(ctx):
+    common = Path(git(ctx.root, "rev-parse", "--git-common-dir").strip())
+    checker = (ctx.root / common).resolve().parent / ".private" / "tools" / "precommit_check.py"
+    if not checker.is_file():
+        return skip("공개 점검 스크립트 없음")
+    done = ctx.run(script(checker, ctx.root, "--range", ctx.merge_base))
+    count = re.search(r"(?m)^점검 파일 (\d+)개$", done.stdout)
+    if done.code == 0:
+        if count is None:
+            raise done.error("점검 파일 수를 읽지 못함")
+        return result(targets=int(count.group(1)))
+    lines = done.stdout[count.end() :] if count else done.stderr
+    return result(
+        [x for x in lines.splitlines() if x.strip()],
+        targets=int(count.group(1)) if count else 0,
+        failed=True,
+        reason=f"점검 스크립트 종료 {done.code}",
+    )
+
+
+# ---------- C10: 서버 테스트 ----------
+
+def check_server_tests(ctx):
+    done = ctx.run([ctx.root / "gradlew", "test", "-PskipWeb"], timeout=C10_TIMEOUT)
+    total, details = Counter(), []
+    for report in sorted((ctx.root / "build" / "test-results" / "test").glob("TEST-*.xml")):
+        suite = ET.parse(report).getroot()
+        for key in ("tests", "failures", "errors", "skipped"):
+            total[key] += int(suite.get(key, 0))
+        for case in suite.iter("testcase"):
+            for bad in case:
+                if bad.tag in ("failure", "error"):
+                    message = (bad.get("message") or "").strip().splitlines()
+                    details.append(f"{case.get('classname')}.{case.get('name')}: {message[0] if message else bad.tag}")
+    broken = total["failures"] + total["errors"]
+    if done.code != 0 and not details:
+        details = [x for x in done.stderr.splitlines() if x.strip()]
+    reason = (
+        f"gradle 종료 {done.code}, failures={total['failures']} errors={total['errors']} skipped={total['skipped']}"
+    )
+    return result(
+        details,
+        targets=total["tests"],
+        findings=broken or int(done.code != 0),
+        failed=done.code != 0 or broken >= 1,
+        reason=reason,
+    )
+
+
+CHECKS = [
+    ("C1", "spec-id", check_spec_id),
+    ("C2", "spec-dangling", check_spec_dangling),
+    ("C3", "copied-helpers", check_copied_helpers),
+    ("C4", "dup-blocks", check_dup_blocks),
+    ("C5", "new-test-file-reason", check_new_test_file_reason),
+    ("C6", "web-unit", check_web_unit),
+    ("C7", "leftovers", check_leftovers),
+    ("C8", "private-ref", check_private_ref),
+    ("C9", "public-check", check_public),
+    ("C10", "server-tests", check_server_tests),
+]
+
+
+# ---------- 본문 ----------
+
+def run_check(ctx, check_id, check):
+    ctx.check_id = check_id
+    try:
+        out = check(ctx)
+    except subprocess.TimeoutExpired:
+        out = result(failed=True, reason="시간 초과")
+    except Exception as e:  # 검사 하나가 죽어도 나머지는 돈다
+        ctx.log(traceback.format_exc())
+        first = str(e).strip().splitlines()
+        out = result(failed=True, reason=f"{type(e).__name__}: {first[0] if first else ''}")
+    if out["status"] == "PASS" and out["targets"] == 0 and check_id != "C7":
+        out = skip("대상 0건")
+    return out
+
+
+def tree_state(root):
+    """(HEAD, 추적 파일에 커밋 전 변경이나 스테이징이 있는지)."""
+    head = git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    return head, bool(git(root, "status", "--porcelain", "--untracked-files=no").strip())
+
+
+def summary_text(summary):
+    lines = [
+        f"pre-review {summary['result']} head={summary['head'][:12]} mode={summary['mode']} base={summary['base']}"
+    ]
+    if summary["only"]:
+        lines[0] += f" only={','.join(summary['only'])}"
+    if summary["changed_during_run"]:
+        lines.append("실행 중 작업 트리가 바뀌어 결과를 믿을 수 없습니다")
+    for c in summary["checks"]:
+        lines.append(
+            f"{c['id']} {c['name']} {c['status']} targets={c['targets']} findings={c['findings']}"
+            f" ({c['duration_sec']}s) {c['reason']}".rstrip()
+        )
+    for c in summary["checks"]:
+        if c["status"] != "FAIL" or not c["details"]:
+            continue
+        lines += ["", f"[{c['id']} {c['name']}]"]
+        lines += [f"  {d}" for d in c["details"][:SHOWN_DETAILS]]
+        # details가 잘리지 않았으면 남은 줄 수는 details 기준이고, 잘렸으면 findings가 전체 수다
+        total = max(len(c["details"]), c["findings"])
+        if total > SHOWN_DETAILS:
+            lines.append(f"  외 {total - SHOWN_DETAILS}건")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description="리뷰 전에 결정적 검사를 돌려 결과 파일을 쓴다.")
+    ap.add_argument("--base", default="develop/v1", metavar="REF", help="비교 기준 git 참조 (기본 develop/v1)")
+    ap.add_argument("--root", metavar="DIR", help="검사할 저장소 루트 (기본은 이 스크립트가 있는 저장소)")
+    ap.add_argument("--branch", action="store_true", help="기능을 마칠 때의 모드. C4와 C10을 함께 돈다")
+    ap.add_argument("--only", metavar="C1,C5,...", help="지정한 검사만 돈다")
+    ap.add_argument("--out", metavar="DIR", help="결과 폴더의 부모 (기본 <root>/build/verify)")
+    a = ap.parse_args()
+    known = [check_id for check_id, _, _ in CHECKS]
+    only = set(known)
+    if a.only is not None:
+        only = {x.strip().upper() for x in a.only.split(",") if x.strip()}
+        if not only or only - set(known):
+            ap.error(f"--only에는 {', '.join(known)} 가운데에서 쉼표로 적는다: {a.only}")
+
+    started_at = datetime.datetime.now(datetime.timezone.utc)
+    start = time.monotonic()
+    try:
+        root = Path(a.root).resolve() if a.root else OWN_ROOT
+        top = Path(git(root, "rev-parse", "--show-toplevel").strip())
+        if not top.samefile(root):
+            ap.error(f"--root가 저장소 루트가 아니다: {root} (루트: {top})")
+        root = top
+        head, dirty = tree_state(root)
+        merge_base = git(root, "merge-base", a.base, "HEAD").strip()
+        branch = git(root, "branch", "--show-current").strip()
+        parent = Path(a.out).resolve() if a.out else root / "build" / "verify"
+        out = parent / (head[:12] + ("-dirty" if dirty else ""))
+        ctx = Context(root, a.base, merge_base, head, branch, out)
+    except GitError as e:
+        print(f"pre-review: git 참조나 저장소를 찾지 못함: {e}", file=sys.stderr)
+        return 2
+
+    hooks = subprocess.run([GIT, "-C", str(root), "config", "--get", "core.hooksPath"], capture_output=True)
+    if hooks.stdout.decode("utf-8", "replace").strip() != ".githooks":
+        print(
+            "경고: core.hooksPath가 .githooks가 아니어서 머지 훅이 돌지 않습니다 (git config core.hooksPath .githooks)",
+            file=sys.stderr,
+        )
+
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ["summary.json", "summary.txt", *(f"{check_id}.log" for check_id in known)]:
+        (out / name).unlink(missing_ok=True)
+
+    results = {}
+    # C7은 다른 검사가 남긴 파일을 세지 않게 가장 먼저 돈다
+    for check_id, name, check in sorted(CHECKS, key=lambda c: c[0] != "C7"):
+        began = time.monotonic()
+        if check_id not in only:
+            res = skip("--only로 제외")
+        elif check_id in BRANCH_ONLY and not a.branch:
+            res = skip("branch 모드에서만 실행")
+        else:
+            res = run_check(ctx, check_id, check)
+        results[check_id] = {
+            "id": check_id,
+            "name": name,
+            "status": res["status"],
+            "targets": res["targets"],
+            "findings": res["findings"],
+            "reason": res["reason"],
+            "duration_sec": round(time.monotonic() - began, 1),
+            "details": res["details"][:MAX_DETAILS],
+        }
+
+    checks = [results[check_id] for check_id in known]
+    try:
+        changed_during_run = tree_state(root) != (head, dirty)
+    except GitError as e:  # 끝 상태를 확인하지 못하면 같다고 볼 수 없다
+        print(f"pre-review: 끝난 뒤의 작업 트리를 확인하지 못함: {e}", file=sys.stderr)
+        changed_during_run = True
+    summary = {
+        "head": head,
+        "dirty": dirty,
+        "base": a.base,
+        "merge_base": merge_base,
+        "mode": "branch" if a.branch else "step",
+        "only": [] if a.only is None else [check_id for check_id in known if check_id in only],
+        "branch": branch,
+        "started_at": started_at.isoformat(timespec="seconds"),
+        "duration_sec": round(time.monotonic() - start, 1),
+        "result": "FAIL" if changed_during_run or any(c["status"] == "FAIL" for c in checks) else "PASS",
+        "changed_during_run": changed_during_run,
+        "checks": checks,
+    }
+    text = summary_text(summary)
+    (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out / "summary.txt").write_text(text, encoding="utf-8")
+    print(text, end="")
+    print(f"결과 파일: {out / 'summary.json'}")
+    return 1 if summary["result"] == "FAIL" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
