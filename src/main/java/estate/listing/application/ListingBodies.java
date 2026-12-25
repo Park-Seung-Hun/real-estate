@@ -94,7 +94,7 @@ public class ListingBodies {
         JsonNode node = object(body, CREATE_FIELDS);
         return new CreateListing(integer(node, "complexId", 1, Long.MAX_VALUE), text(node, "dong", 1, 20), ho(node),
                 exclusiveArea(node), text(node, "address", 1, 100), visitAt(node),
-                integer(node, "askingPrice", 1, 9_999_999),
+                price(node),
                 choice(node, "priceSource", PriceSource.values(), PriceSource::dbValue), checkedOn(node));
     }
 
@@ -111,7 +111,7 @@ public class ListingBodies {
 
     public AddAskingPrice askingPrice(String body) {
         JsonNode node = object(body, ASKING_PRICE_FIELDS);
-        return new AddAskingPrice(integer(node, "askingPrice", 1, 9_999_999),
+        return new AddAskingPrice(price(node),
                 choice(node, "priceSource", PriceSource.values(), PriceSource::dbValue), checkedOn(node));
     }
 
@@ -200,6 +200,10 @@ public class ListingBodies {
             }
         }
         throw invalid("visitAt");
+    }
+
+    private static long price(JsonNode node) {
+        return integer(node, "askingPrice", 1, 9_999_999);
     }
 
     private LocalDate checkedOn(JsonNode node) {
