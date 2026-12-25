@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { button, expectMobileLayout, field, heading, loginWithFakeGoogle, SEED_COMPLEX } from './support'
+import { addSeedComplexToInterest, button, expectMobileLayout, field, heading, watchCspViolations } from './support'
 
 const NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소를 확인하세요.'
 const FAILED = '지도를 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
@@ -56,22 +56,11 @@ test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-
   page,
 }) => {
   test.setTimeout(120_000)
-  const cspViolations: string[] = []
-  page.on('console', (message) => {
-    if (message.text().includes('Content Security Policy')) cspViolations.push(message.text())
-  })
+  const cspViolations = watchCspViolations(page)
   await page.route(IMAGE_URL, (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
 
   await test.step('가구를 만들고 관심 단지 추가', async () => {
-    await page.goto('/')
-    await loginWithFakeGoogle(page)
-    await button(page, '가구 만들기').click()
-    await button(page, '단지 추가').click()
-    const sheet = page.getByRole('dialog', { name: '단지 추가' })
-    await sheet.getByPlaceholder('단지 이름').fill('예시마을')
-    await sheet.getByRole('button', { name: SEED_COMPLEX }).click()
-    await button(page, '임장 후보로 추가').click()
-    await expect(button(page, '관심 단지에서 빼기')).toBeVisible()
+    await addSeedComplexToInterest(page)
   })
 
   await test.step('등록 화면: 단지 주소의 지도, 못 찾는 주소의 안내, 지도 자리의 높이는 같음', async () => {
