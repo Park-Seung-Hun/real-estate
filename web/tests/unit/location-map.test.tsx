@@ -3,8 +3,11 @@
  * 위치 요청의 401, 403, 404, 409와 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
  * jsdom은 이미지를 불러오지 않으므로 이미지는 요소와 주소만 본다.
  */
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getListingLocation } from '../../src/api/client'
+import { LocationMap } from '../../src/pages/LocationMap'
 import { callsOf, holdNext, me, members, mockApi, noContent, press, type Reply, settle } from './api-mock'
 import {
   ADDRESS,
@@ -14,6 +17,7 @@ import {
   EDIT_PAGE,
   editReady,
   ID,
+  LISTING_ID,
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
@@ -173,16 +177,49 @@ describe('다시 요청하는 때와 저장하지 않음(005/US1-5, 005/US1-6)',
     expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
   })
 
-  it('005/US1-5: 다시 읽은 매물의 주소가 다르면 위치를 한 번 더 요청해 새 주소의 지도를 보인다', async () => {
+  it('005/US1-5: 다시 읽은 매물의 주소가 다르면 앞 주소의 지도를 비우고 위치를 한 번 더 요청해 새 주소의 지도를 보인다', async () => {
     const saved = server()
     openAt(LISTING_PAGE)
     await findMap()
 
     saved.address = '예시로 12'
+    const hold = holdNext('GET', LOCATION_PATH)
     await changeStatus('보류')
+    await waitFor(() => expect(hold.held).toBe(true))
+    screen.getByText('예시로 12')
+    expect(cellTexts()).toEqual([[], []])
+
+    act(() => hold.release())
     await findMap()
     expect(cellTexts()).toEqual([[''], [MAP_SOURCE, '찾은 주소: 가상시 가상구 예시로 12']])
     expect(locations()).toHaveLength(2)
+  })
+
+  it('005/US1-5: 새 주소로 처음 그린 화면에도 앞 주소의 지도와 찾은 주소가 없다', async () => {
+    const saved = server()
+    const drawn: { address: string; cells: (string | null)[][] }[] = []
+    // 부모의 layout effect는 지도가 DOM에 반영된 뒤, 지도의 useEffect보다 먼저 돈다
+    function Parent({ address }: { address: string }) {
+      useLayoutEffect(() => {
+        drawn.push({ address, cells: cellTexts() })
+      })
+      return (
+        <LocationMap
+          address={address}
+          locate={() => getListingLocation(LISTING_ID)}
+          snapshot={() => () => true}
+          onError={() => {}}
+        />
+      )
+    }
+    const { rerender } = render(<Parent address={ADDRESS} />)
+    await findMap()
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+
+    saved.address = '예시로 12'
+    rerender(<Parent address={saved.address} />)
+    expect(drawn.filter(({ address }) => address === '예시로 12')).toEqual([{ address: '예시로 12', cells: [[], []] }])
+    await screen.findByText('찾은 주소: 가상시 가상구 예시로 12')
   })
 
   it('005/US1-6, 005/FR-007, 005/SC-005: 지도가 보인 뒤 브라우저 저장소에 좌표와 찾은 주소가 없다', async () => {

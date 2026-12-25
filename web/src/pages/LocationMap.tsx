@@ -29,23 +29,25 @@ function imageUrl({ lat, lng, mapKey, mapDomain }: MapLocation) {
   return `https://api.vworld.kr/req/image?${query}`
 }
 
-// 그림 칸과 글 칸은 비어 있어도 그려 높이가 같게 한다(research R8).
-export function LocationMap({
-  address,
-  locate,
-  snapshot,
-  onError,
-}: {
+type Props = {
   address: string | null
   locate: (address: string) => Promise<MapLocation>
   snapshot: Handlers['snapshot']
   onError: (same: () => boolean, error: unknown, show: () => void) => void
-}) {
+}
+
+// 주소가 바뀌면 새로 만들어, 새 주소로 그린 첫 화면에도 앞 주소의 결과가 남지 않게 한다.
+export function LocationMap(props: Props) {
+  // 주소 없음(null)과 빈 주소가 같은 key가 되지 않게 JSON으로 적는다.
+  return <AddressMap key={JSON.stringify(props.address)} {...props} />
+}
+
+// 그림 칸과 글 칸은 비어 있어도 그려 높이가 같게 한다(research R8).
+function AddressMap({ address, locate, snapshot, onError }: Props) {
   const [location, setLocation] = useState<MapLocation | 'failed' | null>(null)
 
   // 다시 요청하는 기준은 주소뿐이다. locate는 렌더마다 새 함수일 수 있다.
   useEffect(() => {
-    setLocation(null)
     if (address === null) return
     let stale = false
     const same = snapshot()
