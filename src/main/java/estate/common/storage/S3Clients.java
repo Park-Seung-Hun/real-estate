@@ -17,10 +17,12 @@ public final class S3Clients {
     private S3Clients() {
     }
 
-    /** timeout은 호출 하나의 전체 시간 상한(재시도 포함). null이면 두지 않는다. */
+    /** timeout은 호출 하나의 전체 시간 상한(재시도 포함)이고 소켓 읽기 상한으로도 쓴다. null이면 둘 다 두지 않는다. */
     public static S3Client create(String endpoint, String region, String accessKey, String secretKey, Duration timeout) {
         S3ClientBuilder builder = S3Client.builder()
-                .httpClient(UrlConnectionHttpClient.create())
+                .httpClient(timeout == null
+                        ? UrlConnectionHttpClient.create()
+                        : UrlConnectionHttpClient.builder().socketTimeout(timeout).build())
                 .endpointOverride(URI.create(endpoint))
                 .region(Region.of(region))
                 .credentialsProvider(StaticCredentialsProvider.create(

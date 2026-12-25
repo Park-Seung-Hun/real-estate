@@ -261,6 +261,32 @@ class S3PhotoStoreTest {
         }
     }
 
+    @Test
+    @DisplayName("008/FR-020: 머리글과 본문 일부만 보내고 멈춘 저장소의 읽기도 정한 시간 상한 뒤에 예외로 끝난다")
+    void stopsWaitingWhenBodyStalls() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, 1000);
+            exchange.getResponseBody().write(CONTENT);
+            // 닫지 않아 연결이 열린 채로 남는다. 연결은 server.stop이 닫는다
+            exchange.getResponseBody().flush();
+        });
+        server.start();
+        try (S3PhotoStore waiting = store("http://127.0.0.1:" + server.getAddress().getPort(),
+                GarageContainer.PHOTO_BUCKET, Duration.ofSeconds(1))) {
+            long start = System.nanoTime();
+
+            // 45초는 끝나지 않는 구현에서 테스트가 멈추지 않게 하는 상한이고, 확인하는 상한은 아래의 3초다
+            assertTimeoutPreemptively(Duration.ofSeconds(45), () -> assertThatThrownBy(() -> waiting.read(KEY))
+                    .isInstanceOf(StoreException.class).hasNoCause());
+
+            assertThat(Duration.ofNanos(System.nanoTime() - start))
+                    .isBetween(Duration.ofMillis(900), Duration.ofSeconds(3));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static S3PhotoStore store(String endpoint, String bucket, Duration timeout) {
         return new S3PhotoStore(new PhotoProperties(endpoint, GarageContainer.REGION, bucket,
                 GarageContainer.PHOTO_ACCESS_KEY, GarageContainer.PHOTO_SECRET_KEY, timeout, DataSize.ofMegabytes(5),
