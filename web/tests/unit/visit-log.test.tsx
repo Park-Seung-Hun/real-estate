@@ -13,6 +13,7 @@ import {
   callsOf,
   holdNext,
   is,
+  leaveToHome,
   me,
   members,
   mockApi,
@@ -268,7 +269,7 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     openAt(NEW_LOG_PAGE.replace(PAGE, '/complexes/99'))
     await logFormReady()
     expect(window.location.pathname).toBe(NEW_LOG_PAGE)
-    await backTo('관심 단지', '/')
+    await leaveToHome()
   })
 
   it('007/FR-002: 작성 화면의 "<"를 누르면 단지 상세가 아니라 매물 상세다', async () => {
@@ -279,17 +280,21 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     expect(window.location.pathname).toBe(LISTING_PAGE)
   })
 
-  it.each([
-    { label: '매물 조회가', path: LISTING_PATH },
-    { label: '체크리스트 조회가', path: CHECKLIST_PATH },
-  ])('007/FR-002 007 research R11: 작성 화면의 $label 500이면 다시 시도 안내가 보이고 입력란이 없다', async ({ path }) => {
+  /** 화면을 열 때 path의 조회가 500이면 다시 시도 안내만 보이고 입력란이 없다. */
+  async function loadFails(path: string) {
     server({ broken: path })
     openAt(NEW_LOG_PAGE)
     await screen.findByText(RETRY)
     await settle()
     expect(controls()).toEqual([])
     expect(screen.queryByRole('button', { name: SAVE_LOG })).toBeNull()
-  })
+  }
+
+  it('007/FR-002 007 research R11: 작성 화면의 매물 조회가 500이면 다시 시도 안내가 보이고 입력란이 없다', () =>
+    loadFails(LISTING_PATH))
+
+  it('007/FR-002 007 research R11: 작성 화면의 체크리스트 조회가 500이면 다시 시도 안내가 보이고 입력란이 없다', () =>
+    loadFails(CHECKLIST_PATH))
 })
 
 describe('저장(007/US1-3, 007/US1-4, 007/FR-007)', () => {
@@ -330,7 +335,7 @@ describe('저장(007/US1-3, 007/US1-4, 007/FR-007)', () => {
     await openForm()
     press(SAVE_LOG)
     await savedToDetail()
-    await backTo('관심 단지', '/')
+    await leaveToHome()
   })
 
   it('007/US1-4 007/SC-001: 처음 값 그대로 저장 버튼을 한 번 누르면 저장되고, 카드에 점수와 메모 줄이 없고 모든 항목이 체크되지 않았다', async () => {
