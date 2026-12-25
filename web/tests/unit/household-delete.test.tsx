@@ -2,7 +2,7 @@
  * T074 가구 삭제 확인 화면 테스트(spec US4-1~US4-4, US4-6, FR-019~FR-022, research R14).
  * 공개 표면은 login.test.tsx, invite.test.tsx, members.test.tsx 맨 위 주석에 더해 다음을 따른다.
  * - owner의 가족 초대 화면(`/household`)에는 목록 아래 마지막에 이름이 "가구 삭제"인 버튼이 있다. member 화면에는 없다.
- *   누르면 요청 없이 `/household/delete`(확인 화면)로 이동한다.
+ *   누르면 `/household/delete`(확인 화면)로 이동한다. 이때 목록 다시 읽기(`GET /household`)는 나가고 삭제 요청은 나가지 않는다.
  * - 확인 화면에는 "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다."(한 요소의 글자 전체,
  *   N은 `GET /api/v1/household`의 members 사람 수)와 "가구 삭제", "취소" 버튼이 있다. 처음에는 재인증 안내와 링크가 없다.
  *   이 화면을 그릴 때는 보낸 초대 목록(`GET /api/v1/household/invitations`)을 요청하지 않는다.
@@ -200,7 +200,7 @@ describe('가구 삭제 버튼과 확인 화면', () => {
   it.each([
     { n: 1, household: members },
     { n: 2, household: owner2 },
-  ])('US4-1: 가구 삭제를 누르면 요청 없이 구성원 $n 명 안내의 확인 화면이 먼저 보인다', async ({ n, household }) => {
+  ])('002/US4-1: 가구 삭제를 누르면 삭제 요청 없이 구성원 $n 명 안내의 확인 화면이 먼저 보인다', async ({ n, household }) => {
     api = mockApi(server({ household }))
     openAt('/household')
     await screen.findByText(TITLE)
@@ -644,5 +644,48 @@ describe('늦게 온 응답', () => {
     act(() => hold.release())
     await screen.findByText(RETRY)
     expect(deleteCalls()).toHaveLength(2)
+  })
+})
+
+describe('구성원 목록 다시 읽기', () => {
+  it('004/FR-029: 가족 초대 화면에서 가구 삭제 확인으로 들어가면 목록을 다시 읽어 구성원 수가 다시 읽은 값이다', async () => {
+    const inner = server({ household: members })
+    let reads = 0
+    // 첫 조회 뒤에 두 번째 사람이 들어왔다
+    api = mockApi((call) => (is(call, 'GET', DELETE_PATH) ? (++reads === 1 ? members : owner2) : inner(call)))
+    openAt('/household')
+    await screen.findByText(TITLE)
+    await settle()
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(1)
+    press(DELETE_OPEN)
+    await screen.findByRole('button', { name: CANCEL })
+    await settle()
+    expect(bodyText()).toContain(guideFor(2))
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(2)
+    expect(deleteCalls()).toEqual([])
+  })
+
+  it('004/FR-029: 가구 삭제 확인에서 취소로 돌아올 때는 다시 읽지 않고, 뒤로 두 칸 가서 처음의 /household로 가면 다시 읽는다', async () => {
+    api = mockApi(server({ household: owner2 }))
+    openAt('/household')
+    await screen.findByText(TITLE)
+    await settle()
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(1)
+    press(DELETE_OPEN)
+    await expectConfirm(2)
+    await settle()
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(2)
+    press(CANCEL)
+    await screen.findByText(TITLE)
+    await settle()
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(2)
+
+    // BrowserRouter의 기록 번호(idx)로 처음의 /household 기록에 갔는지 확인한다
+    expect(window.history.state?.idx).toBe(2)
+    act(() => window.history.go(-2))
+    await waitFor(() => expect(window.history.state?.idx).toBe(0))
+    await settle()
+    expect(window.location.pathname).toBe('/household')
+    expect(callsOf('GET', DELETE_PATH)).toHaveLength(3)
   })
 })

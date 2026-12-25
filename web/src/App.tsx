@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Route, Routes, useNavigate, useParams } from 'react-router'
+import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import {
   createHousehold,
   getHousehold,
@@ -138,6 +138,24 @@ function Shell() {
     )
   }
   const reload = () => loadHousehold()
+
+  // 가족 초대, 가구 삭제, 가구 나가기 화면을 화면 안 이동으로 열면 목록을 다시 읽는다(004/FR-029). 경로가 같은 방문
+  // 기록 사이의 이동도 있어 location.key로 이동을 안다. 처음 연 기록은 ref의 처음 값이라 건너뛴다(첫 조회와 겹치지
+  // 않는다). 실제로 보인 확인 화면(삭제는 owner, 나가기는 member)에서 가족 초대로 돌아올 때는 읽지 않는다. 확인 화면을
+  // 열 때 이미 읽었고, 보낸 삭제나 나가기 요청의 늦은 응답이 화면을 정하게 두기 위해서다.
+  const { pathname, key } = useLocation()
+  const last = useRef({ pathname, key })
+  useEffect(() => {
+    if (last.current.key === key) return
+    const from = last.current.pathname
+    last.current = { pathname, key }
+    const role = members.find((m) => m.me)?.role
+    const confirmShown =
+      (role === 'owner' && /^\/household\/delete\/?$/.test(from)) ||
+      (role === 'member' && /^\/household\/leave\/?$/.test(from))
+    if (confirmShown && /^\/household\/?$/.test(pathname)) return
+    if (session === 'household' && /^\/household(\/(delete|leave))?\/?$/.test(pathname)) reload()
+  }, [key])
 
   // 첫 화면으로 옮겨 목록을 다시 읽는다. 다시 읽는 동안은 확인 중으로 두어, 지운 가구의 옛 목록과 버튼이 잠깐 다시
   // 그려지지 않게 한다. 이미 첫 화면이면 확인 중으로 두지 않는다.

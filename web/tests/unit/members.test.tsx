@@ -7,7 +7,7 @@
  * - "제거"는 확인 화면 없이 DELETE /api/v1/household/members/{userId}(본문 없음)를 보내고, 204와 404면 목록을 다시 읽는다.
  *   401 REAUTH_REQUIRED는 안내와 구글 계정 확인 링크(purpose=reauth&returnTo=/household)이고 돌아와도 자동으로 다시 보내지 않으며
  *   하려던 동작을 어디에도 남기지 않는다. 그 밖의 실패는 "잠시 후 다시 시도해 주세요."다. 안내는 한 번에 하나만 보인다.
- * - "가구 나가기"는 요청 없이 /household/leave(확인 화면)로 이동한다. "나가기"가 DELETE /api/v1/household/membership(본문 없음)을
+ * - "가구 나가기"는 /household/leave(확인 화면)로 이동한다. 이때 목록 다시 읽기(GET /household)는 나가고 나가기 요청은 나가지 않는다. "나가기"가 DELETE /api/v1/household/membership(본문 없음)을
  *   보내고, 204와 403 NO_HOUSEHOLD는 가구 없음 화면(주소 /), 401 UNAUTHENTICATED는 로그인 화면, 그 밖의 실패는 확인 화면에 머문다.
  *   "취소"는 요청 없이 /household로 돌아간다. owner가 /household/leave를 열면 관심 단지 목록, 가구 없는 사람이면 가구 없음 화면이다.
  * 흉내 응답은 상태를 갖는다(제거 뒤 구성원이 한 명, 나간 뒤 가구 없음).
@@ -19,6 +19,7 @@ import {
   type ApiCall,
   me,
   members,
+  holdNext,
   mockApi,
   networkError,
   noContent,
@@ -386,7 +387,7 @@ describe('제거의 재인증', () => {
 })
 
 describe('가구 나가기 확인 화면(member)', () => {
-  it('US3-5: 가구 나가기를 누르면 요청 없이 /household/leave로 가서 문구와 두 버튼이 보이고 재인증 안내는 없다', async () => {
+  it('002/US3-5: 가구 나가기를 누르면 나가기 요청 없이 /household/leave로 가서 문구와 두 버튼이 보이고 재인증 안내는 없다', async () => {
     api = mockApi(server({ household: asMember }))
     openAt('/household')
     await screen.findByText(TITLE)
@@ -765,5 +766,118 @@ describe('늦게 온 응답과 로그인 만료', () => {
     expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
     expect(bodyText()).not.toContain('user2@example.com')
     expect(screen.queryByText(RETRY)).toBeNull()
+  })
+})
+
+describe('구성원 목록 다시 읽기', () => {
+  const householdGets = () => callsOf('GET', '/api/v1/household')
+
+  it('004/FR-029: 관심 단지 목록에서 가족 초대로 들어가면 목록을 다시 읽어 그 사이 들어온 구성원이 보인다', async () => {
+    const inner = server({ household: members })
+    let reads = 0
+    // 첫 조회 뒤에 두 번째 사람이 들어왔다
+    api = mockApi((call) => (is(call, 'GET', '/api/v1/household') ? (++reads === 1 ? members : owner2) : inner(call)))
+    openAt('/')
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(householdGets()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
+    await settle()
+    expect(bodyText()).toContain('user2@example.com')
+    expect(rowOf('user2@example.com').textContent).toContain('아빠')
+    expect(householdGets()).toHaveLength(2)
+  })
+
+  it('004/FR-029: 가족 초대 화면을 주소로 직접 연 첫 조회는 목록을 한 번만 읽는다', async () => {
+    api = mockApi(server({ household: owner2 }))
+    openAt('/household')
+    await screen.findByText(TITLE)
+    await settle()
+    expect(householdGets()).toHaveLength(1)
+  })
+
+  it('004/FR-029: member가 가족 초대 화면에서 가구 나가기 확인으로 들어가면 목록을 다시 읽는다', async () => {
+    api = mockApi(server({ household: asMember }))
+    openAt('/household')
+    await screen.findByText(TITLE)
+    await settle()
+    expect(householdGets()).toHaveLength(1)
+    fireEvent.click(within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN }))
+    await screen.findByText(LEAVE_GUIDE)
+    await settle()
+    expect(householdGets()).toHaveLength(2)
+    expect(leaveCalls()).toEqual([])
+  })
+
+  it('004/FR-029: member가 /household/delete를 주소로 연 뒤 가족 초대로 들어가면 목록을 다시 읽어 그 사이 바뀐 표시 이름이 보인다', async () => {
+    const inner = server({ household: asMember })
+    const renamed: Reply = {
+      status: 200,
+      body: {
+        members: [
+          { userId: 1, displayName: '민지엄마', role: 'owner', loginEmail: 'owner@example.com', emailVerified: true, me: false },
+          { userId: 2, displayName: '엄마', role: 'member', loginEmail: 'user1@example.com', emailVerified: true, me: true },
+        ],
+      },
+    }
+    let reads = 0
+    api = mockApi((call) => (is(call, 'GET', '/api/v1/household') ? (++reads === 1 ? asMember : renamed) : inner(call)))
+    openAt('/household/delete')
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(householdGets()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
+    await settle()
+    expect(householdGets()).toHaveLength(2)
+    expect(rowOf('owner@example.com').textContent).toContain('민지엄마')
+  })
+
+  it('004/FR-029: owner가 /household/leave를 주소로 연 뒤 가족 초대로 들어가면 목록을 다시 읽는다', async () => {
+    api = mockApi(server({ household: owner2 }))
+    openAt('/household/leave')
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(householdGets()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await screen.findByText(TITLE)
+    await settle()
+    expect(householdGets()).toHaveLength(2)
+  })
+
+  it('004/FR-029: member가 가구 나가기 확인에서 취소로 돌아오면 목록을 다시 읽지 않는다', async () => {
+    api = mockApi(server({ household: asMember }))
+    openAt('/household')
+    await screen.findByText(TITLE)
+    fireEvent.click(within(rowOf('user1@example.com')).getByRole('button', { name: LEAVE_OPEN }))
+    await screen.findByText(LEAVE_GUIDE)
+    await settle()
+    expect(householdGets()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: CANCEL }))
+    await screen.findByText(TITLE)
+    await settle()
+    expect(householdGets()).toHaveLength(2)
+    expect(leaveCalls()).toEqual([])
+  })
+
+  it('004/FR-029: 다시 읽는 응답이 오기 전에는 가족 초대 화면이 이전 목록을 보이고, 응답이 오면 새 구성원이 보인다', async () => {
+    const inner = server({ household: members })
+    let reads = 0
+    api = mockApi((call) => (is(call, 'GET', '/api/v1/household') ? (++reads === 1 ? members : owner2) : inner(call)))
+    openAt('/')
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    const hold = holdNext('GET', '/api/v1/household')
+    fireEvent.click(screen.getByRole('button', { name: FAMILY }))
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    screen.getByText(TITLE)
+    rowOf('user1@example.com')
+    expect(bodyText()).not.toContain('user2@example.com')
+    act(() => hold.release())
+    await settle()
+    expect(rowOf('user2@example.com').textContent).toContain('아빠')
+    expect(householdGets()).toHaveLength(2)
   })
 })
