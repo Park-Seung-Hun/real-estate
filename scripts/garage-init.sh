@@ -27,10 +27,11 @@ PHOTO_KEY_NAME="api-$PHOTO_BUCKET"
 g() { docker compose exec -T garage /garage "$@" 2>/dev/null; }
 
 # 사진 버킷 키로 S3 API를 호출한다. 표준 입력으로 curl 설정의 url 줄을 받는다.
-# 키는 프로세스 목록에 보이지 않게 인자가 아니라 표준 입력으로 준다
+# 키는 프로세스 목록에 보이지 않게 인자가 아니라 표준 입력으로 준다.
+# -q는 첫 인자일 때만 ~/.curlrc를 읽지 않게 한다. --path-as-is가 없으면 키의 ../를 줄여 다른 파일로 요청이 간다
 s3() {
     { printf 'user = "%s:%s"\n' "$photo_access_key" "$photo_secret_key"; cat; } \
-        | curl -sf --fail-early --globoff --max-time 30 --aws-sigv4 'aws:amz:garage:s3' -X "$1" -K -
+        | curl -q -sf --fail-early --globoff --path-as-is --max-time 30 --aws-sigv4 'aws:amz:garage:s3' -X "$1" -K -
 }
 
 # e2e용 사진 버킷만 비운다. 목록은 한 번에 1,000개까지 와서 빌 때까지 되풀이한다
