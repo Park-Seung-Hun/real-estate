@@ -2,10 +2,15 @@ import { expect, test, type Page } from '@playwright/test'
 import { button, expectMobileLayout, field, heading, loginWithFakeGoogle, SEED_COMPLEX } from './support'
 
 const NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소를 확인하세요.'
+const FAILED = '지도를 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
+const IMAGE_URL = 'https://api.vworld.kr/**'
+// 실제 요청 크기(640x320)의 검은 PNG
 const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAoAAAAFAAQAAAAAEtvCnAAAAMElEQVR42u3BMQEAAADCoPVPbQwfoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+BmVAAAE4YonqAAAAAElFTkSuQmCC',
   'base64',
 )
+// 입력란이 받는 가장 긴 100자
+const LONG_ADDRESS = `가상동 ${'가'.repeat(96)}`
 
 const mapImage = (page: Page) => page.getByRole('img', { name: '매물 위치 지도', exact: true })
 
@@ -15,6 +20,8 @@ async function expectMap(page: Page, address: string) {
   await expect(page.getByText('출처: 브이월드', { exact: true })).toBeVisible()
   await expect(mapImage(page)).toBeVisible()
   await expect.poll(() => mapImage(page).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  // 그림 칸은 안에서 스크롤해, 넓게 그려진 그림이 문서의 가로 스크롤에 드러나지 않는다.
+  expect((await mapImage(page).boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
 }
 
 async function expectAllButtonsClickable(page: Page) {
@@ -45,7 +52,7 @@ async function changeAddressAndSave(page: Page, address: string, save: string) {
   await button(page, save).click({ delay: 500 })
 }
 
-test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-10 매물 등록, 수정, 상세에서 지도와 안내를 보고 저장(360px)', async ({
+test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-10 005/US3-7 매물 등록, 수정, 상세에서 지도와 안내를 보고 저장(360px)', async ({
   page,
 }) => {
   test.setTimeout(120_000)
@@ -53,7 +60,7 @@ test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-
   page.on('console', (message) => {
     if (message.text().includes('Content Security Policy')) cspViolations.push(message.text())
   })
-  await page.route('https://api.vworld.kr/**', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
+  await page.route(IMAGE_URL, (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
 
   await test.step('가구를 만들고 관심 단지 추가', async () => {
     await page.goto('/')
@@ -75,6 +82,11 @@ test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-
     await expectAllButtonsClickable(page)
     const withMap = await mapHeight(page)
     expect(withMap).toBeGreaterThan(0)
+
+    await field(page, '주소').fill(LONG_ADDRESS)
+    await field(page, '주소').blur()
+    await expectMap(page, LONG_ADDRESS)
+    expect(await mapHeight(page)).toBe(withMap)
 
     await field(page, '주소').fill('없는주소 1')
     await expect(mapImage(page)).toHaveCount(0)
@@ -126,6 +138,18 @@ test('005/SC-001 005/SC-002 005/SC-006 005/FR-006 005/FR-015 005/FR-016 005/US2-
     await expectDetail(page, '예시로 34')
     await expect(page.getByText('102동', { exact: true })).toBeVisible()
     await expectMap(page, '예시로 34')
+  })
+
+  await test.step('지도 그림을 불러오지 못하면 그림 대신 안내', async () => {
+    await page.unroute(IMAGE_URL)
+    const failed = page.waitForEvent('requestfailed', (request) => request.url().startsWith('https://api.vworld.kr/'))
+    await page.reload()
+    // 가로채지 않은 요청은 playwright.config.ts의 규칙이 이름 찾기에서 막는다.
+    expect((await failed).failure()?.errorText).toBe('net::ERR_NAME_NOT_RESOLVED')
+    await expect(page.getByText(FAILED, { exact: true })).toBeVisible()
+    await expect(mapImage(page)).toHaveCount(0)
+    await expect(page.getByText('출처: 브이월드', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(/^찾은 주소: /)).toHaveCount(0)
   })
 
   expect(cspViolations).toEqual([])
