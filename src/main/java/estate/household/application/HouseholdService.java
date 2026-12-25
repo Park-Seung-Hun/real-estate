@@ -112,8 +112,8 @@ public class HouseholdService {
     public void deleteHousehold(long householdId, Instant lastGoogleAuthAt) {
         reauthJudge.require(lastGoogleAuthAt);
         lock(householdId);
+        // 010 방문 알림 발송 기록: 매물을 참조하므로 매물보다 먼저 삭제한다. deleteAllOf를 "매물 번호 받기(잠금)"와 "삭제"로 나눠 그 사이에 더한다(C4 컴포넌트의 삭제 연쇄)
         listings.deleteAllOf(householdId);
-        // 010 방문 알림 발송 기록: 그 가구의 행 삭제를 여기(잠금 뒤, 초대 삭제 앞)에 더한다(research R10)
         invitations.deleteAllByHousehold(householdId);
         members.deleteAllByHousehold(householdId);
         households.deleteHousehold(householdId);
