@@ -82,10 +82,14 @@ class AskingPriceTest {
         add(world.ownerA(), 91000, "호갱노노", today);
 
         // 가장 이른 날짜 뒤에 가운데 날짜를 넣어 저장한 순서와 날짜 순서가 갈리게 한다
-        add(world.ownerA(), 90000, "직방", "2026-11-01");
+        JsonNode added = add(world.ownerA(), 90000, "직방", "2026-11-01");
         add(world.ownerA(), 97000, "중개사무소", "2026-11-15");
 
         JsonNode listing = ListingWrite.read(mvc, world.ownerA().cookie(), id);
+        // 201 본문은 현재 호가가 아니라 방금 추가한 호가다. 이력의 맨 끝이 2026-11-01이다
+        assertThat(added).isEqualTo(JSON.readTree("""
+                {"askingPriceId": %d, "amount": 90000, "source": "직방", "checkedOn": "2026-11-01"}"""
+                .formatted(listing.path("askingPrices").path(3).path("askingPriceId").longValue())));
         assertThat(listing.path("askingPrice")).isEqualTo(JSON.readTree("""
                 {"amount": 91000, "source": "호갱노노", "checkedOn": "%s"}""".formatted(today)));
         assertThat(listing.path("askingPrices")).extracting(p -> p.path("checkedOn").asString() + " " + p.path("amount").longValue())
