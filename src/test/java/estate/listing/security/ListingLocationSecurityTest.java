@@ -141,16 +141,19 @@ class ListingLocationSecurityTest {
         expectFoundThroughGeocoder(world.ownerA(), id);
     }
 
-    /** 지번 요청에 지오코더가 보인 동작 하나와 그때의 result, 로그 문장. 못 찾음은 도로명까지 요청한다. logged가 null이면 어댑터가 로그를 남기지 않는다. */
+    /** 지번 요청에 지오코더가 보인 동작 하나와 그때의 result, 로그 문장(정규식). 못 찾음은 도로명까지 요청한다. logged가 null이면 어댑터가 로그를 남기지 않는다. */
     enum Outcome {
         SUCCESS(Reply.body(FOUND), "FOUND", null),
         NOT_FOUND(Reply.body(FakeGeocoderServer.notFound()), "NOT_FOUND", null),
         ERROR_ECHOES_ADDRESS(Reply.body(FakeGeocoderServer.error("INVALID_KEY", "입력한 값 " + ADDRESS + " " + FakeGeocoderServer.KEY)),
                 "UNAVAILABLE", "지오코더 호출 실패: INVALID_KEY"),
         HTTP_500(Reply.status(500, ADDRESS + " " + ENCODED + " " + FakeGeocoderServer.KEY), "UNAVAILABLE", "지오코더 호출 실패: HTTP 500"),
-        DISCONNECTED(Reply.disconnect(), "UNAVAILABLE", "지오코더 호출 실패: "),
+        // 감싼 예외가 아니라 원인 예외의 이름이 남는다(research R7). 정확한 이름은 JDK마다 다를 수 있다
+        DISCONNECTED(Reply.disconnect(), "UNAVAILABLE", "지오코더 호출 실패: (?!ResourceAccessException)\\w+Exception"),
         // 테스트 설정의 읽기 시간은 1초다
-        TIMEOUT(Reply.body(FOUND).after(Duration.ofMillis(1500)), "UNAVAILABLE", "지오코더 호출 실패: "),
+        TIMEOUT(Reply.body(FOUND).after(Duration.ofMillis(1500)), "UNAVAILABLE", "지오코더 호출 실패: \\w*Timeout\\w*Exception"),
+        OVER_REQUEST_LIMIT(Reply.body(FakeGeocoderServer.error("OVER_REQUEST_LIMIT",
+                "입력한 값 " + ADDRESS + " " + ENCODED + " " + FakeGeocoderServer.KEY)), "LIMIT_EXCEEDED", "지오코더 호출 실패: OVER_REQUEST_LIMIT"),
         NOT_JSON(Reply.body("<html>" + ADDRESS + " " + FakeGeocoderServer.KEY + "</html>"), "UNAVAILABLE",
                 "지오코더 호출 실패: 해석하지 못한 응답"),
         UNKNOWN_CODE(Reply.body(FakeGeocoderServer.error(ADDRESS, "가짜 오류 문장")), "UNAVAILABLE", "지오코더 호출 실패: 알 수 없는 코드");
@@ -229,7 +232,7 @@ class ListingLocationSecurityTest {
         if (outcome.logged == null) {
             assertThat(output.getAll()).doesNotContain("지오코더 호출 실패");
         } else {
-            assertThat(output.getAll()).contains(outcome.logged);
+            assertThat(output.getAll()).containsPattern(outcome.logged);
         }
         expectNoLeak(output, body);
     }

@@ -547,6 +547,20 @@ describe('위치 요청의 응답(005/FR-014, 005/US1-9, 005 research R8)', () =
     expectNoListing()
   })
 
+  it('005/FR-014: 로그아웃 뒤 늦게 온 위치 요청의 403 NO_HOUSEHOLD는 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', async () => {
+    api = mockApi(server({ location: () => noHousehold }).handler)
+    const hold = await reach(location)
+    await leaveToHome()
+    press(LOGOUT)
+    await screen.findByRole('link', { name: LOGIN })
+    await settle()
+    const reads = householdReads(api).length
+
+    act(() => hold.release())
+    await expectOnlyLoginScreen()
+    expect(householdReads(api)).toHaveLength(reads)
+  })
+
   it('005/FR-014: 첫 화면으로 돌아간 뒤 온 위치 응답은 첫 화면을 바꾸지 않는다', async () => {
     api = mockApi(server({ location: () => mapFound(listingBody.address) }).handler)
     const hold = await reach(location)
