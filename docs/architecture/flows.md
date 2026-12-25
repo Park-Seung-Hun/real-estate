@@ -288,7 +288,7 @@ sequenceDiagram
 
 ### 삭제 연쇄와 겹칠 때
 
-API 서버의 삭제 연쇄(매물 삭제, 가구 삭제, 탈퇴)가 발송 기록을 삭제하는 동안 알림 발송기가 같은 매물이나 같은 사람의 발송 기록 행을 만들 수 있습니다. 삭제 연쇄는 삭제할 부모 행을 `SELECT ... FOR UPDATE`로 먼저 잠근 뒤 발송 기록부터 삭제합니다. 아래는 매물 삭제의 예입니다.
+API 서버의 삭제 연쇄(매물 삭제, 가구 삭제, 탈퇴)가 발송 기록을 삭제하는 동안 알림 발송기가 같은 매물이나 같은 사람의 발송 기록 행을 만들 수 있습니다. 삭제 연쇄는 삭제할 부모 행을 `SELECT ... FOR UPDATE`로 먼저 잠근 뒤 발송 기록부터 삭제합니다. 매물 삭제는 매물 행보다 먼저 가구 행을 공유 잠금으로 잠급니다. 아래는 매물 삭제의 예입니다.
 
 ```mermaid
 sequenceDiagram
@@ -300,12 +300,14 @@ sequenceDiagram
 
   alt 발송기의 행이 먼저 커밋됨
     delivery->>db: 그 매물의 방문 알림 행 만들기, 커밋
-    listing->>db: 트랜잭션 시작, 매물 행 SELECT ... FOR UPDATE
+    listing->>db: 트랜잭션 시작, 가구 행 SELECT ... FOR KEY SHARE, 구성원 다시 확인
+    listing->>db: 매물 행 SELECT ... FOR UPDATE
     listing->>notiSet: 그 매물의 방문 알림 발송 기록 삭제
     notiSet->>db: 방금 커밋된 행까지 notification_delivery 삭제
     listing->>db: 호가 이력, 임장 기록, 매물 삭제, 커밋
   else 삭제 연쇄가 먼저 매물 행을 잠금
-    listing->>db: 트랜잭션 시작, 매물 행 SELECT ... FOR UPDATE
+    listing->>db: 트랜잭션 시작, 가구 행 SELECT ... FOR KEY SHARE, 구성원 다시 확인
+    listing->>db: 매물 행 SELECT ... FOR UPDATE
     delivery->>db: 그 매물의 방문 알림 행 만들기
     Note over db: 외래 키 확인이 매물 행 잠금이 해제되기를 기다림
     listing->>notiSet: 그 매물의 방문 알림 발송 기록 삭제
@@ -320,7 +322,7 @@ PostgreSQL은 외래 키가 있는 행을 만들 때 참조하는 부모 행에 
 
 | 동작 | 먼저 잠그는 부모 행 | 잠그는 곳 |
 |---|---|---|
-| 매물 삭제 | 그 매물 | 매물과 기록 모듈의 관심 단지와 매물 |
+| 매물 삭제 | 가구 행(공유 잠금), 그다음 그 매물 | 매물과 기록 모듈의 관심 단지와 매물 |
 | 가구 삭제 | 그 가구의 매물들 | 매물과 기록 모듈의 "그 가구의 매물 번호 받기" 공개 인터페이스. 잠근 뒤 매물 번호를 가구 모듈에 반환하고, 가구 모듈이 그 번호를 알림 모듈에 넘깁니다 |
 | 탈퇴 | 사용자 행 | 사용자와 인증 모듈의 내 정보와 탈퇴 |
 
@@ -354,6 +356,7 @@ sequenceDiagram
   participant sec as 보안 필터와 로그인 처리
   participant authz as 권한 확인기
   participant visit as 임장 기록
+  participant house as 가구와 구성원과 초대
   participant crypto as 개인정보 암호화
   participant photoAd as 사진 파일 저장소 어댑터
   participant s3 as S3 호환 오브젝트 저장소(사진 버킷)
@@ -363,8 +366,18 @@ sequenceDiagram
   api->>sec: 권한 확인 1단계, 세션 확인
   api->>authz: 권한 확인 2, 3단계, 멤버십과 visit_log:write
   api->>visit: 기록 저장
-  visit->>db: 4단계, 세션 가구 번호를 조건에 넣어 매물 찾기
+  visit->>house: 트랜잭션 시작, 가구 행 공유 잠금과 구성원 다시 확인
+  house->>db: 세션 가구의 household 행 SELECT ... FOR KEY SHARE, 멤버십 읽기
+  Note over visit,house: 가구가 삭제되었거나 구성원이 아니면 403
+  visit->>db: 4단계, 세션 가구 번호를 조건에 넣어 매물 행 SELECT ... FOR UPDATE
   visit->>db: 5단계, 수정하는 기록이면 작성자가 요청한 사람인지
+  opt 수정하는 기록
+    visit->>db: 매물의 단지가 가구의 관심 단지인지(뺀 단지면 409)
+  end
+  visit->>db: 같은 방문일의 다른 내 기록이 있는지(있으면 409)
+  opt 새 기록
+    visit->>db: 가구의 현재 체크리스트 항목 읽기
+  end
   loop 사진마다
     visit->>visit: storage_key 만들기(가구 번호/임의 UUID)
     visit->>crypto: AES-GCM 암호화(storage_key를 추가 인증 데이터로)
@@ -374,15 +387,19 @@ sequenceDiagram
   alt 파일 저장 실패
     visit-->>api: 오류, 행을 저장하지 않음
   else 모든 파일 저장
-    visit->>db: visit_log, visit_log_check, visit_photo 저장, 커밋
+    visit->>db: visit_log, visit_log_check, visit_photo 저장(새 기록이고 관심 단지가 아니면 interest_complex 행도), 커밋
     visit-->>api: 저장한 기록
   end
   api-->>web: 결과
 ```
 
+- 새 기록과 수정 모두 가구 행을 공유 잠금으로 잠그고 아직 이 가구의 구성원인지 다시 확인한 뒤 매물 행을 잠급니다. 가구가 삭제되었거나 구성원이 아니면 403입니다.
+- 수정은 뺀 단지의 매물이면 409입니다. 새 기록은 같은 방문일의 내 기록이 있으면, 수정은 방문일을 바꿔 다른 내 기록과 겹치면 409입니다.
+- 새 기록은 가구의 현재 체크리스트 항목마다 이름, 순서, 체크 여부를 복사하고, 그 단지가 관심 단지가 아니면 관심 단지로 만듭니다.
+- 수정은 저장된 항목의 이름과 순서를 그대로 두고 체크 여부만 바꿉니다.
 - `visit_photo.storage_key`는 사진 버킷 안의 `{household_id}/{임의 UUID}`입니다. 오브젝트 키를 먼저 만들고, 그 키를 추가 인증 데이터(AAD)로 넣어 암호화한 뒤 저장합니다. 사진을 다운로드할 때 복호화에도 같은 키를 넣습니다. 저장소 접근 키를 탈취한 사람이 남의 암호문을 자기 오브젝트 키(`storage_key`) 위치로 옮겨도 복호화되지 않게 하려는 것입니다.
 - 파일을 먼저 저장하고 `visit_photo` 행을 저장합니다. 행이 없는 파일은 아래 사진 파일 정리가 삭제할 수 있지만, 파일이 없는 행은 열리지 않는 사진으로 남기 때문입니다.
-- GPS 등 메타데이터를 삭제할지와 어디서 삭제할지는 임장 기록 기능 명세에서 정합니다.
+- GPS 등 메타데이터를 삭제할지와 어디서 삭제할지는 사진 기능 명세(008)에서 정합니다.
 
 ### 사진 보기
 
@@ -424,6 +441,7 @@ sequenceDiagram
   participant web as 웹 화면
   participant api as 화면 API
   participant visit as 임장 기록
+  participant house as 가구와 구성원과 초대
   participant db as 데이터베이스(PostgreSQL)
   participant photoAd as 사진 파일 저장소 어댑터
   participant s3 as S3 호환 오브젝트 저장소(사진 버킷)
@@ -431,7 +449,12 @@ sequenceDiagram
   web->>api: 임장 기록 삭제, 또는 사진 삭제
   Note over api: 권한 확인 1~3단계, visit_log:write
   api->>visit: 삭제
-  visit->>db: 4, 5단계, 내 가구의 기록이고 내가 작성한 기록인지
+  visit->>house: 트랜잭션 시작, 가구 행 공유 잠금과 구성원 다시 확인
+  house->>db: 세션 가구의 household 행 SELECT ... FOR KEY SHARE, 멤버십 읽기
+  Note over visit,house: 가구가 삭제되었거나 구성원이 아니면 403
+  visit->>db: 4단계, 내 가구의 기록인지, 그 매물 행 SELECT ... FOR UPDATE
+  visit->>db: 5단계, 내가 작성한 기록인지
+  visit->>db: 매물의 단지가 가구의 관심 단지인지(뺀 단지면 409)
   visit->>db: visit_photo 행(기록 삭제면 visit_log_check, visit_log도) 삭제, 커밋
   alt 커밋 실패
     Note over visit: 행이 롤백되고 파일은 삭제하지 않음
@@ -452,6 +475,7 @@ sequenceDiagram
   participant web as 웹 화면
   participant api as 화면 API
   participant listing as 관심 단지와 매물
+  participant house as 가구와 구성원과 초대
   participant notiSet as 알림 설정
   participant db as 데이터베이스(PostgreSQL)
   participant visit as 임장 기록
@@ -460,7 +484,10 @@ sequenceDiagram
   web->>api: 매물 삭제
   Note over api: 권한 확인 1~3단계, listing:write
   api->>listing: 매물 삭제
-  listing->>db: 트랜잭션 시작, 4단계 조건을 넣어 매물 행 SELECT ... FOR UPDATE
+  listing->>house: 트랜잭션 시작, 가구 행 공유 잠금과 구성원 다시 확인
+  house->>db: 세션 가구의 household 행 SELECT ... FOR KEY SHARE, 멤버십 읽기
+  Note over listing,house: 가구가 삭제되었거나 구성원이 아니면 403
+  listing->>db: 4단계 조건을 넣어 매물 행 SELECT ... FOR UPDATE
   listing->>db: 그 매물의 단지가 가구의 관심 단지인지
   listing->>db: 요청한 사람이 작성하지 않은 임장 기록이 있는지(author_id가 빈 기록 포함)
   alt 관심 단지에서 뺀 단지의 매물
@@ -470,7 +497,7 @@ sequenceDiagram
   else 관심 단지이고 그런 기록이 있음
     listing->>db: 롤백
     listing-->>api: 거절
-    api-->>web: 거절 문구
+    api-->>web: 409 LISTING_HAS_OTHERS_VISIT_LOG, 거절 문구
   else 관심 단지이고 그런 기록이 없음
     listing->>notiSet: 그 매물의 방문 알림 발송 기록 삭제
     notiSet->>db: notification_delivery 삭제
@@ -482,7 +509,8 @@ sequenceDiagram
   end
 ```
 
-- 그 매물에 요청한 사람이 작성하지 않은 임장 기록(작성자가 나가 `author_id`가 빈 기록 포함)이 있으면 매물 삭제를 거절하고 "다른 구성원의 기록이 있어 지울 수 없습니다"를 보입니다. 매물 상태를 바꾸라는 안내는 넣지 않습니다. 상태 코드와 오류 코드는 기능 명세에서 정합니다.
+- 그 매물에 요청한 사람이 작성하지 않은 임장 기록(작성자가 나가 `author_id`가 빈 기록 포함)이 있으면 매물 삭제를 거절하고 "다른 구성원의 기록이 있어 지울 수 없습니다"를 보입니다. 매물 상태를 바꾸라는 안내는 넣지 않습니다. 이때 409 `LISTING_HAS_OTHERS_VISIT_LOG`로 응답합니다.
+- 매물 삭제는 가구 행을 공유 잠금으로 먼저 잠그고 아직 이 가구의 구성원인지 다시 확인한 뒤 매물 행을 잠급니다. 가구가 삭제되었거나 구성원이 아니면 403입니다.
 - 관심 단지와 매물은 사진 파일 저장소 어댑터를 직접 호출하지 않고, 커밋 뒤 임장 기록 컴포넌트에 삭제한 사진 행의 오브젝트 키를 넘겨 파일을 삭제하게 합니다. 사진 파일 삭제는 임장 기록이 맡습니다.
 - 관심 단지의 매물 가운데 기록이 없거나 요청한 사람의 기록만 있는 매물은 삭제합니다. 남의 기록이 있는지는 매물 행을 잠근 뒤 확인하므로, 확인과 삭제 사이에 다른 구성원이 그 매물에 새 기록을 저장하지 못합니다.
 
@@ -516,6 +544,9 @@ sequenceDiagram
 | 기록 저장과 사진 업로드 | 권한 확인 1~5단계에 걸림 | 그 요청. 걸린 단계의 상태 코드로 응답합니다 | 바뀌는 것 없음 | 없음 |
 | 기록 저장과 사진 업로드 | 파일 저장 실패 | 그 요청 | 바뀌는 것 없음 | 먼저 저장한 사진 파일. 사진 파일 정리가 삭제합니다 |
 | 기록 저장과 사진 업로드 | 행 저장 실패 | 그 요청 | 롤백되어 바뀌는 것 없음 | 저장한 사진 파일 모두. 사진 파일 정리가 삭제합니다 |
+| 기록 저장과 사진 업로드 | 같은 방문일의 다른 내 기록이 있음 | 그 요청(409) | 바뀌는 것 없음 | 없음 |
+| 기록 저장과 사진 업로드, 사진과 기록 삭제, 매물 삭제 | 요청한 사람이 가구에서 제거되거나 나감 | 그 요청(403) | 바뀌는 것 없음 | 바뀌는 것 없음 |
+| 기록 저장과 사진 업로드, 사진과 기록 삭제 | 뺀 단지의 기록 수정이나 삭제 | 그 요청(409) | 바뀌는 것 없음 | 바뀌는 것 없음 |
 | 사진 보기 | 다른 가구의 사진이거나 없는 사진 | 그 요청(404) | 바뀌는 것 없음 | 그대로 |
 | 사진 보기 | 복호화나 인증 태그 확인 실패 | 그 요청 | 바뀌는 것 없음 | 그대로 |
 | 사진과 기록 삭제, 매물 삭제 | 커밋 실패 | 그 요청 | 롤백되어 바뀌는 것 없음 | 그대로 |
@@ -734,7 +765,7 @@ sequenceDiagram
 |---|---|
 | 메일 발송 서비스 | 009(거래 알림) plan |
 | S3 호환 오브젝트 저장소의 업체 | 배포 환경을 정할 때([결정 기록 0014](../adr/0014-file-storage.md)) |
-| 사진 형식, 크기 제한, GPS 등 메타데이터를 삭제할지와 어디서 삭제할지 | 임장 기록 기능 명세 |
+| 사진 형식, 크기 제한, GPS 등 메타데이터를 삭제할지와 어디서 삭제할지 | 사진 기능 명세(008) |
 | collector 중복 실행 잠금 | 3단계([결정 기록 0004](../adr/0004-staged-adoption.md)) |
 | 재수집 기간 | [결정 기록 0009](../adr/0009-refetch-window.md)(정함) |
 | 같은 날 여러 번 실행할 때 앞 실행의 호출 수를 아는 방법 | 3단계([결정 기록 0004](../adr/0004-staged-adoption.md)) |
