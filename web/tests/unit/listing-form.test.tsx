@@ -30,6 +30,7 @@ import {
   CUSTOM,
   field,
   fill,
+  fillRequiredExceptAddress,
   ID,
   NAME,
   openAt,
@@ -231,10 +232,8 @@ async function openForm() {
 
 /** 필수 값 가운데 처음 값이 없는 것만 채운다. */
 function fillRequired() {
-  fill('동', '101동')
+  fillRequiredExceptAddress()
   fill('호', '1203호')
-  fill('호가(만원)', '92000')
-  fill('호가 출처', '네이버 부동산')
 }
 
 const baseBody = {
