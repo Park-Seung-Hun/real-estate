@@ -136,7 +136,7 @@ public class ListingService {
         listings.getReferenceById(listingId).changeStatus(request.status());
     }
 
-    /** 매물 행 잠금, 본문 검증, 관심 단지 순서다(006 research R1). 매물의 버전은 바꾸지 않는다. */
+    /** 매물 행 잠금, 본문 검증, 관심 단지 순서다(006 research R2). 매물의 버전은 바꾸지 않는다. */
     @Transactional
     public AskingPriceItem addAskingPrice(long householdId, long listingId, String body) {
         long complexId = lock(householdId, listingId);
