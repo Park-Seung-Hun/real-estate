@@ -266,6 +266,21 @@ class JpegMetadataTest {
     }
 
     @Test
+    @DisplayName("008/FR-006: 가로와 세로와 색 성분 수를 다 담지 못하는 짧은 그림 크기 구간은 뒤가 온전해도 거절된다")
+    void rejectsShortSizeSegmentInCompletePhoto() {
+        // 길이 7: 정밀도, 세로, 가로까지만 있고 색 성분 수가 없다
+        byte[] shortSize = segment(SOF0, bytes(8, 0, 24, 0, 40));
+
+        assertRejected(BASELINE, replace(BASELINE, first(BASELINE, SOF0), shortSize));
+    }
+
+    @Test
+    @DisplayName("008/FR-004 008/FR-006: 내용이 없는 메타데이터 구간(길이 2)은 거절하지 않고 없애며 결과가 메타데이터 없는 사진과 같다")
+    void removesEmptyMetadataSegment() {
+        assertThat(stripped(insertAfterSoi(BASELINE, segment(COM, new byte[0])))).isEqualTo(stripped(BASELINE));
+    }
+
+    @Test
     @DisplayName("008/FR-006: PNG와 글자는 거절된다")
     void rejectsOtherFormats() throws IOException {
         ByteArrayOutputStream png = new ByteArrayOutputStream();
