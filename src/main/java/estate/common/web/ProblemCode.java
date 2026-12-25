@@ -26,7 +26,12 @@ public enum ProblemCode {
             "링크는 가족에게 보내세요."),
     COMPLEX_NOT_INTEREST(HttpStatus.CONFLICT, "complex-not-interest", "관심 단지가 아닌 단지의 매물입니다",
             "임장 후보로 다시 추가하면 볼 수 있습니다."),
-    LISTING_MODIFIED(HttpStatus.CONFLICT, "listing-modified", "다른 구성원이 먼저 수정했습니다", "매물을 다시 불러온 뒤 수정해 주세요.");
+    LISTING_MODIFIED(HttpStatus.CONFLICT, "listing-modified", "다른 구성원이 먼저 수정했습니다", "매물을 다시 불러온 뒤 수정해 주세요."),
+    VISIT_LOG_EXISTS(HttpStatus.CONFLICT, "visit-log-exists", "같은 방문일의 내 기록이 있습니다", "그 기록을 수정해 주세요."),
+    CHECKLIST_MODIFIED(HttpStatus.CONFLICT, "checklist-modified", "다른 구성원이 먼저 수정했습니다",
+            "체크리스트를 다시 불러온 뒤 수정해 주세요."),
+    LISTING_HAS_OTHERS_VISIT_LOG(HttpStatus.CONFLICT, "listing-has-others-visit-log", "다른 구성원의 기록이 있는 매물입니다",
+            "다른 구성원의 기록이 있어 지울 수 없습니다");
 
     final HttpStatus status;
     final String type;
