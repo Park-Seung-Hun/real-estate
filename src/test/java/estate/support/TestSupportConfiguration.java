@@ -21,6 +21,13 @@ public class TestSupportConfiguration {
         return new MutableClock();
     }
 
+    /** 메인의 photoStore 빈(S3)도 뜨지만 {@code PhotoStore}를 받는 곳은 이 빈을 받는다. */
+    @Bean
+    @Primary
+    FakePhotoStore fakePhotoStore(MutableClock clock) {
+        return new FakePhotoStore(clock);
+    }
+
     /** Spring이 시작할 때 discovery 문서를 읽으므로 issuer 주소를 컨텍스트 시작 때 넣는다. */
     @Bean
     static DynamicPropertyRegistrar fakeGoogleProperties() {
