@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
 """테스트 @DisplayName의 명세 ID(FR, SC, US 시나리오)를 현재 spec.md와 대조한다.
 
-사용법: spec-trace [--feature 001|002|003] [--tests-dir src/test/java/estate]
-종료 코드: 0 정상(명세에 없는 ID가 있어도 0), 1 명세나 테스트 폴더를 못 읽음, 2 사용법 오류.
+사용법: spec-trace [--root DIR] [--feature NNN] [--tests-dir src/test/java/estate] [--strict]
+        spec-trace [--root DIR] --changed BASE [--strict]
+
+기능 목록은 <루트>/specs/ 아래 spec.md가 있는 NNN-이름 폴더에서 읽는다. --root의 기본은 이 스크립트가 있는 저장소다.
+--changed는 BASE와 HEAD의 병합 기준점부터 작업 트리(추적하지 않는 새 파일 포함)까지 새로 생기거나 바뀐
+테스트 이름(src/test/java의 테스트 메서드, web/tests의 test와 it)만 판정한다. 이때 --feature와 --tests-dir은 쓰지 않는다.
+--strict의 실패 조건: --changed에서는 ID 없는 이름이나 명세에 없는 ID를 가리킨 이름, 그 밖에는 명세에 없는 ID를 가리키는 테스트.
+
+종료 코드: 0 정상(--strict가 없으면 판정 결과와 상관없이 0),
+1 --strict의 실패 조건에 해당하거나 명세, 테스트 폴더, 파일을 못 읽음(못 읽은 경우 stderr 첫 줄이 '읽기 실패:'),
+2 사용법 오류나 BASE를 못 찾음.
 """
 import argparse
 import re
+import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SPECS = {"001": "001-login", "002": "002-household-sharing", "003": "003-trade-collection"}
-PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003"}
+FEATURE_DIR = re.compile(r"(\d{3})-.+")
+PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003", "listing": "004"}
 TEST_ANN = {"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"}
 LIMITS = (
     "한계: 어노테이션은 같은 줄이 아니어도 괄호 짝으로 읽지만, 메서드에 붙은 어노테이션 묶음(어노테이션 사이에 "
@@ -19,7 +30,9 @@ LIMITS = (
     "참조) 읽지 못한 것으로 세고, 클래스 DisplayName의 ID는 메서드의 ID 없음 판정에 쓰지 않는다. "
     "시나리오 번호 목록은 '### User Story N' 아래 '**Acceptance Scenarios**:' 뒤의 줄머리 'M. '로 읽고, "
     "스토리 단위 US2 같은 언급은 그 스토리의 시나리오를 덮은 것으로 치지 않는다. "
-    "spec_ids는 FR, SC, 시나리오의 합이다(스토리 제목 제외)."
+    "spec_ids는 FR, SC, 시나리오의 합이다(스토리 제목 제외). "
+    "웹 테스트 파서는 JSX 글자 안의 /*나 백틱, 정규식 리터럴 안의 따옴표 뒤에 오는 호출을 놓칠 수 있어, "
+    "--changed는 줄머리가 it이나 test 호출인 줄 수가 파서가 찾은 호출 수보다 많으면 그 차이를 읽지 못한 이름으로 센다."
 )
 
 TOKEN = re.compile(
@@ -31,9 +44,23 @@ DISPLAY_ARG = re.compile(r'(?:value\s*=\s*)?"(?:\\.|[^"\\])*"(?:\s*\+\s*"(?:\\.|
 ID_RE = re.compile(
     r"(?<![0-9A-Za-z])(?:(\d{3})/)?(?:(FR|SC)-(\d+)|US(\d+)-(\d+)|US(\d+)(?![0-9]|-\d))(?![0-9A-Za-z])"
 )
+METHOD_NAME = re.compile(r"([\w$]+)\s*\(")
+WEB_CALL = re.compile(r"(?<![\w$.])(?:test|it)(?![\w$])((?:\s*\.\s*\w+)*)\s*")
+WEB_MODIFIERS = {"only", "skip", "concurrent", "sequential", "fails", "todo", "fixme", "shuffle"}
+WEB_CURRIED = {"each", "for", "skipIf", "runIf"}
+WEB_TABLE = {"each", "for"}  # 이름의 $필드를 자료 행으로 채우는 호출
+WEB_LINE_CALL = re.compile(r"^[ \t]*(it|test)(?:\(|\.(\w+))", re.M)
+WEB_NOT_TESTS = {
+    "step", "describe", "beforeEach", "afterEach", "beforeAll", "afterAll", "use", "extend", "setTimeout", "info",
+}
+REGEX_WORDS = {"return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "await", "yield"}
 
 
 class Fail(Exception):
+    pass
+
+
+class BadBase(Exception):
     pass
 
 
@@ -77,6 +104,21 @@ def rid(kind, a, b=None):
 
 # ---------- spec.md ----------
 
+def find_specs(root):
+    """{기능 번호: 폴더 이름}. spec.md가 있는 폴더만."""
+    try:
+        dirs = sorted((root / "specs").iterdir())
+    except OSError as e:
+        raise Fail(f"명세 폴더를 읽지 못함: {root / 'specs'}: {e}")
+    out = {}
+    for p in dirs:
+        m = FEATURE_DIR.fullmatch(p.name)
+        if m and (p / "spec.md").is_file():
+            out[m.group(1)] = p.name
+    if not out:
+        raise Fail(f"명세 폴더에 spec.md가 있는 기능이 없음: {root / 'specs'}")
+    return out
+
 def parse_spec(path):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -115,7 +157,8 @@ def read_display(arg):
 
 
 def parse_test_file(src):
-    """(DisplayName 목록 [(줄, 문자열)], 읽지 못한 수, [메서드마다 DisplayName 문자열 또는 None])."""
+    """(DisplayName 목록 [(줄, 문자열)], 읽지 못한 수,
+    [메서드마다 (DisplayName 문자열 또는 None, 줄, 메서드 이름, 읽지 못한 DisplayName 인자 또는 None)])."""
     nc, bl = strip_source(src)
     anns, pos = [], 0
     while True:
@@ -139,18 +182,315 @@ def parse_test_file(src):
             blocks.append([a])
     displays, unreadable, methods = [], 0, []
     for blk in blocks:
-        mine = None
+        mine, mine_line, bad = None, None, None
         for start, _, name, arg in blk:
             if name == "DisplayName":
                 text = read_display(arg)
                 if text is None:
                     unreadable += 1
+                    mine_line, bad = nc.count("\n", 0, start) + 1, arg.strip()
                 else:
-                    displays.append((nc.count("\n", 0, start) + 1, text))
+                    mine_line = nc.count("\n", 0, start) + 1
+                    displays.append((mine_line, text))
                     mine = text
         if any(a[2] in TEST_ANN for a in blk):
-            methods.append(mine)
+            m = METHOD_NAME.search(bl, blk[-1][1])
+            if mine_line is None:
+                mine_line = nc.count("\n", 0, m.start() if m else blk[0][0]) + 1
+            methods.append((mine, mine_line, m.group(1) if m else "(이름 모름)", bad))
     return displays, unreadable, methods
+
+
+# ---------- 웹 테스트 소스 ----------
+
+def mask_web(src):
+    """같은 길이의 문자열: 주석, 문자열과 템플릿과 정규식의 내용을 공백으로 지운 것. 따옴표와 ${}는 남긴다."""
+    out = list(src)
+    n = len(src)
+
+    def erase(a, b):
+        out[a:b] = blank(src[a:b])
+
+    def closing(i, q):
+        """같은 줄에서 닫는 문자의 위치. 없으면 None."""
+        j, in_class = i + 1, False
+        while j < n and src[j] != "\n":
+            c = src[j]
+            if c == "\\":
+                j += 2
+                continue
+            if q == "/" and c in "[]":
+                in_class = c == "["
+            elif c == q and not in_class:
+                return j
+            j += 1
+        return None
+
+    def template(i):
+        """i부터 템플릿 글자를 지운다. (다음 위치, ${로 코드에 들어갔는지)."""
+        j = i
+        while j < n:
+            if src[j] == "\\":
+                j += 2
+                continue
+            if src[j] == "`":
+                erase(i, j)
+                return j + 1, False
+            if src.startswith("${", j):
+                erase(i, j)
+                return j + 2, True
+            j += 1
+        erase(i, n)
+        return n, False
+
+    def regex_allowed(i):
+        head = src[max(0, i - 80) : i].rstrip()
+        if not head or head[-1] in "(,=:[!&|?{;+-*%^~" or head.endswith("=>"):
+            return True
+        word = re.search(r"[\w$]+$", head)
+        return bool(word) and word.group(0) in REGEX_WORDS
+
+    stack, i = [], 0  # stack: 열린 중괄호. True면 템플릿의 ${
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            erase(i, j)
+            i = j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            erase(i, j)
+            i = j
+        elif c in "\"'" or (c == "/" and regex_allowed(i)):
+            j = closing(i, c)
+            if j is None:
+                i += 1
+            else:
+                erase(i + 1, j)
+                i = j + 1
+        elif c == "`":
+            i, entered = template(i + 1)
+            if entered:
+                stack.append(True)
+        elif c == "{":
+            stack.append(False)
+            i += 1
+        elif c == "}" and stack and stack.pop():
+            i, entered = template(i + 1)
+            if entered:
+                stack.append(True)
+        else:
+            i += 1
+    return "".join(out)
+
+
+def skip_space(s, i):
+    while i < len(s) and s[i].isspace():
+        i += 1
+    return i
+
+
+def skip_group(bl, i):
+    """bl[i]의 여는 괄호(또는 <, 백틱)에 맞는 닫는 문자 다음 위치."""
+    if bl[i] == "`":
+        j = bl.find("`", i + 1)
+        return len(bl) if j < 0 else j + 1
+    if bl[i] == "(":
+        return match_close(bl, i) + 1
+    depth = 0
+    for j in range(i, len(bl)):
+        if bl[j] == "<":
+            depth += 1
+        elif bl[j] == ">" and bl[j - 1] != "=":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return len(bl)
+
+
+def first_arg_end(bl, i):
+    depth = 0
+    for j in range(i, len(bl)):
+        if bl[j] in "([{":
+            depth += 1
+        elif bl[j] in ")]}":
+            if depth == 0:
+                return j
+            depth -= 1
+        elif bl[j] == "," and depth == 0:
+            return j
+    return len(bl)
+
+
+def parse_web_file(src):
+    """test, it 호출마다 (줄, 이름 또는 None, 이름을 못 읽은 첫 인자 또는 None, .each나 .for를 거쳤는지)."""
+    bl = mask_web(src)
+    out = []
+    for m in WEB_CALL.finditer(bl):
+        before = bl[max(0, m.start() - 80) : m.start()].rstrip()
+        if (before.endswith(".") and not before.endswith("...")) or re.search(r"\bfunction$", before):
+            continue
+        mods = re.findall(r"\w+", m.group(1))
+        if any(x not in WEB_MODIFIERS | WEB_CURRIED for x in mods):
+            continue
+        i = m.end()
+        table = any(x in WEB_TABLE for x in mods)
+        if any(x in WEB_CURRIED for x in mods):
+            if i < len(bl) and bl[i] == "<":
+                i = skip_space(bl, skip_group(bl, i))
+            if i >= len(bl) or bl[i] not in "(`":
+                continue
+            i = skip_space(bl, skip_group(bl, i))
+        if i >= len(bl) or bl[i] != "(":
+            continue
+        i = skip_space(bl, i + 1)
+        if i >= len(bl) or bl[i] == ")":
+            continue
+        line = src.count("\n", 0, i) + 1
+        if bl[i] in "\"'":
+            close = bl.find(bl[i], i + 1)
+            k = skip_space(bl, close + 1)
+            if close > 0 and k < len(bl) and bl[k] in ",)":
+                name = re.sub(r"\\(.)", lambda x: {"n": " ", "t": " "}.get(x.group(1), x.group(1)), src[i + 1 : close])
+                out.append((line, name, None, table))
+                continue
+        out.append((line, None, src[i : first_arg_end(bl, i)].strip(), table))
+    return out
+
+
+# ---------- 바뀐 테스트 이름 ----------
+
+WHITESPACE = re.compile(r"[ \t\r\n]+")
+EACH_FIELD = re.compile(r"\$[A-Za-z_]")
+
+def git(root, *args):
+    return subprocess.run(["/usr/bin/git", "-C", str(root), *args], capture_output=True)
+
+
+def git_out(root, *args):
+    r = git(root, *args)
+    if r.returncode != 0:
+        raise Fail(f"git {args[0]} 실패: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout.decode("utf-8", "surrogateescape")
+
+
+def is_test_source(path):
+    if path.startswith("src/test/java/"):
+        return path.endswith(".java")
+    return path.startswith("web/tests/") and path.endswith((".ts", ".tsx"))
+
+
+def names_of(path, src):
+    """파일의 테스트 이름마다 (비교 키, 줄, 이름 또는 읽지 못했으면 None, 웹의 .each나 .for 호출인지)."""
+    out = []
+    if path.endswith(".java"):
+        for text, line, method, bad in parse_test_file(src)[2]:
+            if text is not None:
+                out.append((("name", text), line, text, False))
+            elif bad is not None:
+                out.append((("unreadable", bad), line, None, False))
+            else:
+                out.append((("method", method), line, method, False))
+    else:
+        for line, name, bad, table in parse_web_file(src):
+            out.append((("name", name) if name is not None else ("unreadable", bad), line, name, table))
+    return out
+
+
+def web_call_counts(path, src):
+    """(줄머리 기준 테스트 호출 수, 파서가 찾은 호출 수). 웹 테스트가 아니면 (0, 0)."""
+    if path.endswith(".java"):
+        return 0, 0
+    lines = sum(1 for m in WEB_LINE_CALL.finditer(src) if not (m.group(1) == "test" and m.group(2) in WEB_NOT_TESTS))
+    return lines, len(parse_web_file(src))
+
+
+def changed_files(root, base):
+    """(병합 기준점, [(지금 경로, 기준점의 경로 또는 None)])."""
+    r = git(root, "merge-base", base, "HEAD")
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip() or "HEAD와 공통 조상이 없음"
+        raise BadBase(f"기준을 찾지 못함: {base}: {why}")
+    point = r.stdout.decode().strip()
+    dirs = ("src/test/java", "web/tests")
+    if not any((root / d).is_dir() for d in dirs):
+        raise Fail(f"테스트 폴더가 없음: {root} 아래 {', '.join(dirs)}")
+    fields = git_out(root, "diff", "-M", "--name-status", "-z", "--relative", point, "--", *dirs).split("\0")
+    out, i = [], 0
+    while i < len(fields) and fields[i]:
+        status = fields[i][0]
+        if status in "RC":
+            old, new, i = fields[i + 1], fields[i + 2], i + 3
+        else:
+            old, new, i = (None if status == "A" else fields[i + 1]), fields[i + 1], i + 2
+        if status != "D":
+            out.append((new, old))
+    untracked = git_out(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *dirs).split("\0")
+    out += [(path, None) for path in untracked if path]
+    return point, sorted(x for x in out if is_test_source(x[0]))
+
+
+def run_changed(root, base):
+    """판정 결과를 출력하고 (ID 없는 수, 명세에 없는 ID를 가리킨 수)를 돌려준다."""
+    specs = {f: parse_spec(root / "specs" / name / "spec.md") for f, name in find_specs(root).items()}
+    point, changed = changed_files(root, base)
+    missing, dangling, skipped = [], [], []
+    judged = unreadable = n_files = 0
+    for path, old_path in changed:
+        try:
+            text = (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise Fail(f"테스트 파일을 읽지 못함: {root / path}: {e}")
+        names = names_of(path, text)
+        by_line, parsed = web_call_counts(path, text)
+        missed = max(0, by_line - parsed)
+        if not names and not missed:
+            continue
+        old = Counter()
+        if old_path is not None:
+            src = git_out(root, "show", f"{point}:./{old_path}")
+            old = Counter(x[0] for x in names_of(path, src))
+            was_by_line, was_parsed = web_call_counts(old_path, src)
+            missed = max(0, missed - max(0, was_by_line - was_parsed))
+        if not names and not missed:
+            continue
+        n_files += 1
+        if missed:
+            unreadable += missed
+            skipped.append(f"{path}: 파서가 읽지 못한 테스트 호출 {missed}개(줄머리 기준 {by_line}개, 파서 {parsed}개)")
+        for key, line, name, table in sorted(names, key=lambda x: x[1]):
+            if old[key] > 0:
+                old[key] -= 1
+                continue
+            if name is None:
+                unreadable += 1
+                continue
+            refs = [(p, i) for p, i in refs_of(name) if p] if key[0] == "name" else []
+            if not refs and table and EACH_FIELD.search(name):
+                unreadable += 1  # it.each의 $필드로 채워지는 이름은 ID가 자료 행에 있을 수 있어 판정하지 않는다
+                continue
+            judged += 1
+            flat = WHITESPACE.sub(" ", name)
+            entry = f"{path}:{line}: {flat}"
+            if not refs:
+                missing.append(entry)
+            elif any(p not in specs or not defined(specs[p], i) for p, i in refs):
+                dangling.append(entry)
+
+    for title, entries in (("ID 없는 이름", missing), ("명세에 없는 ID를 가리키는 이름", dangling)):
+        print(f"[{title}]")
+        for entry in entries or ["없음"]:
+            print(entry if entries else f"  {entry}")
+        print()
+    for notice in skipped:
+        print(notice)
+    print(
+        f"changed_names={judged} missing_id={len(missing)} dangling_id={len(dangling)}"
+        f" unreadable={unreadable} files={n_files}"
+    )
+    return len(missing), len(dangling)
 
 
 def refs_of(text):
@@ -182,8 +522,12 @@ def sort_key(ident):
 
 # ---------- 본문 ----------
 
-def run(features, tests_dir):
-    specs = {f: parse_spec(ROOT / "specs" / name / "spec.md") for f, name in SPECS.items()}
+def run(root, features, tests_dir):
+    """기능별 보고서를 출력하고 명세에 없는 ID를 가리키는 DisplayName 수를 돌려준다."""
+    names = find_specs(root)
+    specs = {f: parse_spec(root / "specs" / name / "spec.md") for f, name in names.items()}
+    packages = {k: v for k, v in PACKAGE_FEATURE.items() if v in names}
+    features = features or list(names)
     if not tests_dir.is_dir():
         raise Fail(f"테스트 폴더를 읽지 못함: {tests_dir}")
     files = []  # (top, 표시 경로, displays, unreadable, methods)
@@ -191,7 +535,7 @@ def run(features, tests_dir):
         rel = p.relative_to(tests_dir)
         top = rel.parts[0] if len(rel.parts) > 1 else "(루트)"
         try:
-            shown = str(p.relative_to(ROOT))
+            shown = str(p.relative_to(root))
         except ValueError:
             shown = str(p)
         try:
@@ -200,22 +544,22 @@ def run(features, tests_dir):
             raise Fail(f"테스트 파일을 읽지 못함: {p}: {e}")
         files.append((top, shown, disp, unread, meth))
 
-    summary = []
+    summary, total_dangling = [], 0
     for f in features:
         spec = specs[f]
-        own = [x for x in files if PACKAGE_FEATURE.get(x[0]) == f]
-        print(f"\n================ 기능 {f} ({SPECS[f]}) ================")
+        own = [x for x in files if packages.get(x[0]) == f]
+        print(f"\n================ 기능 {f} ({names[f]}) ================")
         n_scen, n_fr, n_sc = len(spec["SCEN"]), len(spec["FR"]), len(spec["SC"])
         print(f"명세 ID: FR {n_fr}, SC {n_sc}, 시나리오 {n_scen} (사용자 스토리 {len(spec['STORY'])}개)")
 
         # 이 기능 명세를 가리킨 ID. 접두사가 있으면 접두사의 기능, 없으면 패키지의 기능.
         hit = set()
         for g in files:
-            if PACKAGE_FEATURE.get(g[0]) is None:
+            if packages.get(g[0]) is None:
                 continue
             for _, text in g[2]:
                 for prefix, ident in refs_of(text):
-                    if (prefix or PACKAGE_FEATURE[g[0]]) == f:
+                    if (prefix or packages[g[0]]) == f:
                         hit.add(ident)
         ok = {i for i in hit if defined(spec, i)}
         print(
@@ -250,19 +594,20 @@ def run(features, tests_dir):
         if not uncovered:
             print("  없음")
 
-        methods = [m for x in own for m in x[4]]
+        methods = [m[0] for x in own for m in x[4]]
         no_id = sum(1 for m in methods if not (m and refs_of(m)))
         unread = sum(x[3] for x in own)
         print(
             f"\n[참고] @Test류 메서드 {len(methods)}개, DisplayName에 명세 ID가 없는 메서드 {no_id}개,"
             f" 읽지 못한 DisplayName {unread}개"
         )
+        total_dangling += dangling
         summary.append(
             f"feature={f} spec_ids={n_fr + n_sc + n_scen} dangling_displaynames={dangling} uncovered_requirements={uncovered}"
         )
 
     print("\n================ 수동 확인 목록 (특정 기능에 속하지 않는 패키지, 판정 없음) ================")
-    manual = sorted({x[0] for x in files if x[0] not in PACKAGE_FEATURE})
+    manual = sorted({x[0] for x in files if x[0] not in packages})
     for top in manual:
         grp = [x for x in files if x[0] == top]
         ids = sorted(
@@ -278,19 +623,40 @@ def run(features, tests_dir):
     print()
     for s in summary:
         print(s)
+    return total_dangling
 
 
 def main():
+    default_root = Path(__file__).resolve().parents[2]
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--root")
+    root = Path(pre.parse_known_args()[0].root or default_root).resolve()
+    try:
+        choices = list(find_specs(root))
+    except Fail:
+        choices = None  # 실행할 때 읽기 실패로 알린다
+
     ap = argparse.ArgumentParser(description="테스트 @DisplayName의 명세 ID를 spec.md와 대조한다.", epilog=LIMITS)
-    ap.add_argument("--feature", choices=list(SPECS), help="이 기능만 본다(기본은 세 기능 모두)")
+    ap.add_argument("--root", metavar="DIR", help="대조할 저장소 루트(기본은 이 스크립트가 있는 저장소)")
+    ap.add_argument("--feature", choices=choices, help="이 기능만 본다(기본은 모든 기능)")
     ap.add_argument("--tests-dir", default="src/test/java/estate", help="상대 경로는 저장소 루트 기준")
+    ap.add_argument("--changed", metavar="BASE", help="BASE와의 병합 기준점 이후 새로 생기거나 바뀐 테스트 이름만 판정")
+    ap.add_argument("--strict", action="store_true", help="실패 조건이 있으면 종료 1")
     a = ap.parse_args()
     td = Path(a.tests_dir)
-    td = td if td.is_absolute() else ROOT / td
+    td = td if td.is_absolute() else root / td
     try:
-        run([a.feature] if a.feature else list(SPECS), td)
-    except Fail as e:
+        if a.changed is not None:
+            failed = any(run_changed(root, a.changed))
+        else:
+            failed = run(root, [a.feature] if a.feature else [], td) > 0
+    except BadBase as e:
         sys.stderr.write(f"spec-trace: {e}\n")
+        sys.exit(2)
+    except Fail as e:
+        sys.stderr.write(f"읽기 실패: {e}\n")
+        sys.exit(1)
+    if a.strict and failed:
         sys.exit(1)
 
 
