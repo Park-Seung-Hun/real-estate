@@ -97,6 +97,7 @@ type Listing = {
   visitAt: string | null
   status: string
   askingPrice: { amount: number; source: string; checkedOn: string }
+  askingPrices: (typeof priceHistory)['askingPrices']
 }
 const listingOf = (over: Partial<Listing> = {}): Reply => ({
   status: 200,
@@ -725,7 +726,12 @@ describe('매물 상세(FR-016, FR-027)', () => {
 
 describe('현재 호가의 출처(FR-016)', () => {
   it('출처는 선택 목록의 화면 이름이 아니라 value 그대로 보인다', async () => {
-    server({ listing: listingOf({ askingPrice: { amount: 92000, source: '중개사무소', checkedOn: '2026-12-01' } }) })
+    server({
+      listing: listingOf({
+        askingPrice: { amount: 92000, source: '중개사무소', checkedOn: '2026-12-01' },
+        askingPrices: [{ ...priceHistory.askingPrices[0], source: '중개사무소' }],
+      }),
+    })
     openPage(NEW_LISTING_PAGE)
     await screen.findByText('92,000 (중개사무소, 2026-12-01)')
     expect(bodyText()).not.toContain('방문이나 전화')
