@@ -28,6 +28,7 @@ import {
   checklistBody,
   checklistModified,
   controls,
+  DELETED,
   detailReady,
   DONE,
   EDIT_ITEMS,
@@ -35,12 +36,14 @@ import {
   fill,
   invalidAt,
   LABEL_MESSAGE,
+  LISTING_PAGE,
   LISTING_PATH,
   listingBody,
   logFormReady,
   LOGS_PATH,
   MODIFIED,
   NEW_LOG_PAGE,
+  notFound,
   NOW,
   openAt,
   openEditor,
@@ -51,6 +54,7 @@ import {
   SCORE,
   SERVER_DETAIL,
   TOO_MANY,
+  WRITE_LOG,
 } from './listing-page'
 
 const EDITOR = '체크리스트 편집'
@@ -68,6 +72,8 @@ let api: ReturnType<typeof mockApi>
 let saved: { version: number; items: Item[] }
 /** 이 메서드의 다음 체크리스트 요청이 상태를 바꾸지 않고 한 번 쓰는 응답 */
 let next: { GET?: Reply; PUT?: Reply }
+/** 매물 조회의 응답 */
+let listing: Reply
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -93,6 +99,7 @@ function server(items: Item[] = checklistBody.items) {
   let newId = 100
   saved = { version: 1, items }
   next = {}
+  listing = { status: 200, body: listingBody }
   api = mockApi((call): Reply | undefined => {
     if (call.path === CHECKLIST_PATH && (call.method === 'GET' || call.method === 'PUT')) {
       const reply = next[call.method]
@@ -110,7 +117,7 @@ function server(items: Item[] = checklistBody.items) {
     }
     if (is(call, 'POST', LOGS_PATH)) return { status: 201, body: { visitLogId: 950 } }
     if (call.method !== 'GET') return undefined
-    if (call.path === LISTING_PATH) return { status: 200, body: listingBody }
+    if (call.path === LISTING_PATH) return listing
     if (call.path === '/api/v1/me') return me
     if (call.path === '/api/v1/household') return members
     return undefined
@@ -695,4 +702,50 @@ describe('완료의 응답(007/FR-013, 007/FR-015, 007/FR-016)', () => {
 
   it('007/FR-013: 완료의 응답 전에 뒤로 가면 늦게 온 500은 문구 없이 작성 화면의 항목이 편집 전 그대로다', () =>
     lateFailureIgnored(serverError))
+})
+
+describe('편집 화면의 방문 기록 칸(007/US1-3, 007/FR-007, 007 research R10)', () => {
+  it('007/US1-3 007/FR-007: 기록 저장의 응답 전에는 "항목 편집"이 비활성이고, 응답이 오면 매물 상세가 열리며 뒤로 가면 작성 화면이 아니라 첫 화면이다', async () => {
+    server()
+    openAt(LISTING_PAGE)
+    await detailReady()
+    press(WRITE_LOG)
+    await logFormReady()
+    expect(button(EDIT_ITEMS).disabled).toBe(false)
+
+    const hold = holdNext('POST', LOGS_PATH)
+    press(SAVE_LOG)
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    expect(button(EDIT_ITEMS).disabled).toBe(true)
+
+    act(() => hold.release())
+    await detailReady()
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+    await leaveToHome()
+  })
+
+  it('007/FR-007: 편집 화면에서 첫 화면으로 떠난 사이 매물이 삭제되었으면, 앞으로 가기로 돌아와 체크리스트를 먼저 받아도 편집 화면이 아니라 삭제 안내가 보인다', async () => {
+    await openForm()
+    await openEditor()
+    act(() => window.history.go(-2))
+    await screen.findByRole('heading', { name: '관심 단지' })
+    await settle()
+
+    listing = notFound
+    const hold = holdNext('GET', LISTING_PATH)
+    act(() => window.history.go(2))
+    await waitFor(() => expect(hold.held).toBe(true))
+    // 체크리스트의 200이 먼저 처리된다
+    await waitFor(() => expect(reads()).toHaveLength(2))
+    await settle()
+
+    act(() => hold.release())
+    await screen.findByText(DELETED)
+    await settle()
+    screen.getByText(DELETED)
+    expect(window.location.pathname).toBe(NEW_LOG_PAGE)
+    expect(screen.queryByRole('heading', { name: EDITOR })).toBeNull()
+    expect(screen.queryByRole('button', { name: DONE })).toBeNull()
+  })
 })
