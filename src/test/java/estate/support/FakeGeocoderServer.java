@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -58,8 +57,8 @@ public final class FakeGeocoderServer {
         }
     }
 
-    /** 받은 요청. {@link #query()}는 서버가 디코딩한 값, {@link #rawQuery()}는 받은 그대로의 질의 문자열이다. */
-    public record Request(Map<String, String> query, String rawQuery) {
+    /** 받은 요청. {@link #query()}는 서버가 디코딩한 값이다. */
+    public record Request(Map<String, String> query) {
 
         public String address() {
             return query.get("address");
@@ -135,8 +134,7 @@ public final class FakeGeocoderServer {
 
     private static void handle(HttpExchange exchange) {
         try (exchange) {
-            String rawQuery = exchange.getRequestURI().getRawQuery();
-            Request request = new Request(decode(rawQuery), rawQuery);
+            Request request = new Request(FakeTradeApiServer.decode(exchange.getRequestURI().getRawQuery()));
             // 시간 초과 사례에서도 받은 수를 셀 수 있게 기다리기 전에 기록한다
             REQUESTS.add(request);
             Reply reply = REPLIES.getOrDefault(key(request.address(), request.type()), Reply.body(notFound()));
@@ -154,18 +152,5 @@ public final class FakeGeocoderServer {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-    }
-
-    private static Map<String, String> decode(String rawQuery) {
-        Map<String, String> query = new LinkedHashMap<>();
-        if (rawQuery == null) {
-            return query;
-        }
-        for (String pair : rawQuery.split("&")) {
-            String[] parts = pair.split("=", 2);
-            query.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
-                    parts.length < 2 ? "" : URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
-        }
-        return query;
     }
 }

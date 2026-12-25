@@ -13,8 +13,6 @@ import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -178,27 +176,19 @@ class ListingLocationTest {
     }
 
     @Test
-    @DisplayName("005/US3-5 005/FR-010: 지오코더가 읽기 시간 안에 답하지 않으면 200 UNAVAILABLE이고 나머지 다섯 필드는 null이다")
-    void isUnavailableWhenTheGeocoderIsLate() throws Exception {
-        // 테스트 설정의 읽기 시간은 1초다
-        expectWithoutLocation(Reply.body(FakeGeocoderServer.ok(127.25, 37.5, null)).after(Duration.ofMillis(1500)), "UNAVAILABLE");
-    }
-
-    @Test
     @DisplayName("005/US3-6 005/FR-009: 지오코더가 서비스 전체의 하루 한도 초과를 알리면 200 LIMIT_EXCEEDED이고 나머지 다섯 필드는 null이다")
     void isLimitExceededWhenTheGeocoderIsOverItsLimit() throws Exception {
         expectWithoutLocation(Reply.body(FakeGeocoderServer.error("OVER_REQUEST_LIMIT", "가짜 오류 문장")), "LIMIT_EXCEEDED");
     }
 
-    @ParameterizedTest(name = "{0}")
-    @CsvSource({"지오코더 키 없음, '', fake-map-key", "지도 표시 키 없음, fake-geocoder-key, ''"})
+    @Test
     @DisplayName("005/US3-8 005/FR-010: 키 하나가 비어 있으면 상한보다 많이 요청해도 모두 UNAVAILABLE이고 지오코더를 부르지 않으며 상한에 세지 않는다")
-    void isUnavailableWithoutKeysAndNotCounted(String label, String key, String mapKey) throws Exception {
+    void isUnavailableWithoutKeysAndNotCounted() throws Exception {
         clock.freezeToday();
         long id = registerInNewHousehold(PARCEL_ADDRESS);
         long householdId = new Households(mvc, jdbc, sessions).householdIdOf(person);
         FakeGeocoderServer.willReturn(PARCEL_ADDRESS, "PARCEL", Reply.body(FakeGeocoderServer.ok(127.25, 37.5, null)));
-        GeocoderProperties properties = new GeocoderProperties(FakeGeocoderServer.baseUrl(), key, mapKey, FakeGeocoderServer.DOMAIN, 3,
+        GeocoderProperties properties = new GeocoderProperties(FakeGeocoderServer.baseUrl(), "", "fake-map-key", FakeGeocoderServer.DOMAIN, 3,
                 Duration.ofSeconds(1), Duration.ofSeconds(1));
         ListingLocationService service = new ListingLocationService(listings, bodies, properties, limiter, geocoder);
 

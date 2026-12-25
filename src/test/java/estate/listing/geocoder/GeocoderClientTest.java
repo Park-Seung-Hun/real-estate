@@ -61,7 +61,7 @@ class GeocoderClientTest {
     }
 
     @Test
-    @DisplayName("005/FR-004: 지번과 도로명 요청의 파라미터가 정한 값이고, 한글과 공백과 &, +, %가 든 주소와 키는 디코딩하면 원문과 같다")
+    @DisplayName("005/FR-004: 지번과 도로명 요청의 파라미터가 정한 값이고 등록한 서비스 주소는 domain으로 가며, 한글과 공백과 &, +, %가 든 주소와 키는 디코딩하면 원문과 같다")
     void sendsTheParametersOfTheGuide() {
         String address = "예시동 1-2 가&나+다%라";
         String key = "가짜 키&a+b%c";
@@ -78,17 +78,8 @@ class GeocoderClientTest {
                 .containsEntry("refine", "true")
                 .containsEntry("simple", "false")
                 .containsEntry("address", address)
+                .containsEntry("domain", DOMAIN)
                 .containsEntry("key", key));
-    }
-
-    @Test
-    @DisplayName("005/FR-004: 등록한 서비스 주소가 있으면 지번과 도로명 요청 둘 다 domain이 그 값이다")
-    void sendsTheRegisteredDomain() {
-        client(properties(KEY, DOMAIN, TIMEOUT)).geocode(ADDRESS);
-
-        assertThat(FakeGeocoderServer.requests()).extracting(Request::type).containsExactly("PARCEL", "ROAD");
-        assertThat(FakeGeocoderServer.requests())
-                .allSatisfy(request -> assertThat(request.query()).containsEntry("domain", DOMAIN));
     }
 
     @Test
