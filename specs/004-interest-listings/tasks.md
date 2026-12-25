@@ -186,8 +186,8 @@
 - [X] T060 브랜치 최종 리뷰: 기능 브랜치 전체를 spec, plan, research, tasks, contracts와 대조한다(CLAUDE.md 구현 절, `docs/review-criteria.md`). 리뷰가 짚은 것을 반영하거나 판정을 원장에 적는다
 - [X] T061 quickstart를 따라 실제로 앱을 띄워 구글 없이 되는 확인(관심 단지 목록, 단지 상세, 더 보기)을 하고, 사용자에게 quickstart "화면에서 확인하기" 1~35의 순서를 넘긴다
 - [X] T062 `src/test/java/estate/household/security/AccessAnnotationSecurityTest.java`의 임시 목록 `PENDING_004`가 비었는지 확인하고 삭제한다(T008). 계약의 모든 연산에 핸들러가 있음 항목이 목록 없이 통과한다. 4회차(US4)에서 당겨 삭제했다: 목록이 비면 AssertJ의 `doesNotContainAnyElementsOf`가 예외를 던져 전체 테스트가 실패한다
-- [ ] T063 사용자가 실제 구글 두 계정으로 quickstart "화면에서 확인하기" 1~35를 확인한다(사용자 작업). 결과를 원장에 적는다
-- [ ] T064 `docs/backlog.md`의 004 상태를 완료로 바꾼다(머지 직전, 사용자 허락 뒤)
+- [ ] T063 사용자가 실제 구글 두 계정으로 quickstart "화면에서 확인하기" 1~35를 확인한다(사용자 작업). 결과를 원장에 적는다 (넘김: 2026-12-04에 가짜 구글 서버로 1~35를 대신 확인했고, 머지 전 수정 세 건은 자동 테스트와 e2e, 수집 자료의 정렬 확인으로 확인했다. 실제 구글 두 계정 확인은 저장소 소유자가 머지 뒤에 한다)
+- [X] T064 `docs/backlog.md`의 004 상태를 완료로 바꾼다(머지 직전, 사용자 허락 뒤)
 
 ### 머지 전 수정 (2026-12-04 화면 확인과 최종 리뷰가 남긴 것)
 
