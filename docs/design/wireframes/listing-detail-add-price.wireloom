@@ -16,6 +16,7 @@ window:
     text "주소 새벽동 123"
     image label="지도 영역" width=320 height=120
     text "출처: 브이월드" muted size=small
+    text "찾은 주소: 가상시 가상구 새벽동 123" muted size=small
     divider
     section "호가와 최근 실거래":
       kv "현재 호가" "95,000 (2026-10-10)"
