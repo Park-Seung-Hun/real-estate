@@ -8,10 +8,12 @@ import {
   getComplex,
   getListing,
   isListingModified,
+  locateAddress,
   updateListing,
 } from '../api/client'
 import type { ComplexDetail, Listing, PriceSource } from '../api/client'
 import { formatArea } from '../format'
+import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
 
@@ -54,7 +56,12 @@ const seoulToday = () =>
     .format(new Date())
     .replace(/^(\d+)\/(\d+)\/(\d+)$/, '$3-$1-$2')
 
-const length = (text: string) => [...text.trim()].length
+// 서버의 Strings.strip과 같은 글자를 지운다(자바스크립트 공백에는 U+001C~U+001F가 없다).
+const strip = (text: string) => text.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g, '')
+const length = (text: string) => [...strip(text)].length
+const validAddress = (text: string) => length(text) >= 1 && length(text) <= 100
+// 지도를 요청할 주소. 저장할 수 없는 주소면 null이다.
+const mapped = (text: string) => (validAddress(text) ? strip(text) : null)
 
 // 부동소수점 오차가 없게 1/10000 단위의 정수로 판정한다. 둘째 자리 반올림 값이 1.00~999.99인 범위는 0.9950 이상 999.9950 미만이다.
 const validArea = (text: string) => {
@@ -74,7 +81,7 @@ function validate(values: Values, badVisitAt: boolean): Errors {
     dong: length(dong) >= 1 && length(dong) <= 20,
     ho: length(ho) <= 20,
     exclusiveArea: validArea(areaText(values)),
-    address: length(address) >= 1 && length(address) <= 100,
+    address: validAddress(address),
     // 일부만 입력하면 값이 빈 글자라 badInput으로만 알 수 있다.
     visitAt: !badVisitAt && (visitAt === '' || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(visitAt)),
     askingPrice: /^\d+$/.test(askingPrice) && Number(askingPrice) >= 1 && Number(askingPrice) <= 9999999,
@@ -116,6 +123,8 @@ export function ListingFormPage({
   const [detail, setDetail] = useState<ComplexDetail | null>(null)
   const [values, setValues] = useState<Values | null>(null)
   const [errors, setErrors] = useState<Errors>({})
+  // 지금 지도에 쓰는 주소
+  const [mapAddress, setMapAddress] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // 수정 모드에서 읽은 version, 동시 수정 충돌, 삭제 확인 창
@@ -138,6 +147,7 @@ export function ListingFormPage({
           return
         }
         setDetail(next)
+        setMapAddress(mapped(saved ? saved.address : next.address))
         setValues(
           saved
             ? savedValues(saved, next.areas)
@@ -244,10 +254,10 @@ export function ListingFormPage({
     setErrors(invalid)
     if (Object.keys(invalid).length > 0) return
     const input = {
-      dong: current.dong.trim(),
-      ho: current.ho.trim() || null,
+      dong: strip(current.dong),
+      ho: strip(current.ho) || null,
       exclusiveArea: Number(areaText(current)),
-      address: current.address.trim(),
+      address: strip(current.address),
       visitAt: current.visitAt || null,
     }
     if (listingId !== undefined) {
@@ -349,8 +359,17 @@ export function ListingFormPage({
             </>
           )}
           <label htmlFor="address">주소</label>
-          <input {...control('address', 'address')} type="text" />
+          <input
+            {...control('address', 'address')}
+            type="text"
+            onChange={(e) => {
+              control('address').onChange(e)
+              setMapAddress(null)
+            }}
+            onBlur={(e) => setMapAddress(mapped(e.target.value))}
+          />
           {message('address')}
+          <LocationMap address={mapAddress} locate={locateAddress} snapshot={handlers.snapshot} onError={onError} />
           <label htmlFor="visitAt">방문 일시</label>
           <input {...control('visitAt', 'visitAt')} ref={visitAtInput} type="datetime-local" />
           {message('visitAt')}

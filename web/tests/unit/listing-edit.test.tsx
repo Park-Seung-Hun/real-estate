@@ -511,8 +511,8 @@ describe('매물 삭제(004/US4-7, 004/FR-020)', () => {
     await settle()
     expect(window.location.pathname).toBe(PAGE)
     expect(deletes()).toHaveLength(1)
-    // 재인증 없이 변경 요청은 DELETE 하나다
-    expect(api.calls.filter((c) => c.method !== 'GET')).toHaveLength(1)
+    // 재인증 없이 변경 요청은 DELETE 하나다(위치 요청은 POST지만 바꾸는 것이 없어 뺀다)
+    expect(api.calls.filter((c) => c.method !== 'GET' && c.path !== '/api/v1/household/listings/location')).toHaveLength(1)
     await back(HOME)
     expect(window.location.pathname).toBe('/')
   })

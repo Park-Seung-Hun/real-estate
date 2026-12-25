@@ -214,7 +214,7 @@ public final class FakeTradeApiServer implements AutoCloseable {
         }
     }
 
-    private static Map<String, String> decode(String rawQuery) {
+    static Map<String, String> decode(String rawQuery) {
         Map<String, String> query = new LinkedHashMap<>();
         if (rawQuery == null) {
             return query;

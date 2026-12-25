@@ -10,7 +10,7 @@ import org.springframework.security.config.annotation.web.configurers.HeadersCon
 @Configuration(proxyBeanMethods = false)
 public class SecurityHeadersConfig {
 
-    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://api.vworld.kr;"
             + " connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
     @Bean

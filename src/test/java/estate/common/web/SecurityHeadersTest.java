@@ -19,16 +19,16 @@ import estate.support.LoginIntegrationTest;
 @AutoConfigureMockMvc
 class SecurityHeadersTest {
 
-    /** research R15 원문 그대로. */
-    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self';"
-            + " object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+    /** 001 research R15의 값에서 img-src에 지도 이미지 출처를 더한 005 research R6의 값. */
+    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://api.vworld.kr;"
+            + " connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
     @Autowired
     MockMvc mvc;
 
     @ParameterizedTest(name = "[{index}] {0} {1}")
     @CsvSource({"/, 200", "/api/v1/me, 401"})
-    @DisplayName("T018 research R15: CSP 값이 원문 그대로이고 frame-ancestors 'none' 을 담는다")
+    @DisplayName("005/FR-001 T018 research R15: CSP 값이 원문 그대로이고 frame-ancestors 'none' 을 담는다")
     void cspIsExact(String path, int expectedStatus) throws Exception {
         MvcResult result = mvc.perform(https(get(path))).andReturn();
 
@@ -51,7 +51,7 @@ class SecurityHeadersTest {
 
     @ParameterizedTest(name = "[{index}] {0} {1}")
     @CsvSource({"/, 200", "/api/v1/me, 401"})
-    @DisplayName("T018 research R15 짝: HTTP 요청에는 HSTS가 없고 CSP는 붙는다")
+    @DisplayName("005/FR-001 T018 research R15 짝: HTTP 요청에는 HSTS가 없고 CSP는 붙는다")
     void noHstsOnHttp(String path, int expectedStatus) throws Exception {
         MvcResult result = mvc.perform(get(path).secure(false)).andReturn();
 

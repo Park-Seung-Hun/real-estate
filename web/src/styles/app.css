@@ -103,3 +103,25 @@ body {
   background: #333;
   color: #fff;
 }
+
+/* 지도, 안내, 비어 있음의 높이가 같다 */
+.map p {
+  margin: 0;
+}
+
+.map > :first-child {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  overflow: auto;
+}
+
+.map img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.map > :last-child {
+  height: 4.5em;
+  overflow-y: auto;
+}
