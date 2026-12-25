@@ -1,4 +1,5 @@
 import type { PriceSource } from '../api/client'
+import { seoulToday } from '../format'
 
 // 모두 입력란의 글자 그대로다.
 export type PriceValues = { askingPrice: string; priceSource: string; checkedOn: string }
@@ -13,12 +14,6 @@ export const PRICE_MESSAGES: Record<PriceField, string> = {
   priceSource: '호가 출처를 목록에서 골라 주세요.',
   checkedOn: '호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.',
 }
-
-// 휴대폰의 시간대와 관계없이 Asia/Seoul 날짜(YYYY-MM-DD)
-export const seoulToday = () =>
-  new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
-    .format(new Date())
-    .replace(/^(\d+)\/(\d+)\/(\d+)$/, '$3-$1-$2')
 
 export const validatePrice = ({ askingPrice, priceSource, checkedOn }: PriceValues): PriceErrors => {
   const errors: PriceErrors = {}
