@@ -46,6 +46,7 @@ class ChecklistTest {
     @Autowired
     MutableClock clock;
 
+    private long household;
     private Person owner;
     private Person member;
     /** 두 구성원이 처음 본 목록과 버전. */
@@ -55,6 +56,7 @@ class ChecklistTest {
     @BeforeEach
     void setUp() throws Exception {
         World world = new Households(mvc, jdbc, sessions).world();
+        household = world.householdA();
         owner = world.ownerA();
         member = world.memberA();
         seen = VisitLogs.checklist(mvc, owner.cookie());
@@ -76,6 +78,11 @@ class ChecklistTest {
         assertThat(items).as("새 번호").extracting(Item::id).doesNotContain(added);
         changed.set(2, new Item(added, "놀이터"));
         assertThat(VisitLogs.items(saved)).isEqualTo(changed);
+        List<String> stored = new ArrayList<>();
+        for (int i = 0; i < changed.size(); i++) {
+            stored.add(changed.get(i).id() + "|" + household + "|" + changed.get(i).label() + "|" + (i + 1));
+        }
+        assertThat(new VisitLogs(jdbc).itemRows(household)).as("저장된 순서 값은 1부터 본문 순서대로다").isEqualTo(stored);
         assertThat(saved.path("version")).isNotEqualTo(seen.path("version"));
         assertThat(VisitLogs.checklist(mvc, member.cookie())).as("다른 구성원의 조회").isEqualTo(saved);
     }
