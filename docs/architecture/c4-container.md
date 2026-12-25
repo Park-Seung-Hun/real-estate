@@ -36,7 +36,7 @@ flowchart TB
   google["구글 계정(OpenID Connect)"]
 
   subgraph channels[알림 채널]
-    mail["메일 발송 서비스<br/>어느 서비스를 사용할지 정하지 않음"]
+    mail["메일 발송 서비스<br/>SMTP, 업체는 설정으로 정함"]
   end
 
   users -->|"임장 기록, 매물 호가, 방문 일정을 입력하고<br/>실거래 추이를 조회"| web
@@ -90,7 +90,7 @@ flowchart TB
   kafka[("Kafka<br/>거래 변경 이벤트<br/>(신규, 해제, 정정)")]
   redis[("Redis<br/>수집 작업 락과 호출 횟수")]
   pub["공공데이터포털 API<br/>실거래가, 청약홈, 건축물대장,<br/>공동주택 정보, 공동주택 공시가격"]
-  mail["메일 발송 서비스<br/>어느 서비스를 사용할지 정하지 않음"]
+  mail["메일 발송 서비스<br/>SMTP, 업체는 설정으로 정함"]
 
   otel["OpenTelemetry Collector"]
   subgraph obsStore[관측 데이터 저장]
