@@ -1,0 +1,344 @@
+openapi: 3.1.0
+info:
+  title: 008 사진
+  version: 0.1.0
+  description: >
+    임장 기록 사진의 계약이고, 007의 기록 목록에 이 기능이 추가하는 필드를 적습니다.
+    형식과 권한 표기는 docs/architecture/api-conventions.md를 따릅니다.
+    상태를 바꾸는 요청(POST, DELETE)의 Origin 검사(403 ORIGIN_REJECTED)는 001과 같고 로그인 상태 확인(401) 뒤에 합니다.
+    요청은 401, 403 ORIGIN_REJECTED, 멤버십(403 NO_HOUSEHOLD), 권한 키(403 PERMISSION_DENIED), 경로 자원(404 NOT_FOUND),
+    작성자 확인(403 PERMISSION_DENIED, x-owner-only가 true인 동작), 사진 검증(400), 상태 충돌(409) 순서로 확인하고 처음 걸린 것으로 응답합니다.
+    이 기능의 경로는 모두 멤버십이 있어야 합니다. 다른 가구의 사진과 임장 기록은 없는 것과 같은 404 본문입니다.
+    사진 파일의 위치와 파일 저장소의 주소는 어느 응답에도 담지 않습니다.
+    파일 저장소가 응답하지 않으면 사진 업로드와 보기는 500이고, 사진 버킷이 다른 데이터베이스와 짝지어져 있으면 업로드는 파일을 저장하지 않고 500입니다. 그때 사진, 기록, 매물, 가구의 삭제는 그대로 성공하고 사진 파일만 저장소에 남습니다.
+    두 경우 모두 다른 500과 같이 Problem 형식이지만 code가 없습니다.
+    각 경로에 적지 않은 오류(없는 경로 404, 405, 500)는 001과 같이 Problem 형식이지만 code가 없습니다.
+    기록 삭제, 매물 삭제, 가구 삭제는 사진까지 삭제하도록 바뀌지만 요청과 응답은 바뀌지 않아 여기에 다시 적지 않습니다.
+paths:
+  /api/v1/household/visit-logs/{visitLogId}/photos:
+    parameters:
+      - $ref: "#/components/parameters/VisitLogId"
+    post:
+      summary: 내 임장 기록에 사진 한 장 업로드
+      description: >
+        본문은 JPEG 파일의 바이트 그대로입니다. 여러 장이면 한 장씩 차례로 요청합니다. 파일 이름은 보내지 않습니다.
+        위치, 촬영 시각, 기기 정보, 설명 같은 메타데이터를 모두 삭제하고 암호화해 저장합니다. 회전 정보도 삭제되므로 화면이 그림을 바로 세워 보냅니다.
+        내 가구의 기록이지만 작성자가 아니면(owner이거나 작성자가 비워진 기록이어도) 403 PERMISSION_DENIED입니다.
+        뺀 단지의 매물이면 409 COMPLEX_NOT_INTEREST, 기록에 이미 10장이 있으면 409 VISIT_PHOTO_LIMIT이고 이 순서로 확인합니다.
+        파일을 저장하는 동안 가구가 삭제되었거나 제거되거나 나갔으면 403 NO_HOUSEHOLD, 기록이나 매물이 삭제되었으면 404이고 사진은 기록에 추가되지 않습니다.
+        본문을 읽기 전에 거절해도(401, 403, 404) 용량 상한 안의 본문이면 아래의 상태 코드와 본문을 받습니다.
+        임장 기록의 updatedAt은 바뀌지 않습니다.
+      security:
+        - sessionCookie: []
+      x-permission: visit_log:write
+      x-household-scope: true
+      x-owner-only: true
+      x-reauth: false
+      requestBody:
+        required: true
+        description: 가로와 세로가 각각 2,048픽셀 이하인 JPEG입니다. 용량 상한은 설정 값입니다. Content-Type이 아니라 내용으로 판단합니다.
+        content:
+          image/jpeg: {}
+      responses:
+        "201":
+          description: 저장한 사진의 번호입니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [visitPhotoId]
+                properties:
+                  visitPhotoId:
+                    type: integer
+                    format: int64
+        "400":
+          $ref: "#/components/responses/InvalidPhoto"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 뺀 단지의 매물이거나 기록에 이미 10장이 있습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                complexNotInterest:
+                  $ref: "#/components/examples/ComplexNotInterest"
+                visitPhotoLimit:
+                  $ref: "#/components/examples/VisitPhotoLimit"
+  /api/v1/household/visit-photos/{visitPhotoId}:
+    parameters:
+      - $ref: "#/components/parameters/VisitPhotoId"
+    get:
+      summary: 사진 보기
+      description: >
+        메타데이터를 삭제한 JPEG를 복호화해 반환합니다. 가구 구성원이면 누구의 기록이든 볼 수 있습니다.
+        다른 가구의 사진이면 404이고, 이 확인이 뺀 단지의 409보다 먼저입니다.
+        저장된 파일의 위치가 내 가구의 것이 아니어도 파일을 열지 않고 같은 404입니다.
+        뺀 단지의 매물이면 409입니다. 삭제와 겹쳐 파일이 이미 없으면 없는 사진과 같은 404입니다.
+      security:
+        - sessionCookie: []
+      x-permission: household:read
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 사진입니다. Content-Type은 image/jpeg입니다.
+          headers:
+            X-Content-Type-Options:
+              description: 브라우저가 내용을 다른 형식으로 해석하지 않게 합니다.
+              schema:
+                type: string
+                const: nosniff
+            Cache-Control:
+              description: 브라우저가 사진을 보관하지 않게 합니다.
+              schema:
+                type: string
+                const: no-cache, no-store, max-age=0, must-revalidate
+            Content-Disposition:
+              description: 새 탭에서 바로 보이게 합니다. 파일 이름을 담지 않습니다.
+              schema:
+                type: string
+                const: inline
+            Content-Security-Policy:
+              description: 모든 응답에 붙는 서비스의 정책과 같은 값입니다.
+              schema:
+                type: string
+          content:
+            image/jpeg: {}
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+    delete:
+      summary: 내 임장 기록의 사진 삭제
+      description: >
+        사진을 삭제하고, 저장된 뒤 그 파일을 삭제합니다. 재인증은 없습니다. 파일 저장소가 파일을 삭제하지 못해도 204입니다.
+        작성자 확인은 업로드와 같고, 뺀 단지의 매물이면 409입니다.
+        권한을 확인한 뒤 가구가 삭제되었거나 제거되거나 나갔으면 403 NO_HOUSEHOLD입니다. 임장 기록의 updatedAt은 바뀌지 않습니다.
+      security:
+        - sessionCookie: []
+      x-permission: visit_log:write
+      x-household-scope: true
+      x-owner-only: true
+      x-reauth: false
+      responses:
+        "204":
+          description: 삭제했습니다.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+  /api/v1/household/listings/{listingId}/visit-logs:
+    parameters:
+      - $ref: "#/components/parameters/ListingId"
+    get:
+      summary: 매물의 임장 기록 목록(007에 사진 번호 추가)
+      description: 007의 계약과 같고, 항목마다 visitPhotoIds를 추가합니다. 나머지 필드와 정렬은 007 계약이 기준입니다.
+      security:
+        - sessionCookie: []
+      x-permission: household:read
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 임장 기록입니다. 없으면 빈 배열입니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [visitLogs]
+                properties:
+                  visitLogs:
+                    type: array
+                    items:
+                      type: object
+                      description: 007의 VisitLog에 아래 필드를 추가합니다.
+                      required: [visitPhotoIds]
+                      properties:
+                        visitPhotoIds:
+                          type: array
+                          description: 이 기록의 사진 번호입니다. 저장된 순서이고 사진이 없으면 빈 배열입니다.
+                          maxItems: 10
+                          items:
+                            type: integer
+                            format: int64
+                          examples: [[31, 32]]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-Http-session
+  parameters:
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      description: 매물 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 매물이면 같은 404입니다.
+      schema:
+        type: string
+    VisitLogId:
+      name: visitLogId
+      in: path
+      required: true
+      description: 임장 기록 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 기록이면 같은 404입니다.
+      schema:
+        type: string
+    VisitPhotoId:
+      name: visitPhotoId
+      in: path
+      required: true
+      description: 사진 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 사진이면 같은 404입니다.
+      schema:
+        type: string
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                type: string
+              detail:
+                type: string
+  examples:
+    ComplexNotInterest:
+      value:
+        type: https://example.com/problems/complex-not-interest
+        title: 관심 단지가 아닌 단지의 매물입니다
+        status: 409
+        detail: 임장 후보로 다시 추가하면 볼 수 있습니다.
+        code: COMPLEX_NOT_INTEREST
+    VisitPhotoLimit:
+      value:
+        type: https://example.com/problems/visit-photo-limit
+        title: 사진을 더 추가할 수 없습니다
+        status: 409
+        detail: 사진은 기록 하나에 10장까지 추가할 수 있습니다.
+        code: VISIT_PHOTO_LIMIT
+    NoHousehold:
+      value:
+        type: https://example.com/problems/no-household
+        title: 가구가 없습니다
+        status: 403
+        detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+        code: NO_HOUSEHOLD
+  responses:
+    Unauthenticated:
+      description: 로그인하지 않았습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/unauthenticated
+            title: 로그인이 필요합니다
+            status: 401
+            detail: 다시 로그인해 주세요.
+            code: UNAUTHENTICATED
+    NoHousehold:
+      description: 가구가 없습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            noHousehold:
+              $ref: "#/components/examples/NoHousehold"
+    Forbidden:
+      description: 가구가 없거나, 요청 출처가 다르거나, 할 수 없는 동작입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            noHousehold:
+              $ref: "#/components/examples/NoHousehold"
+            permissionDenied:
+              value:
+                type: https://example.com/problems/permission-denied
+                title: 할 수 없는 동작입니다
+                status: 403
+                detail: 이 가구에서 할 수 없는 동작입니다.
+                code: PERMISSION_DENIED
+            originRejected:
+              value:
+                type: https://example.com/problems/origin-rejected
+                title: 허용하지 않은 요청입니다
+                status: 403
+                detail: 서비스 화면에서 다시 시도해 주세요.
+                code: ORIGIN_REJECTED
+    NotFound:
+      description: 없거나 다른 가구의 것입니다. 두 경우의 본문이 같습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/not-found
+            title: 찾을 수 없습니다
+            status: 404
+            detail: 주소를 확인해 주세요.
+            code: NOT_FOUND
+    InvalidPhoto:
+      description: 사용할 수 없는 사진입니다. 이유가 여럿이어도 본문은 같고, 보낸 내용을 담지 않습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/validation-failed
+            title: 입력값이 올바르지 않습니다
+            status: 400
+            detail: 입력값 하나를 확인해 주세요.
+            code: VALIDATION_FAILED
+            errors:
+              - pointer: "#"
+                detail: 사용할 수 없는 사진입니다. 다른 사진을 골라 주세요.
+    ComplexNotInterest:
+      description: 관심 단지에서 뺀 단지의 매물입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            complexNotInterest:
+              $ref: "#/components/examples/ComplexNotInterest"
