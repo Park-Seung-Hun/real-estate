@@ -81,6 +81,12 @@ export const mapCells = () => Array.from(document.querySelector('.map')?.childre
 
 export const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 export const fill = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
+/** 매물 등록 화면에서 주소 말고 비어 있는 필수 값을 채운다. */
+export function fillRequiredExceptAddress() {
+  fill('동', '101동')
+  fill('호가(만원)', '92000')
+  fill('호가 출처', '네이버 부동산')
+}
 export const statusSelect = () => screen.getByRole('combobox', { name: '상태' }) as HTMLSelectElement
 export const controls = () => Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea'))
 

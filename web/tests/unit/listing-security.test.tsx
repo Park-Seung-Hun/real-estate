@@ -52,6 +52,7 @@ import {
   editReady,
   field,
   fill,
+  fillRequiredExceptAddress,
   ID,
   LISTING_PAGE,
   LISTING_PATH,
@@ -715,9 +716,7 @@ describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005
       server({ locate: () => mapResult('NOT_FOUND'), location: () => mapFound(listingBody.address) }).handler,
     )
     const hold = await reach(locate)
-    fill('동', '101동')
-    fill('호가(만원)', '92000')
-    fill('호가 출처', '네이버 부동산')
+    fillRequiredExceptAddress()
     press('매물 등록')
     await detailReady('검토 중')
     expect(window.location.pathname).toBe(LISTING_PAGE)

@@ -69,7 +69,7 @@ export const noContent: Reply = { status: 204 }
 export const noInterestComplexes: Reply = { status: 200, body: { interestComplexes: [] } }
 
 // 계약(specs/005-map-location/contracts/openapi.yaml)의 MapLocation. 지도 자리에 안내만 보이는 응답이다.
-export const unavailableLocation: Reply = {
+const unavailableLocation: Reply = {
   status: 200,
   body: { result: 'UNAVAILABLE', lat: null, lng: null, matchedAddress: null, mapKey: null, mapDomain: null },
 }

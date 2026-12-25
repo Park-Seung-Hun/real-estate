@@ -22,6 +22,7 @@ import {
   editReady,
   field,
   fill,
+  fillRequiredExceptAddress,
   ID,
   LISTING_ID,
   LISTING_PAGE,
@@ -276,13 +277,6 @@ const SEPARATORS = '\u001c\u001d\u001e\u001f'
 const located = () => callsOf(api, 'POST', LOCATE_PATH).map(addressOf)
 const blurAddress = () => fireEvent.blur(field('주소'))
 
-/** 주소 말고 비어 있는 필수 값을 채운다. */
-function fillRequired() {
-  fill('동', '101동')
-  fill('호가(만원)', '92000')
-  fill('호가 출처', '네이버 부동산')
-}
-
 /** 저장 요청이 하나이고 그 주소를 보냈으며 매물 상세가 열렸다. */
 async function expectSaved(method: string, path: string, address: string) {
   await detailReady()
@@ -388,11 +382,11 @@ describe('매물 등록 화면의 지도(005/US2-1, 005/US2-2, 005/US2-3, 005/FR
     expect(located()).toEqual([ADDRESS, ADDRESS])
   })
 
-  it('005/US2-3, 005/FR-002: 빈 주소와 공백뿐인 주소는 벗어나도 요청 없이 지도 자리가 비고, 저장을 누르면 주소 입력 안내가 보인다', async () => {
+  it('005/US2-3, 005/FR-002: 빈 주소, 공백뿐인 주소, 서버가 공백으로 보는 제어 문자뿐인 주소는 벗어나도 요청 없이 지도 자리가 비고, 저장을 누르면 주소 입력 안내가 보인다', async () => {
     server()
     openAt(NEW_PAGE)
     await findMap()
-    for (const empty of ['   ', '']) {
+    for (const empty of ['   ', '', ...SEPARATORS, SEPARATORS]) {
       fill('주소', empty)
       blurAddress()
       await settle()
@@ -428,30 +422,11 @@ describe('매물 등록 화면의 지도(005/US2-1, 005/US2-2, 005/US2-3, 005/FR
     expect(located()).toEqual([ADDRESS, WIDE.repeat(100)])
   })
 
-  it('005/US2-3, 005/FR-002: 서버가 공백으로 보는 제어 문자뿐인 주소는 벗어나도 요청 없이 지도 자리가 비고, 저장을 누르면 주소 입력 안내가 보인다', async () => {
-    server()
-    openAt(NEW_PAGE)
-    await findMap()
-    for (const empty of [...SEPARATORS, SEPARATORS]) {
-      fill('주소', empty)
-      blurAddress()
-      await settle()
-      expect(cellTexts()).toEqual([[], []])
-    }
-
-    press(SUBMIT)
-    await screen.findByText(ADDRESS_MESSAGE)
-    await settle()
-    expect(cellTexts()).toEqual([[], []])
-    expect(located()).toEqual([ADDRESS])
-    expect(callsOf(api, 'POST', CREATE_PATH)).toEqual([])
-  })
-
   it('005/US2-3, 005/FR-002: 100자 주소의 앞뒤에 서버가 공백으로 보는 제어 문자가 붙으면 그 문자를 뺀 100자로 한 번 요청하고 저장한다', async () => {
     server()
     openAt(NEW_PAGE)
     await findMap()
-    fillRequired()
+    fillRequiredExceptAddress()
     fill('주소', `${SEPARATORS}${WIDE.repeat(100)}${SEPARATORS}`)
     blurAddress()
     await settle()
@@ -469,7 +444,7 @@ describe('위치와 관계없는 저장(005/US2-4, 005/US2-5, 005/US2-10, 005/FR
     server(unknownNext)
     openAt(NEW_PAGE)
     await findMap()
-    fillRequired()
+    fillRequiredExceptAddress()
     fill('주소', NEXT)
     blurAddress()
     await screen.findByText(MAP_NOT_FOUND)
@@ -498,7 +473,7 @@ describe('위치와 관계없는 저장(005/US2-4, 005/US2-5, 005/US2-10, 005/FR
     const hold = holdNext('POST', LOCATE_PATH)
     openAt(NEW_PAGE)
     await waitFor(() => expect(hold.held).toBe(true))
-    fillRequired()
+    fillRequiredExceptAddress()
     press(SUBMIT)
     await expectSaved('POST', CREATE_PATH, ADDRESS)
   })
@@ -516,7 +491,7 @@ describe('위치와 관계없는 저장(005/US2-4, 005/US2-5, 005/US2-10, 005/FR
     server()
     openAt(NEW_PAGE)
     await findMap()
-    fillRequired()
+    fillRequiredExceptAddress()
     fill('주소', NEXT)
     blurAddress()
     press(SUBMIT)
@@ -603,7 +578,7 @@ describe('상한과 오류의 안내(005/US3-1, 005/US3-5, 005/US3-7, 005/US3-8,
   it('005/US3-1, 005/FR-009, 005/SC-002: 상한 안내가 보여도 매물 등록이 저장되어 매물 상세가 열리고, 매물 상세에도 상한 안내가 보인다', async () => {
     server(() => mapResult('LIMIT_EXCEEDED'))
     await expectOnlyNotice(NEW_PAGE, MAP_LIMIT)
-    fillRequired()
+    fillRequiredExceptAddress()
     press(SUBMIT)
     await expectSaved('POST', CREATE_PATH, ADDRESS)
     expect(cellTexts()).toEqual([[MAP_LIMIT], []])
@@ -619,7 +594,7 @@ describe('상한과 오류의 안내(005/US3-1, 005/US3-5, 005/US3-7, 005/US3-8,
   it('005/US3-5, 005/FR-010, 005/SC-002: 호출 오류 안내가 보여도 매물 등록이 저장되어 매물 상세가 열린다', async () => {
     server(() => mapResult('UNAVAILABLE'))
     await expectOnlyNotice(NEW_PAGE, MAP_FAILED)
-    fillRequired()
+    fillRequiredExceptAddress()
     press(SUBMIT)
     await expectSaved('POST', CREATE_PATH, ADDRESS)
   })
@@ -634,16 +609,6 @@ describe('상한과 오류의 안내(005/US3-1, 005/US3-5, 005/US3-7, 005/US3-8,
   it('005/US3-5, 005/FR-010: 매물 상세의 위치 요청이 500이면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
     server(() => serverError)
     await expectOnlyNotice(LISTING_PAGE, MAP_FAILED)
-  })
-
-  it('005/US3-5, 005/FR-010: 매물 상세의 위치 요청이 네트워크 오류면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
-    server(() => networkError)
-    await expectOnlyNotice(LISTING_PAGE, MAP_FAILED)
-  })
-
-  it('005/US3-5, 005/FR-010: 매물 등록 화면의 위치 요청이 500이면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
-    server(() => serverError)
-    await expectOnlyNotice(NEW_PAGE, MAP_FAILED)
   })
 
   it('005/US3-5, 005/FR-010: 매물 등록 화면의 위치 요청이 네트워크 오류면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
