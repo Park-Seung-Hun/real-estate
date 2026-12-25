@@ -109,7 +109,7 @@ test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 
     await member.getByRole('button', { name: '가구 나가기' }).click()
     await expect(member).toHaveURL('/household/leave')
     await expect(
-      member.getByText('가구를 나가면 이 가구의 기록을 볼 수 없습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'),
+      member.getByText('가구를 나가면 이 가구의 기록을 볼 수 없습니다. 내가 작성한 임장 기록은 작성자 이름 없이 가구에 남습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'),
     ).toBeVisible()
     await expectMobileLayout(member)
     await member.getByRole('button', { name: '나가기', exact: true }).click()
@@ -134,7 +134,7 @@ test('가구 만들기부터 가구 삭제까지 두 사람이 한 바퀴(360px 
     await expect(row(owner, memberEmail)).toBeVisible()
     await owner.getByRole('button', { name: '가구 삭제' }).click()
     await expect(owner).toHaveURL('/household/delete')
-    await expect(owner.getByText('가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
+    await expect(owner.getByText('가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록, 임장 기록, 체크리스트 항목이 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
     await expectMobileLayout(owner)
     await owner.getByRole('button', { name: '가구 삭제', exact: true }).click()
     await expect(owner.getByText(NO_HOUSEHOLD)).toBeVisible()

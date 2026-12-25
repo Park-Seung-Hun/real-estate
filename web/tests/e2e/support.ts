@@ -13,6 +13,9 @@ export const button = (page: Page, name: string) => page.getByRole('button', { n
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
 export const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
 
+// 관심 단지 목록, 시트, 매물 목록의 항목 버튼은 여러 글자를 이어 담아 앞부분으로 찾는다.
+export const item = (page: Page, text: string) => page.getByRole('button', { name: new RegExp(text) })
+
 // owner가 초대 링크를 만들어 화면에 보이는 링크 글자를 돌려준다.
 export async function createInvite(owner: Page) {
   await owner.getByRole('button', { name: '초대 링크 만들기' }).click()
@@ -76,6 +79,17 @@ export async function addSeedComplexToInterest(page: Page) {
   await expect(button(page, '관심 단지에서 빼기')).toBeVisible()
 }
 
+// 매물 등록 화면을 채워 저장하고 매물 상세까지 간다. 호는 비울 수 있다.
+export async function registerListing(page: Page, dong: string, ho = '') {
+  await field(page, '동').fill(dong)
+  await field(page, '호').fill(ho)
+  await field(page, '호가(만원)').fill('92000')
+  await field(page, '호가 출처').selectOption('네이버 부동산')
+  await field(page, '방문 일시').fill('2026-01-10T14:30')
+  await button(page, '매물 등록').click()
+  await expect(button(page, '매물 수정')).toBeVisible()
+}
+
 // 콘솔에 나온 CSP 위반이 쌓이는 배열을 돌려준다. 첫 이동 전에 부르고, 비어 있는지는 호출하는 쪽이 마지막에 확인한다.
 export function watchCspViolations(page: Page) {
   const violations: string[] = []
@@ -86,14 +100,16 @@ export function watchCspViolations(page: Page) {
 }
 
 // 가로 스크롤이 없고, 화면 안 button과 a.button이 모두 보이고 누를 수 있으며 뷰포트 너비 안에 들어온다(FR-029, SC-010).
-export async function expectMobileLayout(page: Page) {
+// disabled: 비활성이어도 되는 버튼의 접근 이름(aria-label이나 글자). 이 버튼도 보이는지와 화면 폭 안인지는 확인한다.
+export async function expectMobileLayout(page: Page, disabled: string[] = []) {
   await expectNoHorizontalScroll(page)
   const width = page.viewportSize()!.width
   const buttons = await page.locator('button, a.button').all()
   expect(buttons.length).toBeGreaterThan(0)
   for (const button of buttons) {
     await expect(button).toBeVisible()
-    await expect(button).toBeEnabled()
+    const name = await button.evaluate((el) => el.getAttribute('aria-label') ?? el.textContent!.trim())
+    if (!disabled.includes(name)) await expect(button).toBeEnabled()
     const box = (await button.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(width)
