@@ -56,8 +56,8 @@ class ValidTradeTest {
         // 건수가 null이면 행이 없고, shown이 0이면 나오지 않는다
         record Row(Integer notCanceled, Integer canceled, int shown) {
         }
-        List<Row> table = List.of(new Row(1, null, 1), new Row(1, 1, 0), new Row(3, 1, 2), new Row(1, 2, 0),
-                new Row(0, null, 0), new Row(1, 0, 1), new Row(null, 1, 0));
+        List<Row> table = List.of(new Row(1, null, 1), new Row(1, 1, 0), new Row(3, 1, 2), new Row(3, 2, 1),
+                new Row(1, 2, 0), new Row(0, null, 0), new Row(1, 0, 1), new Row(null, 1, 0));
 
         for (Row row : table) {
             long complex = complexes.complex("예시마을 1단지");
@@ -109,10 +109,13 @@ class ValidTradeTest {
         long another = complexes.complex("예시마을 2단지");
         long rounded = complexes.trade(complex, LATE, 6, "59.9832", 71000, false, 1);
         long plain = complexes.trade(complex, EARLY, 5, "59.98", 70000, false, 1);
+        long roundedUp = complexes.trade(complex, LATE, 8, "59.9751", 69000, false, 1);
+        complexes.trade(complex, LATE, 9, "59.9856", 73000, false, 1);
         complexes.trade(complex, LATE, 3, "84.97", 92000, false, 1);
         complexes.trade(another, LATE, 7, "59.98", 72000, false, 1);
 
         assertThat(queries.recentValid(complex, new BigDecimal("59.98"))).containsExactly(
+                new RecentTrade(roundedUp, LATE, 8, 69000, 1),
                 new RecentTrade(rounded, LATE, 6, 71000, 1), new RecentTrade(plain, EARLY, 5, 70000, 1));
     }
 
