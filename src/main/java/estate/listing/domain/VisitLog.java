@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.ElementCollection;
@@ -66,8 +67,22 @@ public class VisitLog {
         this.updatedAt = createdAt;
     }
 
+    /** 저장된 항목의 이름과 순서는 두고 체크 여부만 바꾼다. */
+    public void update(LocalDate visitedOn, Integer score, String memo, Set<String> checkedLabels, Instant updatedAt) {
+        this.visitedOn = visitedOn;
+        this.score = score;
+        this.memo = memo;
+        this.checks.replaceAll(check -> new Check(check.itemLabel(), check.sortOrder(),
+                checkedLabels.contains(check.itemLabel())));
+        this.updatedAt = updatedAt;
+    }
+
     public long getId() {
         return id;
+    }
+
+    public long getListingId() {
+        return listingId;
     }
 
     public Long getAuthorId() {

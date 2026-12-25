@@ -40,8 +40,8 @@ import estate.support.SessionRows;
 import estate.support.VisitLogs;
 
 /**
- * 007 US1 기록 작성과 함께 보기의 서버 시나리오(FR-002, FR-003, FR-005, FR-006, FR-008). 본문의 경계값은 VisitLogBodyTest가,
- * 거절되는 순서와 다른 가구는 VisitLogSecurityTest가 본다. 메모와 이름은 모두 가짜 값이다.
+ * 007 US1 기록 작성과 함께 보기(FR-002, FR-003, FR-005, FR-006, FR-008)와 US2 내 기록의 수정과 삭제(FR-004, FR-009, FR-010, FR-012)의 서버 시나리오.
+ * 본문의 경계값은 VisitLogBodyTest가, 거절되는 순서와 다른 가구는 VisitLogSecurityTest가 본다. 메모와 이름은 모두 가짜 값이다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -283,6 +283,142 @@ class VisitLogTest {
         long id = createOn(owner, 0);
 
         assertThat(onlyLog(owner).path("visitLogId").longValue()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("007/FR-005 007/FR-009 007/SC-004 007/US2-2: 기록을 저장한 뒤 가구의 체크리스트에서 소음을 지우고 층간 소음을 더해도, 그 기록을 수정하면 저장할 때의 항목 이름과 순서가 그대로이고 체크 여부만 보낸 대로 바뀐다")
+    void updateKeepsStoredItems() throws Exception {
+        List<Long> ids = itemIds(VisitLogs.checklist(mvc, owner.cookie()));
+        long id = VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(ids.get(0), ids.get(5)), null, null));
+        logs.deleteItem(ids.get(2));
+        logs.addItem(world.householdA(), "층간 소음", 3);
+        assertThat(labels(VisitLogs.checklist(mvc, owner.cookie()))).as("전제: 체크리스트가 바뀌었다").contains("층간 소음").doesNotContain("소음");
+
+        // 보낸 이름의 순서는 저장된 순서와 다르다
+        update(owner, id, VisitLogs.updateBody(today, List.of("동 위치", "소음", "채광"), null, null)).andExpect(status().isNoContent());
+
+        assertThat(checks(onlyLog(owner))).containsExactly("채광=true", "통풍=false", "소음=true", "누수와 결로=false", "수압과 배수=false",
+                "주차=false", "엘리베이터=false", "조망과 향=false", "동 위치=true", "주변 환경=false");
+    }
+
+    @Test
+    @DisplayName("007/FR-009 007/US2-3: 시각을 옮겨 방문일을 바꾸고 메모와 점수를 비워 수정하면 그 값과 updatedAt만 바뀌고 createdAt, 작성자, 항목은 그대로다")
+    void updateChangesValuesAndUpdatedAt() throws Exception {
+        rename(owner, "하나");
+        String savedAt = inSeoul(clock.freezeLater(60));
+        List<Long> ids = itemIds(VisitLogs.checklist(mvc, owner.cookie()));
+        long id = VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today.minusDays(1), List.of(ids.get(0)), "처음 메모", 4));
+        JsonNode saved = onlyLog(owner);
+        assertAuthor(saved, true, "하나", savedAt);
+        String updatedAt = inSeoul(clock.freezeLater(3600));
+
+        update(owner, id, VisitLogs.updateBody(today.minusDays(2), List.of("채광"), null, null)).andExpect(status().isNoContent());
+
+        JsonNode log = onlyLog(owner);
+        assertThat(log.path("visitLogId").longValue()).isEqualTo(id);
+        assertThat(log.path("visitedOn").stringValue()).isEqualTo(today.minusDays(2).toString());
+        assertThat(log.get("memo").isNull()).isTrue();
+        assertThat(log.get("score").isNull()).isTrue();
+        assertThat(log.path("updatedAt").stringValue()).isEqualTo(updatedAt).isNotEqualTo(savedAt);
+        assertThat(log.path("createdAt").stringValue()).isEqualTo(savedAt);
+        assertThat(log.path("mine").booleanValue()).isTrue();
+        assertThat(log.path("authorDisplayName").stringValue()).isEqualTo("하나");
+        assertThat(checks(log)).isEqualTo(checks(saved));
+    }
+
+    @Test
+    @DisplayName("007/FR-009: 같은 기록을 이어서 두 번 수정하면 두 번 모두 204이고 나중에 보낸 방문일, 체크, 메모, 점수가 남는다")
+    void laterUpdateWins() throws Exception {
+        long id = createOn(owner, 0);
+
+        update(owner, id, VisitLogs.updateBody(today.minusDays(1), List.of("채광"), "먼저 고친 메모", 2)).andExpect(status().isNoContent());
+        update(owner, id, VisitLogs.updateBody(today.minusDays(2), List.of("통풍"), "나중에 고친 메모", 5)).andExpect(status().isNoContent());
+
+        JsonNode log = onlyLog(owner);
+        assertThat(log.path("visitedOn").stringValue()).isEqualTo(today.minusDays(2).toString());
+        assertThat(log.path("memo").stringValue()).isEqualTo("나중에 고친 메모");
+        assertThat(log.path("score").intValue()).isEqualTo(5);
+        assertThat(checks(log)).startsWith("채광=false", "통풍=true", "소음=false");
+    }
+
+    @Test
+    @DisplayName("007/FR-004 007/US2-4: 방문일을 같은 매물의 다른 내 기록과 같은 날로 바꾸면 409 VISIT_LOG_EXISTS이고 두 기록이 그대로이며, 방문일을 바꾸지 않은 수정은 204다")
+    void updateToTheDayOfAnotherOwnLogIsRejected() throws Exception {
+        createOn(owner, 1);
+        long id = createOn(owner, 2);
+        List<String> rows = logs.rows(listing);
+
+        update(owner, id, VisitLogs.updateBody(today.minusDays(1), List.of(), "고친 메모", 5)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VISIT_LOG_EXISTS"));
+        assertThat(logs.rows(listing)).isEqualTo(rows);
+
+        update(owner, id, VisitLogs.updateBody(today.minusDays(2), List.of(), "고친 메모", 5)).andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("007/FR-004 007/FR-009 007/US2-4: 같은 매물의 다른 구성원의 기록과 다른 매물의 내 기록이 있는 날로 방문일을 바꾸면 204이고, 그 두 기록과 같은 매물의 다른 내 기록, 그 체크 결과가 그대로다")
+    void updateOnlyTouchesItsOwnLog() throws Exception {
+        long second = ListingWrite.register(mvc, owner.cookie(), complex, "예시동 234-5");
+        long id = createOn(owner, 0);
+        createOn(owner, 1);
+        createOn(member, 3);
+        VisitLogs.create(mvc, owner.cookie(), second, VisitLogs.body(today.minusDays(3), List.of(), null, null));
+        List<String> others = rowsExcept(id);
+        List<String> secondRows = logs.rows(second);
+        assertThat(others).as("다른 기록 둘과 체크 결과 스무 개").hasSize(22);
+        assertThat(secondRows).hasSize(11);
+
+        update(owner, id, VisitLogs.updateBody(today.minusDays(3), List.of("채광"), "고친 메모", 5)).andExpect(status().isNoContent());
+
+        assertThat(rowsExcept(id)).isEqualTo(others);
+        assertThat(logs.rows(second)).isEqualTo(secondRows);
+    }
+
+    @Test
+    @DisplayName("007/FR-010 007/US2-5: 내 기록을 삭제하면 204이고 그 기록과 체크 결과만 없어지며, 같은 매물의 내 다른 기록과 다른 구성원의 기록, 다른 매물의 기록, 매물과 호가가 그대로다")
+    void deleteRemovesOnlyThatLog() throws Exception {
+        long second = ListingWrite.register(mvc, owner.cookie(), complex, "예시동 234-5");
+        long id = createOn(owner, 0);
+        createOn(owner, 1);
+        createOn(member, 0);
+        VisitLogs.create(mvc, owner.cookie(), second, VisitLogs.body(today, List.of(), null, null));
+        List<String> others = rowsExcept(id);
+        List<String> secondRows = logs.rows(second);
+        List<String> listings = ListingWrite.rows(jdbc);
+        assertThat(logs.rows(listing)).as("기록 셋과 체크 결과 서른 개").hasSize(33);
+        assertThat(others).hasSize(22);
+        assertThat(secondRows).hasSize(11);
+        assertThat(listings).as("매물 둘과 호가 둘").hasSize(4);
+
+        remove(owner, id).andExpect(status().isNoContent());
+
+        assertThat(logs.rows(listing)).isEqualTo(others);
+        assertThat(logs.rows(second)).isEqualTo(secondRows);
+        assertThat(ListingWrite.rows(jdbc)).isEqualTo(listings);
+    }
+
+    @Test
+    @DisplayName("007/FR-012 007/US2-8: 이미 삭제한 내 기록의 수정과 삭제는 404 NOT_FOUND다")
+    void deletedLogIsNotFound() throws Exception {
+        long id = createOn(owner, 0);
+        remove(owner, id).andExpect(status().isNoContent());
+
+        update(owner, id, VisitLogs.updateBody(today, List.of(), null, null)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        remove(owner, id).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    private ResultActions update(Person person, long visitLogId, String body) throws Exception {
+        return mvc.perform(VisitLogs.updateRequest(String.valueOf(visitLogId), body).cookie(person.cookie()));
+    }
+
+    private ResultActions remove(Person person, long visitLogId) throws Exception {
+        return mvc.perform(VisitLogs.deleteRequest(String.valueOf(visitLogId)).cookie(person.cookie()));
+    }
+
+    /** 이 매물의 기록 행과 체크 결과 행 가운데 이 기록의 것을 뺀 나머지. 두 행 모두 기록 번호로 시작한다. */
+    private List<String> rowsExcept(long visitLogId) {
+        return logs.rows(listing).stream().filter(row -> !row.startsWith(visitLogId + "|")).toList();
     }
 
     private ResultActions create(Person person, String body) throws Exception {

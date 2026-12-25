@@ -1,8 +1,10 @@
 package estate.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -98,9 +100,18 @@ public final class VisitLogs {
 
     /** 작성 본문. memo와 score가 null이면 필드를 넣지 않는다. */
     public static String body(LocalDate visitedOn, List<Long> checkedItemIds, String memo, Integer score) {
+        return body(visitedOn, "checkedItemIds", checkedItemIds, memo, score);
+    }
+
+    /** 수정 본문. 체크한 항목을 저장된 이름으로 보낸다. memo와 score가 null이면 필드를 넣지 않는다. */
+    public static String updateBody(LocalDate visitedOn, List<String> checkedLabels, String memo, Integer score) {
+        return body(visitedOn, "checkedLabels", checkedLabels, memo, score);
+    }
+
+    private static String body(LocalDate visitedOn, String checkedField, List<?> checked, String memo, Integer score) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("visitedOn", visitedOn.toString());
-        body.put("checkedItemIds", checkedItemIds);
+        body.put(checkedField, checked);
         if (memo != null) {
             body.put("memo", memo);
         }
@@ -119,6 +130,22 @@ public final class VisitLogs {
     public static MockHttpServletRequestBuilder createRequest(String listingId, String body) {
         return Https.https(post(path(listingId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
                 .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    /** 기록 하나의 수정과 삭제의 경로. visitLogId는 번호가 아닌 값일 수 있다. */
+    public static String logPath(String visitLogId) {
+        return "/api/v1/household/visit-logs/" + visitLogId;
+    }
+
+    /** Origin을 붙인 기록 수정(PUT) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder updateRequest(String visitLogId, String body) {
+        return Https.https(put(logPath(visitLogId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    /** Origin을 붙인 기록 삭제(DELETE) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder deleteRequest(String visitLogId) {
+        return Https.https(delete(logPath(visitLogId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN);
     }
 
     /** 기록 목록(GET)이 200이고 그 visitLogs 배열을 준다. */

@@ -8,13 +8,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,8 +53,9 @@ import estate.support.SessionRows;
 import estate.support.VisitLogs;
 
 /**
- * 007 B1: 다른 가구의 매물은 없는 매물과 같은 404이고, 체크리스트는 가구마다 나뉘며, 다른 가구의 항목 번호는 없는 번호와 같다(FR-023).
- * 007 B3: 체크리스트 조회, 기록 목록, 기록 작성이 거절되는 순서와 뺀 단지의 409(FR-018, FR-022, research R3).
+ * 007 B1: 다른 가구의 매물과 기록은 없는 것과 같은 404이고, 체크리스트는 가구마다 나뉘며, 다른 가구의 항목 번호는 없는 번호와 같다(FR-023).
+ * 007 B2: 작성자가 아닌 사람(owner 포함)의 수정과 삭제, 작성자가 비워진 기록의 수정과 삭제는 403이다(FR-011, 결정 기록 0011).
+ * 007 B3: 체크리스트 조회, 기록 목록, 기록 작성, 수정, 삭제가 거절되는 순서와 뺀 단지의 409(FR-018, FR-022, research R3).
  * 007 B7: 메모가 로그와 오류 응답에, 로그인 이메일이 목록 응답에 없다(FR-024, API 공통 규칙의 "응답에 담는 개인정보").
  * 메모와 항목 이름은 모두 가짜다.
  */
@@ -59,14 +64,18 @@ import estate.support.VisitLogs;
 @ExtendWith(OutputCaptureExtension.class)
 class VisitLogSecurityTest {
 
-    // specs/007-visit-log/contracts/openapi.yaml의 VisitLogExists, ValidationFailed 예시. 필드별 문구는 research R4의 표
+    // specs/007-visit-log/contracts/openapi.yaml의 VisitLogExists, permissionDenied, ValidationFailed 예시. 필드별 문구는 research R4의 표
     static final String VISIT_LOG_EXISTS = """
             {"type": "https://example.com/problems/visit-log-exists", "title": "같은 방문일의 내 기록이 있습니다", "status": 409,
              "detail": "그 기록을 수정해 주세요.", "code": "VISIT_LOG_EXISTS"}""";
+    private static final String PERMISSION_DENIED = """
+            {"type": "https://example.com/problems/permission-denied", "title": "할 수 없는 동작입니다", "status": 403,
+             "detail": "이 가구에서 할 수 없는 동작입니다.", "code": "PERMISSION_DENIED"}""";
     private static final String VALIDATION_FAILED = """
             {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
              "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}""";
     private static final String INVALID_VISITED_ON = VALIDATION_FAILED.formatted("#/visitedOn", "방문일은 오늘이나 그 이전 날짜로 입력해 주세요.");
+    private static final String INVALID_CHECKED_LABELS = VALIDATION_FAILED.formatted("#/checkedLabels", "잠시 후 다시 시도해 주세요.");
     private static final String INVALID_SCORE = VALIDATION_FAILED.formatted("#/score", "점수는 1에서 5 사이여야 합니다.");
     private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
 
@@ -213,7 +222,7 @@ class VisitLogSecurityTest {
     void removedComplexListIsConflict() throws Exception {
         VisitLogs.create(mvc, world.ownerA().cookie(), listing, VisitLogs.body(today, List.of(), MEMO, null));
         assertThat(VisitLogs.list(mvc, world.ownerA().cookie(), listing).toString()).as("빼기 전에는 메모가 보인다").contains(MEMO);
-        mvc.perform(write(delete("/api/v1/household/interest-complexes/" + complex), world.ownerA())).andExpect(status().isNoContent());
+        removeInterest();
 
         for (Person person : List.of(world.ownerA(), world.memberA())) {
             MvcResult result = list(person);
@@ -240,23 +249,164 @@ class VisitLogSecurityTest {
         assertThat(visitLogs.toString()).doesNotContain(emails).doesNotContain("@example.com");
     }
 
+    @Test
+    @DisplayName("007/FR-023 007/SC-006 007/US2-7: 다른 가구의 기록의 수정과 삭제는 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값과 글자까지 같은 404이고 깨진 JSON의 수정도 404이며 기록이 그대로이고, 작성자가 보낸 같은 수정과 삭제는 204다")
+    void otherHouseholdLogIsTheSameNotFound() throws Exception {
+        String own = String.valueOf(create(world.ownerA(), today));
+        String valid = VisitLogs.updateBody(today, List.of("소음"), MEMO, 4);
+        List<String> rows = logs.rows(listing);
+        assertThat(rows).as("기록 하나와 체크 결과 열").hasSize(11);
+
+        List<String> bodies = new ArrayList<>();
+        for (String id : List.of(own, String.valueOf(Long.MAX_VALUE), "0", "abc", "9223372036854775808")) {
+            for (MockHttpServletRequestBuilder request : List.of(VisitLogs.updateRequest(id, valid), VisitLogs.updateRequest(id, BROKEN),
+                    VisitLogs.deleteRequest(id))) {
+                MvcResult result = send(request, world.ownerB());
+                expectExactProblem(result, 404, ResponseOrderSecurityTest.NOT_FOUND);
+                bodies.add(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            }
+        }
+
+        assertThat(bodies).as("모든 404 본문이 글자까지 같다").hasSize(15).containsOnly(bodies.getFirst());
+        assertThat(logs.rows(listing)).as("기록이 그대로").isEqualTo(rows);
+
+        expectNoContent(send(VisitLogs.updateRequest(own, valid), world.ownerA()));
+        assertThat(logs.rows(listing)).as("짝: 작성자의 수정은 기록을 바꾼다").isNotEqualTo(rows);
+        expectNoContent(send(VisitLogs.deleteRequest(own), world.ownerA()));
+        assertThat(logs.rows(listing)).as("짝: 작성자의 삭제는 기록을 지운다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("007/FR-011 007/SC-006 007/US2-6: owner와 member가 서로의 기록이나 작성자가 비워진 기록을 수정하거나 삭제하면 403 PERMISSION_DENIED이고 깨진 JSON의 수정도 403이며 모든 기록이 그대로이고, 자기 기록의 같은 수정과 삭제는 204다")
+    void onlyTheAuthorCanChange() throws Exception {
+        Person owner = world.ownerA();
+        Person member = world.memberA();
+        long ownerLog = create(owner, today);
+        long memberLog = create(member, today);
+        LinkedHashMap<String, Boolean> checks = new LinkedHashMap<>();
+        checks.put("소음", false);
+        long left = logs.insert(listing, null, today, 3, "나간 사람의 가짜 메모", checks, clock.instant());
+        String valid = VisitLogs.updateBody(today, List.of("소음"), MEMO, 4);
+        List<String> rows = logs.rows(listing);
+        assertThat(rows).as("기록 셋과 체크 결과 21개").hasSize(24);
+
+        expectPermissionDenied(owner, memberLog, valid);
+        expectPermissionDenied(member, ownerLog, valid);
+        expectPermissionDenied(owner, left, valid);
+        expectPermissionDenied(member, left, valid);
+        assertThat(logs.rows(listing)).as("기록이 그대로").isEqualTo(rows);
+
+        // 짝: 같은 본문을 작성자가 보내면 통과한다
+        expectNoContent(send(VisitLogs.updateRequest(String.valueOf(ownerLog), valid), owner));
+        expectNoContent(send(VisitLogs.updateRequest(String.valueOf(memberLog), valid), member));
+        expectNoContent(send(VisitLogs.deleteRequest(String.valueOf(ownerLog)), owner));
+        expectNoContent(send(VisitLogs.deleteRequest(String.valueOf(memberLog)), member));
+        assertThat(logs.rows(listing)).as("작성자가 비워진 기록과 그 체크 결과만 남는다")
+                .isEqualTo(rows.stream().filter(row -> row.startsWith(left + "|")).toList()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("007/FR-022: 기록의 수정(방문일이 내일)과 삭제는 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD, 다른 가구의 기록 404, 남의 기록 403 PERMISSION_DENIED의 순서로 거절되고, 내 기록이면 그 수정은 400이며 기록이 그대로다")
+    void changeIsRejectedInOrder() throws Exception {
+        String id = String.valueOf(create(world.ownerA(), today));
+        String invalid = VisitLogs.updateBody(today.plusDays(1), List.of(), null, null);
+        List<String> rows = logs.rows(listing);
+
+        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
+        for (HttpMethod method : List.of(HttpMethod.PUT, HttpMethod.DELETE)) {
+            expectExactProblem(mvc.perform(changeFromOtherOrigin(method, id, invalid)).andReturn(), 401,
+                    ResponseOrderSecurityTest.UNAUTHENTICATED);
+            expectExactProblem(send(changeFromOtherOrigin(method, id, invalid), world.loner()), 403,
+                    ListingLocationSecurityTest.ORIGIN_REJECTED);
+        }
+        expectExactProblem(send(VisitLogs.updateRequest(id, invalid), world.loner()), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+        expectExactProblem(send(VisitLogs.deleteRequest(id), world.loner()), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+        expectExactProblem(send(VisitLogs.updateRequest(id, invalid), world.ownerB()), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        expectExactProblem(send(VisitLogs.deleteRequest(id), world.ownerB()), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        expectExactProblem(send(VisitLogs.updateRequest(id, invalid), world.memberA()), 403, PERMISSION_DENIED);
+        expectExactProblem(send(VisitLogs.deleteRequest(id), world.memberA()), 403, PERMISSION_DENIED);
+        expectExactProblem(send(VisitLogs.updateRequest(id, invalid), world.ownerA()), 400, INVALID_VISITED_ON);
+        assertThat(logs.rows(listing)).isEqualTo(rows);
+    }
+
+    @Test
+    @DisplayName("007/FR-018 007/FR-022 007/US2-9: 뺀 단지의 매물에서 남의 기록의 수정은 403 PERMISSION_DENIED, 내 기록의 틀린 수정은 400, 다른 내 기록과 방문일이 겹치는 올바른 수정은 409 COMPLEX_NOT_INTEREST이고, 삭제는 남의 기록이 403, 내 기록이 409이며 기록이 그대로다")
+    void removedComplexChangeIsConflict() throws Exception {
+        String own = String.valueOf(create(world.ownerA(), today));
+        create(world.ownerA(), today.minusDays(1));
+        String others = String.valueOf(create(world.memberA(), today));
+        String invalid = VisitLogs.updateBody(today.plusDays(1), List.of(), null, null);
+        String sameDay = VisitLogs.updateBody(today.minusDays(1), List.of(), null, null);
+        List<String> rows = logs.rows(listing);
+        removeInterest();
+
+        expectExactProblem(send(VisitLogs.updateRequest(others, invalid), world.ownerA()), 403, PERMISSION_DENIED);
+        expectExactProblem(send(VisitLogs.updateRequest(own, invalid), world.ownerA()), 400, INVALID_VISITED_ON);
+        // 같은 방문일의 409보다 먼저다
+        expectExactProblem(send(VisitLogs.updateRequest(own, sameDay), world.ownerA()), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        expectExactProblem(send(VisitLogs.deleteRequest(others), world.ownerA()), 403, PERMISSION_DENIED);
+        expectExactProblem(send(VisitLogs.deleteRequest(own), world.ownerA()), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        assertThat(logs.rows(listing)).isEqualTo(rows);
+        assertThat(complexes.addedAt(world.householdA(), complex)).as("관심 단지로 다시 만들지 않는다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("007/FR-009: 기록을 저장한 뒤 가구의 체크리스트에 더한 이름을 checkedLabels에 넣은 수정은 checkedLabels를 가리키는 400이고 기록이 그대로이며, 저장된 이름만 넣으면 204다")
+    void labelMissingFromTheLogIsRejected() throws Exception {
+        String id = String.valueOf(create(world.ownerA(), today));
+        logs.addItem(world.householdA(), "나중에 더한 항목", 11);
+        List<String> rows = logs.rows(listing);
+
+        expectExactProblem(send(VisitLogs.updateRequest(id, VisitLogs.updateBody(today, List.of("소음", "나중에 더한 항목"), null, null)),
+                world.ownerA()), 400, INVALID_CHECKED_LABELS);
+        assertThat(logs.rows(listing)).isEqualTo(rows);
+
+        expectNoContent(send(VisitLogs.updateRequest(id, VisitLogs.updateBody(today, List.of("소음"), null, null)), world.ownerA()));
+    }
+
     @ParameterizedTest(name = "estate 로거 {0}")
     @EnumSource(value = LogLevel.class, names = {"INFO", "DEBUG"})
     @DisplayName("007/FR-024 007/SC-009: 메모가 든 작성이 성공, 400(틀린 점수, 알 수 없는 필드), 409로 끝난 뒤 로그에 메모 원문이 없고 400과 409의 응답에도 없다")
-    void memoIsNotLeaked(LogLevel level, CapturedOutput output) throws Exception {
+    void memoIsNotLeaked(LogLevel level, CapturedOutput output) throws Throwable {
         String valid = VisitLogs.body(today, List.of(), MEMO, 4);
+        expectNoMemoInLog(level, output, () -> {
+            assertThat(create(world.ownerA(), valid).getResponse().getStatus()).isEqualTo(201);
+            assertThat(logs.rows(listing).getFirst()).as("전제: 메모가 저장되었다").contains(MEMO);
+
+            expectRejectedWithoutMemo(create(world.ownerA(), VisitLogs.body(today, List.of(), MEMO, 6)), 400, INVALID_SCORE);
+            expectRejectedWithoutMemo(create(world.ownerA(), valid.substring(0, valid.length() - 1) + ", \"photo\": 1}"), 400, UNKNOWN_FIELD);
+            expectRejectedWithoutMemo(create(world.ownerA(), valid), 409, VISIT_LOG_EXISTS);
+        });
+    }
+
+    @ParameterizedTest(name = "estate 로거 {0}")
+    @EnumSource(value = LogLevel.class, names = {"INFO", "DEBUG"})
+    @DisplayName("007/FR-024 007/SC-009: 메모가 든 수정이 성공(204), 400(틀린 점수), 409(같은 방문일), 403(남의 기록)으로 끝난 뒤 로그에 메모 원문이 없고 네 응답에도 없다")
+    void updatedMemoIsNotLeaked(LogLevel level, CapturedOutput output) throws Throwable {
+        String own = String.valueOf(create(world.ownerA(), today));
+        create(world.ownerA(), today.minusDays(1));
+        String others = String.valueOf(create(world.memberA(), today));
+        String valid = VisitLogs.updateBody(today, List.of(), MEMO, 4);
+        expectNoMemoInLog(level, output, () -> {
+            expectNoContent(send(VisitLogs.updateRequest(own, valid), world.ownerA()));
+            assertThat(logs.rows(listing).getFirst()).as("전제: 메모가 저장되었다").contains(MEMO);
+
+            expectRejectedWithoutMemo(send(VisitLogs.updateRequest(own, VisitLogs.updateBody(today, List.of(), MEMO, 6)), world.ownerA()), 400,
+                    INVALID_SCORE);
+            expectRejectedWithoutMemo(send(VisitLogs.updateRequest(own, VisitLogs.updateBody(today.minusDays(1), List.of(), MEMO, 4)),
+                    world.ownerA()), 409, VISIT_LOG_EXISTS);
+            expectRejectedWithoutMemo(send(VisitLogs.updateRequest(others, valid), world.ownerA()), 403, PERMISSION_DENIED);
+        });
+    }
+
+    /** estate 로거를 이 수준으로 두고 requests를 보낸 동안의 로그에 메모 원문이 없다. */
+    private static void expectNoMemoInLog(LogLevel level, CapturedOutput output, ThrowingCallable requests) throws Throwable {
         LoggingSystem logging = LoggingSystem.get(VisitLogSecurityTest.class.getClassLoader());
         // 앞 사례가 남긴 출력(실패한 사례의 요청 덤프 포함)은 보지 않는다
         int logStart = output.getAll().length();
         logging.setLogLevel("estate", level);
         try {
-            assertThat(create(world.ownerA(), valid).getResponse().getStatus()).isEqualTo(201);
-            assertThat(logs.rows(listing).getFirst()).as("전제: 메모가 저장되었다").contains(MEMO);
-
-            expectRejectedWithoutMemo(VisitLogs.body(today, List.of(), MEMO, 6), 400, INVALID_SCORE);
-            expectRejectedWithoutMemo(valid.substring(0, valid.length() - 1) + ", \"photo\": 1}", 400, UNKNOWN_FIELD);
-            expectRejectedWithoutMemo(valid, 409, VISIT_LOG_EXISTS);
-
+            requests.call();
             LoggerFactory.getLogger("estate.VisitLogLeakTest").atLevel(Level.valueOf(level.name())).log("visit-log-leak-marker");
         } finally {
             logging.setLogLevel("estate", null);
@@ -267,10 +417,41 @@ class VisitLogSecurityTest {
         assertThat(log).doesNotContain(MEMO);
     }
 
-    private void expectRejectedWithoutMemo(String body, int status, String expected) throws Exception {
-        MvcResult result = create(world.ownerA(), body);
+    private static void expectRejectedWithoutMemo(MvcResult result, int status, String expected) throws Exception {
         expectExactProblem(result, status, expected);
         assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain(MEMO);
+    }
+
+    /** 남의 기록의 올바른 수정, 깨진 JSON의 수정, 삭제가 모두 403이다. */
+    private void expectPermissionDenied(Person person, long visitLogId, String validBody) throws Exception {
+        String id = String.valueOf(visitLogId);
+        for (MockHttpServletRequestBuilder request : List.of(VisitLogs.updateRequest(id, validBody), VisitLogs.updateRequest(id, BROKEN),
+                VisitLogs.deleteRequest(id))) {
+            expectExactProblem(send(request, person), 403, PERMISSION_DENIED);
+        }
+    }
+
+    private static void expectNoContent(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).as(result.getRequest().getMethod()).isEqualTo(204);
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).isEmpty();
+    }
+
+    private MvcResult send(MockHttpServletRequestBuilder request, Person person) throws Exception {
+        return mvc.perform(request.cookie(person.cookie())).andReturn();
+    }
+
+    /** 체크, 메모, 점수가 없는 기록을 저장하고 번호를 준다. */
+    private long create(Person person, LocalDate visitedOn) throws Exception {
+        return VisitLogs.create(mvc, person.cookie(), listing, VisitLogs.body(visitedOn, List.of(), null, null));
+    }
+
+    private void removeInterest() throws Exception {
+        mvc.perform(write(delete("/api/v1/household/interest-complexes/" + complex), world.ownerA())).andExpect(status().isNoContent());
+    }
+
+    private static MockHttpServletRequestBuilder changeFromOtherOrigin(HttpMethod method, String id, String body) {
+        return https(request(method, VisitLogs.logPath(id))).header(HttpHeaders.ORIGIN, "https://evil.example.com")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private MvcResult create(Person person, String body) throws Exception {

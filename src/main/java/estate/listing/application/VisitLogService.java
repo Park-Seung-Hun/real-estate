@@ -20,7 +20,7 @@ import estate.listing.domain.ListingRepository;
 import estate.listing.domain.VisitLog;
 import estate.listing.domain.VisitLogRepository;
 
-/** 임장 기록 작성과 목록(007 research R3, R5, R6). 메모는 로그에 쓰지 않는다. */
+/** 임장 기록 작성, 목록, 수정, 삭제(007 research R3, R5, R6). 메모는 로그에 쓰지 않는다. */
 @Service
 public class VisitLogService {
 
@@ -29,6 +29,9 @@ public class VisitLogService {
 
     public record Entry(long visitLogId, Long authorId, LocalDate visitedOn, Integer score, String memo,
             List<Check> checks, Instant createdAt, Instant updatedAt) {
+    }
+
+    private record Own(long complexId, VisitLog log) {
     }
 
     private final HouseholdLocks locks;
@@ -72,10 +75,7 @@ public class VisitLogService {
     /** 가구 행 잠금, 구성원 확인, 매물 행 잠금, 본문 검증, 같은 방문일 순서다. 기록과 관심 단지는 함께 저장되거나 함께 남지 않는다. */
     @Transactional
     public long create(long householdId, long userId, long listingId, String body) {
-        // 권한 확인기가 읽은 뒤 가구가 삭제되었거나 구성원이 아니게 되었으면 403 NO_HOUSEHOLD
-        if (!locks.share(householdId) || !memberships.isMember(householdId, userId)) {
-            throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
-        }
+        shareHousehold(householdId, userId);
         long complexId = listingService.lock(householdId, listingId);
         ListingBodies.CreateVisitLog request = bodies.createVisitLog(body);
         // 같은 매물의 작성은 매물 행에서 줄을 서므로 조회 한 번이면 된다
@@ -89,7 +89,55 @@ public class VisitLogService {
                         request.checkedItemIds().contains(item.id())))
                 .toList();
         return logs.save(new VisitLog(listingId, userId, request.visitedOn(), request.score(), request.memo(), checks,
-                clock.instant().truncatedTo(ChronoUnit.MICROS))).getId();
+                now())).getId();
+    }
+
+    /** 작성자 확인, 본문 검증, 관심 단지, 같은 방문일의 다른 내 기록 순서다(007 research R6). */
+    @Transactional
+    public void update(long householdId, long userId, long visitLogId, String body) {
+        Own own = lockOwn(householdId, userId, visitLogId);
+        VisitLog log = own.log();
+        ListingBodies.UpdateVisitLog request = bodies.updateVisitLog(body,
+                log.getChecks().stream().map(VisitLog.Check::itemLabel).toList());
+        listingService.requireInterest(householdId, own.complexId());
+        if (logs.existsByListingIdAndAuthorIdAndVisitedOnAndIdNot(log.getListingId(), userId, request.visitedOn(),
+                visitLogId)) {
+            throw new ProblemException(ProblemCode.VISIT_LOG_EXISTS);
+        }
+        log.update(request.visitedOn(), request.score(), request.memo(), request.checkedLabels(), now());
+    }
+
+    @Transactional
+    public void delete(long householdId, long userId, long visitLogId) {
+        Own own = lockOwn(householdId, userId, visitLogId);
+        listingService.requireInterest(householdId, own.complexId());
+        // 008이 사진 행을 삭제할 자리
+        logs.delete(own.log());
+    }
+
+    // 권한 확인기가 읽은 뒤 가구가 삭제되었거나 구성원이 아니게 되었으면 403 NO_HOUSEHOLD
+    private void shareHousehold(long householdId, long userId) {
+        if (!locks.share(householdId) || !memberships.isMember(householdId, userId)) {
+            throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
+        }
+    }
+
+    /** 가구 행 잠금, 구성원 확인, 매물 행 잠금 뒤에 기록을 읽는다. 내가 작성한 기록이 아니면 403이다. */
+    private Own lockOwn(long householdId, long userId, long visitLogId) {
+        shareHousehold(householdId, userId);
+        long complexId = logs.lockListing(householdId, visitLogId)
+                .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
+        // 잠금을 기다리는 동안 삭제되었을 수 있어 잠근 뒤에 처음 읽는다
+        VisitLog log = logs.findById(visitLogId).orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
+        // 작성자가 비워진 기록은 누구의 것도 아니다
+        if (!Objects.equals(log.getAuthorId(), userId)) {
+            throw new ProblemException(ProblemCode.PERMISSION_DENIED);
+        }
+        return new Own(complexId, log);
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
     private static Entry entry(VisitLog log) {

@@ -1,9 +1,11 @@
 package estate.listing.web;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -44,5 +46,20 @@ class VisitLogController {
             @RequestBody(required = false) String body) {
         return new Created(visitLogs.create(membership.householdId(), membership.userId(), PathIds.parse(listingId),
                 body));
+    }
+
+    @PutMapping("/api/v1/household/visit-logs/{visitLogId}")
+    @Access(Permission.VISIT_LOG_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void update(@PathVariable String visitLogId, HouseholdMembership membership,
+            @RequestBody(required = false) String body) {
+        visitLogs.update(membership.householdId(), membership.userId(), PathIds.parse(visitLogId), body);
+    }
+
+    @DeleteMapping("/api/v1/household/visit-logs/{visitLogId}")
+    @Access(Permission.VISIT_LOG_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@PathVariable String visitLogId, HouseholdMembership membership) {
+        visitLogs.delete(membership.householdId(), membership.userId(), PathIds.parse(visitLogId));
     }
 }

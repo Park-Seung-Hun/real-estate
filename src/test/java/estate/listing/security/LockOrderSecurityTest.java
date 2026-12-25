@@ -69,6 +69,7 @@ import estate.support.VisitLogs;
  * 매물 행을 다른 연결이 먼저 잡고, 먼저 보낼 요청이 기다리는 것을 확인한 뒤 다음 요청을 보내 줄 선 순서를 정한다.
  * 006 B5(호가 추가 몫): 호가 추가와 매물 삭제, 가구 삭제, 다른 호가 추가가 매물 행 잠금에서 줄 서는 순서(006 research R2).
  * 007 B5(기록 작성 몫): 구성원 제거, 나가기, 가구 삭제와 기록 작성이 가구 행에서, 같은 방문일의 작성 둘이 매물 행에서 줄 서는 순서(007 research R6).
+ * 007 B5(수정과 삭제 몫): 구성원 제거, 가구 삭제와 기록 수정, 삭제가 가구 행에서, 같은 기록의 삭제와 수정, 같은 날로 바꾸는 수정 둘이 매물 행에서 줄 서는 순서.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -695,6 +696,124 @@ class LockOrderSecurityTest {
                 .as("먼저 저장한 기록 하나").containsExactly("먼저 쓴 메모");
     }
 
+    @Test
+    @DisplayName("007/FR-020 007/US4-10: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 기록 수정, 같은 기록의 삭제가 줄 서면 제거가 204, 수정과 삭제가 403 NO_HOUSEHOLD이고 기록의 방문일, 메모, 점수, 체크 결과, updated_at이 그대로다(수정이나 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)나 awaitWaiting(3)에서, 구성원 다시 확인을 지우면 403 NO_HOUSEHOLD가 아니게 되어 실패)")
+    void changeAfterMemberRemovalIsForbidden() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+        List<String> rows = rowsWithoutAuthor(listing);
+        assertThat(rows).as("기록 하나와 체크 결과 열").hasSize(11);
+
+        Future<MvcResult> removal;
+        Future<MvcResult> update;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            removal = submit(() -> mvc.perform(write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            update = submit(() -> mvc.perform(updateLog(w.memberA(), log, 0)).andReturn());
+            lock.awaitWaiting(2);
+            deletion = submit(() -> mvc.perform(deleteLog(w.memberA(), log)).andReturn());
+            lock.awaitWaiting(3);
+            assertThat(removal.isDone()).as("가구 행 잠금이 있는 동안 제거가 끝나면 안 된다").isFalse();
+            assertThat(update.isDone()).isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(removal.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(update.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
+        assertThat(rowsWithoutAuthor(listing)).as("제거된 사람의 기록이 그대로").isEqualTo(rows);
+    }
+
+    @Test
+    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 가구 삭제, 기록 수정, 같은 기록의 삭제가 줄 서면 가구 삭제가 204, 수정과 삭제가 403 NO_HOUSEHOLD이고 기록과 가구 행이 없다(수정이나 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)나 awaitWaiting(3)에서 실패)")
+    void changeAfterHouseholdDeletionIsForbidden() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        Future<MvcResult> householdDeletion;
+        Future<MvcResult> update;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            householdDeletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            update = submit(() -> mvc.perform(updateLog(w.memberA(), log, 0)).andReturn());
+            lock.awaitWaiting(2);
+            deletion = submit(() -> mvc.perform(deleteLog(w.memberA(), log)).andReturn());
+            lock.awaitWaiting(3);
+            assertThat(householdDeletion.isDone()).as("가구 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(update.isDone()).isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(householdDeletion.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(update.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("기록과 체크 결과가 없다").isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("007/FR-012 007/FR-020: 매물 행 잠금 뒤에 같은 기록의 삭제, 수정이 줄 서면 삭제가 204, 수정이 404 NOT_FOUND이고 기록과 체크 결과가 없다(삭제나 수정의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(1)이나 awaitWaiting(2)에서, 수정이 잠근 뒤 기록을 다시 읽지 않으면 404가 아니게 되어 실패)")
+    void updateAfterLogDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> update;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(deleteLog(w.memberA(), log)).andReturn());
+            lock.awaitWaiting(1);
+            update = submit(() -> mvc.perform(updateLog(w.memberA(), log, 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 삭제가 끝나면 안 된다").isFalse();
+            assertThat(update.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectExactProblem(update.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("기록과 체크 결과가 없다").isEmpty();
+        assertThat(listingRows(w.householdA())).containsExactly(listing);
+    }
+
+    @Test
+    @DisplayName("007/FR-004 007/FR-020 007/SC-002: 매물 행 잠금 뒤에 방문일이 다른 내 기록 둘을 같은 셋째 날로 바꾸는 수정 둘이 줄 서면 먼저 줄 선 수정이 204, 뒤의 수정이 409 VISIT_LOG_EXISTS이고 뒤의 기록은 원래 방문일 그대로다(수정의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void queuedUpdatesToTheSameDayKeepFirst() throws Exception {
+        LocalDate today = clock.freezeToday();
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long firstLog = savedLog(w.memberA(), listing, -1);
+        long secondLog = savedLog(w.memberA(), listing, -2);
+
+        Future<MvcResult> first;
+        Future<MvcResult> second;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            first = submit(() -> mvc.perform(updateLog(w.memberA(), firstLog, 0)).andReturn());
+            lock.awaitWaiting(1);
+            second = submit(() -> mvc.perform(updateLog(w.memberA(), secondLog, 0)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(first.isDone()).as("매물 행 잠금이 있는 동안 수정이 끝나면 안 된다").isFalse();
+            assertThat(second.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(first.get(10, TimeUnit.SECONDS), 204);
+        expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, VisitLogSecurityTest.VISIT_LOG_EXISTS);
+        assertThat(jdbc.sql("select concat_ws('|', id, visited_on, memo) from visit_log where listing_id = :l order by id").param("l", listing)
+                .query(String.class).list())
+                .containsExactly(firstLog + "|" + today + "|고친 메모", secondLog + "|" + today.minusDays(2) + "|저장한 메모");
+    }
+
     /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 작성 둘(올바른 본문, 틀린 본문)이 가구 행에서 줄 서면 떠나기 204, 작성은 모두 403이고 기록이 없다. */
     private void expectCreateForbiddenAfter(World w, MockHttpServletRequestBuilder departure) throws Exception {
         long listing = listingWithInterest(w);
@@ -726,6 +845,28 @@ class LockOrderSecurityTest {
     private MockHttpServletRequestBuilder createLog(Person person, long listingId, int daysFromToday, String memo) {
         LocalDate visitedOn = LocalDate.ofInstant(clock.instant(), SEOUL).plusDays(daysFromToday);
         return VisitLogs.createRequest(String.valueOf(listingId), VisitLogs.body(visitedOn, List.of(), memo, null)).cookie(person.cookie());
+    }
+
+    /** 기록을 API로 저장하고 번호를 준다. 방문일은 한국 시간 오늘에서 daysFromToday만큼 뒤다. */
+    private long savedLog(Person person, long listingId, int daysFromToday) throws Exception {
+        LocalDate visitedOn = LocalDate.ofInstant(clock.instant(), SEOUL).plusDays(daysFromToday);
+        return VisitLogs.create(mvc, person.cookie(), listingId, VisitLogs.body(visitedOn, List.of(), "저장한 메모", 2));
+    }
+
+    /** 방문일(한국 시간 오늘에서 daysFromToday만큼 뒤), 체크, 메모, 점수를 모두 {@link #savedLog}와 다르게 바꾸는 수정 요청. */
+    private MockHttpServletRequestBuilder updateLog(Person person, long visitLogId, int daysFromToday) {
+        LocalDate visitedOn = LocalDate.ofInstant(clock.instant(), SEOUL).plusDays(daysFromToday);
+        return VisitLogs.updateRequest(String.valueOf(visitLogId), VisitLogs.updateBody(visitedOn, List.of("소음"), "고친 메모", 5))
+                .cookie(person.cookie());
+    }
+
+    private static MockHttpServletRequestBuilder deleteLog(Person person, long visitLogId) {
+        return VisitLogs.deleteRequest(String.valueOf(visitLogId)).cookie(person.cookie());
+    }
+
+    /** {@link VisitLogs#rows}에서 기록 행의 작성자 열(셋째)만 뺀 것. 체크 결과 행의 둘째 열은 항목 이름이라 바뀌지 않는다. */
+    private List<String> rowsWithoutAuthor(long listingId) {
+        return new VisitLogs(jdbc).rows(listingId).stream().map(row -> row.replaceFirst("^(\\d+\\|\\d+\\|)(\\d+|-)\\|", "$1")).toList();
     }
 
     /** 호가 추가 요청. 확인 날짜는 등록한 호가와 같은 오늘이다. */

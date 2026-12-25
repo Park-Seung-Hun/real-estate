@@ -44,10 +44,7 @@ class AccessAnnotationSecurityTest {
     static final Path CONTRACT_004 = Path.of("specs/004-interest-listings/contracts/openapi.yaml");
 
     /** 007 계약에서 핸들러가 아직 없는 연산. 핸들러가 생기면 여기서 뺀다. */
-    static final Set<String> PENDING_007 = Set.of(
-            "put /api/v1/household/checklist-items",
-            "put /api/v1/household/visit-logs/{visitLogId}",
-            "delete /api/v1/household/visit-logs/{visitLogId}");
+    static final Set<String> PENDING_007 = Set.of("put /api/v1/household/checklist-items");
 
     /** 계약 연산 하나. extensions는 x-로 시작하는 필드. */
     record Operation(Path contract, String method, String path, Map<String, Object> extensions) {
