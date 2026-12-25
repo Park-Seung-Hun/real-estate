@@ -52,13 +52,17 @@ public class ColumnCipher {
     }
 
     public byte[] encrypt(String plaintext, String aad) {
+        return encrypt(plaintext.getBytes(StandardCharsets.UTF_8), aad);
+    }
+
+    public byte[] encrypt(byte[] plaintext, String aad) {
         byte[] nonce = new byte[NONCE_BYTES];
         random.nextBytes(nonce);
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, keys.get(activeVersion), new GCMParameterSpec(TAG_BITS, nonce));
             cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
-            byte[] body = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] body = cipher.doFinal(plaintext);
             return ByteBuffer.allocate(1 + NONCE_BYTES + body.length)
                     .put((byte) activeVersion).put(nonce).put(body).array();
         } catch (GeneralSecurityException e) {
@@ -67,6 +71,10 @@ public class ColumnCipher {
     }
 
     public String decrypt(byte[] stored, String aad) {
+        return new String(decryptBytes(stored, aad), StandardCharsets.UTF_8);
+    }
+
+    public byte[] decryptBytes(byte[] stored, String aad) {
         // 최소 길이: 버전 + nonce + 태그
         if (stored == null || stored.length < 1 + NONCE_BYTES + 16) {
             throw new IllegalStateException("열 복호화에 실패했습니다.");
@@ -79,8 +87,7 @@ public class ColumnCipher {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, stored, 1, NONCE_BYTES));
             cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
-            byte[] plain = cipher.doFinal(stored, 1 + NONCE_BYTES, stored.length - 1 - NONCE_BYTES);
-            return new String(plain, StandardCharsets.UTF_8);
+            return cipher.doFinal(stored, 1 + NONCE_BYTES, stored.length - 1 - NONCE_BYTES);
         } catch (GeneralSecurityException e) {
             // 원인 예외를 붙이지 않는다(메시지에 값이 섞이지 않게)
             throw new IllegalStateException("열 복호화에 실패했습니다.");
