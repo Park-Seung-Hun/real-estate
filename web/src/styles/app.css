@@ -137,3 +137,29 @@ body {
   height: 4.5em;
   overflow-y: auto;
 }
+
+/* 안내가 길어도 그래프 자리의 높이는 늘지 않는다 */
+.trend {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  overflow: auto;
+}
+
+.trend p {
+  margin: 0;
+}
+
+.trend svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.trend text {
+  font-size: 10px;
+}
+
+.trend-point {
+  fill: #333;
+  fill-opacity: 0.5;
+}
