@@ -13,6 +13,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -181,14 +183,15 @@ class ListingLocationTest {
         expectWithoutLocation(Reply.body(FakeGeocoderServer.error("OVER_REQUEST_LIMIT", "가짜 오류 문장")), "LIMIT_EXCEEDED");
     }
 
-    @Test
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"지오코더 키 없음, '', fake-map-key", "지도 표시 키 없음, fake-geocoder-key, ''"})
     @DisplayName("005/US3-8 005/FR-010: 키 하나가 비어 있으면 상한보다 많이 요청해도 모두 UNAVAILABLE이고 지오코더를 부르지 않으며 상한에 세지 않는다")
-    void isUnavailableWithoutKeysAndNotCounted() throws Exception {
+    void isUnavailableWithoutKeysAndNotCounted(String label, String key, String mapKey) throws Exception {
         clock.freezeToday();
         long id = registerInNewHousehold(PARCEL_ADDRESS);
         long householdId = new Households(mvc, jdbc, sessions).householdIdOf(person);
         FakeGeocoderServer.willReturn(PARCEL_ADDRESS, "PARCEL", Reply.body(FakeGeocoderServer.ok(127.25, 37.5, null)));
-        GeocoderProperties properties = new GeocoderProperties(FakeGeocoderServer.baseUrl(), "", "fake-map-key", FakeGeocoderServer.DOMAIN, 3,
+        GeocoderProperties properties = new GeocoderProperties(FakeGeocoderServer.baseUrl(), key, mapKey, FakeGeocoderServer.DOMAIN, 3,
                 Duration.ofSeconds(1), Duration.ofSeconds(1));
         ListingLocationService service = new ListingLocationService(listings, bodies, properties, limiter, geocoder);
 
