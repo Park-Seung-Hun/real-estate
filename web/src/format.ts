@@ -19,3 +19,6 @@ export const formatDay = (date: string) => {
 // 서버의 Strings.strip과 같은 글자를 지운다(자바스크립트 공백에는 U+001C~U+001F가 없다).
 export const strip = (text: string) => text.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g, '')
 export const textLength = (text: string) => [...strip(text)].length
+
+// 짝이 없는 서로게이트와 NUL은 저장할 수 없다.
+export const storable = (text: string) => !/[\0\p{Cs}]/u.test(text)

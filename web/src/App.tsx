@@ -24,6 +24,7 @@ import { LoginPage } from './pages/LoginPage'
 import { NoHouseholdPage } from './pages/NoHouseholdPage'
 import { ReauthFailedPage } from './pages/ReauthFailedPage'
 import { RetryPage } from './pages/RetryPage'
+import { VisitLogFormPage } from './pages/VisitLogFormPage'
 import { WithdrawPage } from './pages/WithdrawPage'
 import './styles/app.css'
 
@@ -76,6 +77,18 @@ function ListingEditRoute(props: Omit<Parameters<typeof ListingFormPage>[0], 'co
   const { complexId, listingId } = useParams()
   return (
     <ListingFormPage
+      key={`${complexId}/${listingId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      {...props}
+    />
+  )
+}
+
+function VisitLogNewRoute(props: Omit<Parameters<typeof VisitLogFormPage>[0], 'complexId' | 'listingId'>) {
+  const { complexId, listingId } = useParams()
+  return (
+    <VisitLogFormPage
       key={`${complexId}/${listingId}`}
       complexId={Number(complexId)}
       listingId={Number(listingId)}
@@ -336,6 +349,21 @@ function Shell() {
           element={
             session === 'household' ? (
               <ListingEditRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId/visit-logs/new"
+          element={
+            session === 'household' ? (
+              <VisitLogNewRoute
+                myName={members.find((m) => m.me)?.displayName ?? null}
+                snapshot={snapshot}
+                onNoHousehold={goHome}
+                onUnauthenticated={onUnauthenticated}
+              />
             ) : (
               home
             )

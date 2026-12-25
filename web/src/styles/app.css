@@ -104,6 +104,17 @@ body {
   color: #fff;
 }
 
+.memo {
+  white-space: pre-wrap;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
 .compare {
   width: 100%;
   border-collapse: collapse;

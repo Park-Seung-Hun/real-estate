@@ -60,6 +60,12 @@ export const STATUS_PATH = `${LISTING_PATH}/status`
 export const PRICES_PATH = `${LISTING_PATH}/asking-prices`
 export const LOCATION_PATH = `${LISTING_PATH}/location`
 export const LOCATE_PATH = '/api/v1/household/listings/location'
+export const LOGS_PATH = `${LISTING_PATH}/visit-logs`
+export const CHECKLIST_PATH = '/api/v1/household/checklist-items'
+export const NEW_LOG_PAGE = `${LISTING_PAGE}/visit-logs/new`
+export const WRITE_LOG = '임장 기록 작성'
+export const SAVE_LOG = '기록 저장'
+export const SCORE = '점수 (1에서 5, 비워도 됩니다)'
 export const MAP_ALT = '매물 위치 지도'
 export const MAP_SOURCE = '출처: 브이월드'
 export const MAP_NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소를 확인하세요.'
@@ -97,6 +103,36 @@ export const complexBody = {
   listings: [],
   remainingListingCount: 0,
 }
+
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값
+export const checklistBody = {
+  version: 'v1',
+  items: [
+    { checklistItemId: 1, label: '채광' },
+    { checklistItemId: 3, label: '소음' },
+    { checklistItemId: 6, label: '주차' },
+    { checklistItemId: 7, label: '엘리베이터' },
+  ],
+}
+/** 내 기록 하나의 본문. 수정한 적이 없다. */
+export const visitLogOf = (over: object = {}): object => ({
+  visitLogId: 901,
+  mine: true,
+  authorLeft: false,
+  authorDisplayName: '엄마',
+  visitedOn: '2026-10-18',
+  score: 4,
+  memo: '거실이 밝고 소음이 적음',
+  checks: [
+    { label: '채광', checked: true },
+    { label: '소음', checked: false },
+    { label: '주차', checked: true },
+    { label: '엘리베이터', checked: false },
+  ],
+  createdAt: '2026-10-19T09:30:00+09:00',
+  updatedAt: '2026-10-19T09:30:00+09:00',
+  ...over,
+})
 
 // 계약(specs/005-map-location/contracts/openapi.yaml)의 MapLocation. 좌표와 키는 가짜다
 export const mapFound = (address: string): Reply => ({
@@ -179,6 +215,15 @@ export async function editReady() {
   await waitFor(() => expect((screen.getByLabelText('주소') as HTMLInputElement).value).toBe(ADDRESS))
   await settle()
 }
+
+/** 임장 기록 작성 화면의 제목과 입력란이 보일 때까지 기다린다. */
+export async function logFormReady() {
+  await screen.findByRole('heading', { name: WRITE_LOG })
+  await screen.findByLabelText('방문일')
+  await settle()
+}
+/** 매물 상세의 임장 기록 카드 */
+export const logCards = () => Array.from(document.querySelectorAll<HTMLElement>('.visit-log'))
 
 export const notFound: Reply = {
   status: 404,

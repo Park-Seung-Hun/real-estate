@@ -17,9 +17,13 @@
  * 005 B6(매물 상세 몫, 005 FR-014, research R8): 위치 요청(`GET .../location`)의 401과 403은 4번과 같고, 404와 409는 화면을 옮기지 않고
  * 지도 자리에 안내만 보인다.
  * 005 B6(등록 화면 몫): 입력한 주소의 위치 요청(`POST .../listings/location`)은 앞 주소의 늦은 응답을 버리고, 401과 403은 4번과 같다.
+ * 007 B8(목록과 작성 몫, 007 FR-007, FR-022, research R11): 매물 상세의 기록 목록(`GET .../visit-logs`)과 작성 화면(`.../visit-logs/new`)의
+ * 매물 조회와 저장(`POST .../visit-logs`)은 1, 2, 4, 5번과 같다(저장에는 2번의 409가 없다). 체크리스트 조회(`GET /api/v1/household/checklist-items`)는
+ * 4번과 같다. 입력한 메모는 브라우저 저장소와 주소, 방문 기록의 state에 남지 않는다.
  */
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../../src/App'
 import {
   type ApiCall,
   bodyText,
@@ -43,6 +47,8 @@ import {
 } from './api-mock'
 import {
   addressOf,
+  CHECKLIST_PATH,
+  checklistBody,
   complexBody,
   complexNotInterest,
   DELETE,
@@ -61,6 +67,9 @@ import {
   listingBody,
   LOCATE_PATH,
   LOCATION_PATH,
+  logCards,
+  logFormReady,
+  LOGS_PATH,
   MAP_ALT,
   MAP_FAILED,
   MAP_NOT_FOUND,
@@ -69,6 +78,7 @@ import {
   mapResult,
   MODIFIED,
   NAME,
+  NEW_LOG_PAGE,
   notFound,
   openAt,
   openPriceSheet,
@@ -79,10 +89,13 @@ import {
   RETRY,
   SAVE,
   SAVE_FAILED,
+  SAVE_LOG,
   STATUS_PATH,
   statusSelect,
   submitPrice,
+  visitLogOf,
   wait,
+  WRITE_LOG,
 } from './listing-page'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -131,7 +144,18 @@ const listingModified: Reply = {
 }
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
-type Target = 'read' | 'update' | 'status' | 'delete' | 'addPrice' | 'location' | 'create' | 'locate'
+type Target =
+  | 'read'
+  | 'update'
+  | 'status'
+  | 'delete'
+  | 'addPrice'
+  | 'location'
+  | 'create'
+  | 'locate'
+  | 'logs'
+  | 'checklist'
+  | 'saveLog'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
@@ -141,6 +165,9 @@ const REQUESTS: Record<Target, [string, string]> = {
   location: ['GET', LOCATION_PATH],
   create: ['POST', '/api/v1/household/listings'],
   locate: ['POST', LOCATE_PATH],
+  logs: ['GET', LOGS_PATH],
+  checklist: ['GET', CHECKLIST_PATH],
+  saveLog: ['POST', LOGS_PATH],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -172,8 +199,8 @@ type State = { session: boolean; household: Reply; interest: boolean }
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
  * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204,
- * 호가 추가가 201이다.
- * 두 위치 요청은 mockApi의 기본 응답이다.
+ * 호가 추가와 기록 작성이 201, 체크리스트 조회가 항목 넷이다.
+ * 두 위치 요청은 mockApi의 기본 응답이다. 기록 목록도 route가 없으면 가구가 없어도 mockApi의 기본 응답(빈 목록)이다.
  */
 function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outcome>> = {}) {
   const state: State = { session: true, household: members, interest: true }
@@ -185,14 +212,17 @@ function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outc
     if (!state.session) return unauthenticated
     if (is(call, 'GET', '/api/v1/me')) return me
     if (is(call, 'GET', HOUSEHOLD_PATH)) return state.household
-    if (state.household === noHousehold) return noHousehold
     const target = (Object.keys(REQUESTS) as Target[]).find((t) => is(call, ...REQUESTS[t]))
+    if (target === 'logs' && !routes.logs) return undefined
+    if (state.household === noHousehold) return noHousehold
     const route = target && routes[target]
     const routed = route ? route(state, call) : undefined
     if (routed !== undefined) return routed
     if (target === 'read') return listingOf(ID)
     if (target === 'create') return { ...listingOf(ID), status: 201 }
     if (target === 'addPrice') return priceAdded
+    if (target === 'checklist') return { status: 200, body: checklistBody }
+    if (target === 'saveLog') return { status: 201, body: { visitLogId: 901 } }
     if (target && target !== 'location' && target !== 'locate') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
@@ -240,6 +270,9 @@ async function reach({ target, page }: Case) {
     fill('호가(만원)', '95000')
     fill('호가 출처', '호갱노노')
     submitPrice()
+  } else if (target === 'saveLog') {
+    await logFormReady()
+    press(SAVE_LOG)
   }
   await waitFor(() => expect(hold.held).toBe(true))
   expect(callsTo(target)).toHaveLength(1)
@@ -750,5 +783,194 @@ describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005
     expect(document.body.innerHTML).toBe(shown)
     expect(bodyText()).not.toContain(MAP_NOT_FOUND)
     expect(api.calls.slice(at)).toEqual([])
+  })
+})
+
+describe('기록 목록과 작성 화면 요청의 응답(007/FR-007, 007/FR-022, 007/US1-13, 007 research R11)', () => {
+  const logs: Case = { label: '기록 목록', target: 'logs', page: LISTING_PAGE }
+  const read: Case = { label: '작성 화면의 매물 조회', target: 'read', page: NEW_LOG_PAGE }
+  const checklist: Case = { label: '체크리스트 조회', target: 'checklist', page: NEW_LOG_PAGE }
+  const save: Case = { label: '기록 저장', target: 'saveLog', page: NEW_LOG_PAGE }
+
+  async function expectLoginAfter401(c: Case) {
+    api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
+    const hold = await reach(c)
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  }
+
+  async function expectLoginAfterLate401(c: Case) {
+    api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
+    const hold = await reach(c)
+    await leaveToHome()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  }
+
+  async function expectRereadAfter403(c: Case) {
+    const { state, handler } = server({ [c.target]: () => noHousehold })
+    api = mockApi(handler)
+    const hold = await reach(c)
+    await settle()
+    const reads = householdReads(api).length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+    // 화면이 열린 뒤 다른 탭에서 가구가 삭제되었다
+    state.household = noHousehold
+    act(() => hold.release())
+
+    // 가구 없음 화면은 403이 아니라 다시 읽은 목록이 정한다
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads(api)).toHaveLength(reads + 1)
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+
+    act(() => reread.release())
+    await screen.findByText(NO_HOUSEHOLD)
+    expectNoListing()
+  }
+
+  async function expectLoginKeptAfterLogout(c: Case, reply: Reply) {
+    api = mockApi(server({ [c.target]: () => reply }).handler)
+    const hold = await reach(c)
+    await leaveToHome()
+    press(LOGOUT)
+    await screen.findByRole('link', { name: LOGIN })
+    await settle()
+    const reads = householdReads(api).length
+
+    act(() => hold.release())
+    await expectOnlyLoginScreen()
+    expect(householdReads(api)).toHaveLength(reads)
+  }
+
+  /** 문구가 1초 안에는 그대로이고 2초 뒤 단지 상세로 replace 한다. */
+  async function expectGoneAfter404(c: Case) {
+    api = mockApi(server({ [c.target]: () => notFound }).handler)
+    const hold = await reach(c)
+    act(() => hold.release())
+    await screen.findByText(DELETED)
+    expectNoListing()
+    expectNoOtherMessages()
+
+    await wait(1000)
+    expect(window.location.pathname).toBe(c.page)
+    screen.getByText(DELETED)
+
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 2000 })
+    await screen.findByRole('heading', { name: TRADES })
+    expect(callsTo(c.target)).toHaveLength(1)
+    await expectBackIsHome()
+  }
+
+  /** 문구 없이 바로 단지 상세로 replace 한다. */
+  async function expectComplexAfter409(c: Case) {
+    api = mockApi(
+      server({
+        [c.target]: (s: State) => {
+          s.interest = false
+          return complexNotInterest
+        },
+      }).handler,
+    )
+    const hold = await reach(c)
+    act(() => hold.release())
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 1000 })
+    await screen.findByRole('button', { name: '임장 후보로 추가' })
+    await settle()
+    expect(bodyText()).not.toContain(DELETED)
+    expectNoOtherMessages()
+    await expectBackIsHome()
+  }
+
+  it('007/FR-022 007/US1-13: 기록 목록의 401이면 로그인 화면이다', () => expectLoginAfter401(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 401이면 로그인 화면이다', () => expectLoginAfter401(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 401이면 로그인 화면이다', () => expectLoginAfter401(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 401이면 로그인 화면이다', () => expectLoginAfter401(save))
+
+  it('007/FR-022 007/US1-13: 기록 목록의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(save))
+
+  it('007/FR-022 007/US1-13: 기록 목록의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(save))
+
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 목록의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(logs, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 작성 화면의 매물 조회의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(read, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 조회의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(checklist, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 저장의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(save, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 저장의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(save, unauthenticated))
+
+  it('007/FR-008: 기록 목록의 404면 매물 상세 전체가 삭제 안내로 바뀌고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(logs), 10_000)
+  it('007/FR-002: 작성 화면의 매물 조회의 404면 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(read), 10_000)
+  it('007/FR-007: 기록 저장의 404면 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(save), 10_000)
+
+  it('007/FR-008: 기록 목록의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(logs))
+  it('007/FR-002: 작성 화면의 매물 조회의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(read))
+
+  it('007/FR-007: 첫 화면으로 돌아간 뒤 온 기록 저장의 201은 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', async () => {
+    api = mockApi(server().handler)
+    const hold = holdTarget('saveLog')
+    // 첫 화면 앞에도 기록을 둔다. 201 뒤 한 칸 뒤로 가면 첫 화면을 벗어난다
+    window.history.replaceState(null, '', PAGE)
+    window.history.pushState(null, '', '/')
+    window.history.pushState(null, '', LISTING_PAGE)
+    render(<App />)
+    await detailReady()
+    press(WRITE_LOG)
+    await logFormReady()
+    press(SAVE_LOG)
+    await waitFor(() => expect(hold.held).toBe(true))
+
+    act(() => window.history.go(-2))
+    await screen.findByRole('heading', { name: HOME })
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(api.calls.slice(at).filter(isListingOrComplex)).toEqual([])
+  })
+
+  it('007/FR-008: 첫 화면으로 돌아간 뒤 온 기록 목록은 첫 화면을 바꾸지 않는다', async () => {
+    api = mockApi(server({ logs: () => ({ status: 200, body: { visitLogs: [visitLogOf()] } }) }).handler)
+    const hold = await reach(logs)
+    await leaveToHome()
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(logCards()).toEqual([])
+    expect(api.calls.slice(at)).toEqual([])
+  })
+
+  it('007/FR-007: 입력한 메모는 저장을 기다리는 동안 localStorage, sessionStorage, 주소, 방문 기록의 state에 없다', async () => {
+    // 주소에서 다른 글자로 바뀌지 않는 메모
+    const memo = 'fake-memo-1234'
+    api = mockApi(server().handler)
+    const hold = holdTarget('saveLog')
+    openAt(NEW_LOG_PAGE)
+    await logFormReady()
+    fill('메모', memo)
+    press(SAVE_LOG)
+    await waitFor(() => expect(hold.held).toBe(true))
+    expect(field('메모').value).toBe(memo)
+    expect(callsTo('saveLog')[0].body).toContain(memo)
+
+    const kept = [{ ...localStorage }, { ...sessionStorage }, window.location.href, window.history.state as unknown]
+    expect(JSON.stringify(kept)).not.toContain(memo)
+    act(() => hold.release())
+    await settle()
   })
 })
