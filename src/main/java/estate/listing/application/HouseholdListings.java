@@ -39,7 +39,7 @@ public class HouseholdListings {
         delete("delete from checklist_item where household_id = :householdId", householdId);
     }
 
-    /** 그 가구 매물의 그 사람 기록에서 작성자만 비운다(007 research R10). updated_at은 바꾸지 않는다. */
+    /** 그 가구 매물의 그 사람 기록에서 작성자만 비운다(007 research R9). updated_at은 바꾸지 않는다. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void clearAuthor(long householdId, long userId) {
         jdbc.sql("update visit_log set author_id = null where author_id = :userId"
