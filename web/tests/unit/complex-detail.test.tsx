@@ -646,9 +646,9 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
   }
 
   it('007/US4-4 007/FR-018: 남은 임장 기록이 있으면 매물 수와 기록 수를 함께 담은 안내가 보이고, 다시 추가해 관심 단지가 되면 없다', async () => {
-    server({ remaining: 2, remainingLogs: 3 })
+    server({ remaining: 2, remainingLogs: 1 })
     await openDetail()
-    screen.getByText('등록한 매물 2건과 임장 기록 3개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
+    screen.getByText('등록한 매물 2건과 임장 기록 1개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
     expect(screen.getAllByText(REMAINING)).toHaveLength(1)
     await expectNoticeGoneAfterAdd()
   })
