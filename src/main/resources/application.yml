@@ -50,3 +50,12 @@ estate:
       bucket: ${ESTATE_RAW_S3_BUCKET:}
       access-key: ${ESTATE_RAW_S3_ACCESS_KEY:}
       secret-key: ${ESTATE_RAW_S3_SECRET_KEY:}
+  geocoder:
+    base-url: https://api.vworld.kr/req/address
+    # 키 둘 가운데 하나라도 비우면 지도 대신 안내만 보인다
+    key: ${VWORLD_GEOCODER_KEY:}
+    map-key: ${VWORLD_MAP_KEY:}
+    domain: ${VWORLD_DOMAIN:}
+    daily-limit-per-user: ${ESTATE_GEOCODER_DAILY_LIMIT:100}
+    connect-timeout: 2s
+    read-timeout: 3s

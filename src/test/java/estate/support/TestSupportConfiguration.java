@@ -31,6 +31,19 @@ public class TestSupportConfiguration {
         };
     }
 
+    /** 지오코더 설정을 한 곳에서 채워 테스트 클래스마다 컨텍스트를 새로 띄우지 않는다(005 research R9). */
+    @Bean
+    static DynamicPropertyRegistrar fakeGeocoderProperties() {
+        return registry -> {
+            registry.add("estate.geocoder.base-url", FakeGeocoderServer::baseUrl);
+            registry.add("estate.geocoder.key", () -> FakeGeocoderServer.KEY);
+            registry.add("estate.geocoder.map-key", () -> FakeGeocoderServer.MAP_KEY);
+            registry.add("estate.geocoder.domain", () -> FakeGeocoderServer.DOMAIN);
+            registry.add("estate.geocoder.daily-limit-per-user", () -> "3");
+            registry.add("estate.geocoder.read-timeout", () -> "1s");
+        };
+    }
+
     @Bean
     SessionRows sessionRows(JdbcClient jdbc) {
         return new SessionRows(jdbc);
