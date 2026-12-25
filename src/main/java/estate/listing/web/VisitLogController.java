@@ -38,7 +38,7 @@ class VisitLogController {
         return checklists.find(membership.householdId());
     }
 
-    // 본문은 서비스가 잠금 뒤에 읽는다(007 research R6)
+    // 본문은 서비스가 잠금 뒤에 읽는다(007 research R7)
     @PutMapping("/api/v1/household/checklist-items")
     @Access(Permission.CHECKLIST_ITEM_WRITE)
     ChecklistService.Checklist saveChecklist(HouseholdMembership membership,
@@ -46,6 +46,7 @@ class VisitLogController {
         return checklists.save(membership.householdId(), membership.userId(), body);
     }
 
+    // 본문은 서비스가 잠금 뒤에 읽는다(007 research R6)
     @PostMapping("/api/v1/household/listings/{listingId}/visit-logs")
     @Access(Permission.VISIT_LOG_WRITE)
     @ResponseStatus(HttpStatus.CREATED)
