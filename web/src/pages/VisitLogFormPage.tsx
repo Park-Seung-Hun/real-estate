@@ -101,7 +101,7 @@ export function VisitLogFormPage({
     }).then(
       () => {
         if (!mounted.current) return
-        // 매물 상세에서 열었으면 기록의 매물 상세로 돌아간다(research R11).
+        // 매물 상세에서 열었으면 기록의 매물 상세로 돌아간다(research R10).
         if (state?.fromDetail) navigate(-1)
         else navigate(detailPath, { replace: true })
       },
