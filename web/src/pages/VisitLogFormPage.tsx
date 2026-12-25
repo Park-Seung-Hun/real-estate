@@ -132,7 +132,7 @@ export function VisitLogFormPage({
     })
 
   // 저장과 삭제는 응답 전에 한 번만 보낸다.
-  const send = (request: () => Promise<void>, failed: (error: unknown) => void) => {
+  const send = (request: () => Promise<unknown>, failed: (error: unknown) => void) => {
     sending.current = true
     setSaving(true)
     const same = handlers.snapshot()

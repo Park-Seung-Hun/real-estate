@@ -20,11 +20,13 @@ export class ApiError extends Error {
 }
 
 // 같은 출처 상대 주소로만 요청한다(credentials 기본값 same-origin). 오류 본문은 Problem Details의 code와 400의 pointer만 읽는다.
+// Blob 본문은 사진 업로드뿐이라 그대로 image/jpeg로 보낸다.
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  const photo = body instanceof Blob
   const response = await fetch(path, {
     method,
-    headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': photo ? 'image/jpeg' : 'application/json' },
+    body: body === undefined ? undefined : photo ? body : JSON.stringify(body),
   })
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined)
@@ -201,6 +203,7 @@ export type VisitLog = {
   checks: { label: string; checked: boolean }[]
   createdAt: string
   updatedAt: string
+  visitPhotoIds: number[]
 }
 export type CreateVisitLog = { visitedOn: string; checkedItemIds: number[]; memo: string | null; score: number | null }
 export type UpdateVisitLog = { visitedOn: string; checkedLabels: string[]; memo: string | null; score: number | null }
@@ -208,6 +211,8 @@ export type UpdateVisitLog = { visitedOn: string; checkedLabels: string[]; memo:
 export const isVisitLogExists = (error: unknown) => errorCode(error) === 'VISIT_LOG_EXISTS'
 
 export const isChecklistModified = (error: unknown) => errorCode(error) === 'CHECKLIST_MODIFIED'
+
+export const isVisitPhotoLimit = (error: unknown) => errorCode(error) === 'VISIT_PHOTO_LIMIT'
 
 export const isListingHasOthersVisitLog = (error: unknown) => errorCode(error) === 'LISTING_HAS_OTHERS_VISIT_LOG'
 
@@ -287,9 +292,8 @@ export const saveChecklist = async (checklist: SaveChecklist): Promise<Checklist
 export const listVisitLogs = async (listingId: number): Promise<{ visitLogs: VisitLog[] }> =>
   (await request('GET', `/api/v1/household/listings/${listingId}/visit-logs`)).json()
 
-export const createVisitLog = async (listingId: number, log: CreateVisitLog): Promise<void> => {
-  await request('POST', `/api/v1/household/listings/${listingId}/visit-logs`, log)
-}
+export const createVisitLog = async (listingId: number, log: CreateVisitLog): Promise<number> =>
+  (await (await request('POST', `/api/v1/household/listings/${listingId}/visit-logs`, log)).json()).visitLogId
 
 export const updateVisitLog = async (visitLogId: number, log: UpdateVisitLog): Promise<void> => {
   await request('PUT', `/api/v1/household/visit-logs/${visitLogId}`, log)
@@ -298,3 +302,13 @@ export const updateVisitLog = async (visitLogId: number, log: UpdateVisitLog): P
 export const deleteVisitLog = async (visitLogId: number): Promise<void> => {
   await request('DELETE', `/api/v1/household/visit-logs/${visitLogId}`)
 }
+
+// 008의 형식(specs/008-visit-photos/contracts/openapi.yaml)
+export const uploadVisitPhoto = async (visitLogId: number, photo: Blob): Promise<number> =>
+  (await (await request('POST', `/api/v1/household/visit-logs/${visitLogId}/photos`, photo)).json()).visitPhotoId
+
+export const deleteVisitPhoto = async (visitPhotoId: number): Promise<void> => {
+  await request('DELETE', `/api/v1/household/visit-photos/${visitPhotoId}`)
+}
+
+export const visitPhotoUrl = (visitPhotoId: number) => `/api/v1/household/visit-photos/${visitPhotoId}`

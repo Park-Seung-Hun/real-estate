@@ -120,7 +120,7 @@ export const complexBody = {
   remainingVisitLogCount: 0,
 }
 
-// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값. visitPhotoIds는 specs/008-visit-photos/contracts/openapi.yaml
 export const checklistBody = {
   version: 'v1',
   items: [
@@ -147,6 +147,7 @@ export const visitLogOf = (over: object = {}): object => ({
   ],
   createdAt: '2026-10-19T09:30:00+09:00',
   updatedAt: '2026-10-19T09:30:00+09:00',
+  visitPhotoIds: [],
   ...over,
 })
 

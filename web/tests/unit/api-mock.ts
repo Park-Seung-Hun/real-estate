@@ -10,8 +10,11 @@ export type ApiCall = {
   search: string
   credentials: RequestCredentials | undefined
   sameOrigin: boolean
-  /** 문자열 본문만 기록한다. 화면은 JSON.stringify한 문자열만 보낸다. */
+  headers: Headers
+  /** 문자열 본문(JSON.stringify한 값). Blob 본문이면 undefined다. */
   body: string | undefined
+  /** Blob 본문(사진 업로드). 보낸 값을 그대로 둔다. */
+  blob: Blob | undefined
 }
 
 export type Reply = { status: number; body?: unknown }
@@ -124,7 +127,9 @@ export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError 
       search: url.search,
       credentials: init?.credentials ?? request?.credentials,
       sameOrigin: url.origin === window.location.origin,
+      headers: new Headers(init?.headers ?? request?.headers),
       body: typeof init?.body === 'string' ? init.body : undefined,
+      blob: init?.body instanceof Blob ? init.body : undefined,
     }
     calls.push(call)
     const reply =
