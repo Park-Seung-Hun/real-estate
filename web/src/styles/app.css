@@ -104,6 +104,18 @@ body {
   color: #fff;
 }
 
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.compare th,
+.compare td {
+  padding: 4px 2px;
+  border-bottom: 1px solid #ccc;
+  text-align: right;
+}
+
 /* 지도, 안내, 비어 있음의 높이가 같다 */
 .map p {
   margin: 0;

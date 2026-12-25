@@ -1,11 +1,12 @@
 /**
- * T021 US1 매물 상세의 호가 이력과 호가 추가 시트(006 spec US1-1, US1-3, US1-6, US1-12~US1-14, FR-001, FR-002, FR-005, FR-018, research R5, R6, R9).
+ * T021 US1 매물 상세의 호가 이력과 호가 추가 시트(006 spec US1-1, US1-3, US1-4, US1-6, US1-12~US1-14, FR-001, FR-002, FR-005, FR-018, research R5, R6, R9).
+ * T025 US2 현재 호가와 최근 실거래의 비교(006 spec US2-1, US2-3, US2-5, US2-6, US2-8, FR-005, FR-008~FR-011, SC-002, research R9).
  * 공개 표면: 매물 상세의 "호가 추가"가 role="dialog" 시트를 열고, 시트의 "호가 추가"가 `POST /api/v1/household/listings/{id}/asking-prices`를 보낸다.
  * 201이면 시트를 닫고 `GET /api/v1/household/listings/{id}`로 다시 읽은 값을 보인다.
  * 호가 추가의 401, 403, 404, 409와 화면을 떠난 뒤의 응답은 listing-security.test.tsx가, 입력값의 경계는 listing-form.test.tsx가 확인한다.
  * 오늘은 Asia/Seoul 날짜다. 모든 테스트는 Date만 가짜로 두어 UTC 날짜와 한국 날짜가 다른 시각에서 돌고, 대기용 타이머는 진짜다.
  */
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bodyText,
@@ -60,6 +61,14 @@ const ADDED_LINE = `95,000 (${SOURCE}, ${TODAY})`
 const ADDED_ROW = [`${TODAY} 95,000`, SOURCE]
 const ADDED_BODY = { askingPrice: 95000, priceSource: SOURCE, checkedOn: TODAY }
 
+const COMPARE_TITLE = '같은 단지, 같은 면적의 최근 실거래'
+const DIFFERENCE_NOTE = '차이는 호가에서 실거래가를 뺀 값'
+const EXCLUDED_NOTE = '해제된 거래는 제외했습니다.'
+const NO_TRADES = '같은 면적의 최근 실거래가 없습니다.'
+/** spec US2-1의 두 거래 */
+const SEPTEMBER = { tradeId: 31, dealDate: '2026-09-12', floor: 12, amount: 92000, sameKeyCount: 1 }
+const AUGUST = { tradeId: 32, dealDate: '2026-08-03', floor: 7, amount: 90500, sameKeyCount: 1 }
+
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -86,9 +95,9 @@ afterEach(async () => {
 
 /**
  * 저장된 호가 목록을 갖는 서버 흉내. 호가 추가는 본문의 호가를 확인 날짜, 번호의 내림차순 자리에 넣고, 매물 조회는 요청을 받은 순간의
- * 목록과 그 첫 호가를 현재 호가로 준다. 돌려준 post와 read에 응답을 넣으면 다음 호가 추가와 매물 조회가 저장 없이 그 응답을 차례로 쓴다.
+ * 목록과 그 첫 호가를 현재 호가로, recentTrades를 그대로 준다. 돌려준 post와 read에 응답을 넣으면 다음 호가 추가와 매물 조회가 저장 없이 그 응답을 차례로 쓴다.
  */
-function server(saved = priceHistory.askingPrices) {
+function server(saved = priceHistory.askingPrices, recentTrades = priceHistory.recentTrades) {
   let prices = saved
   const next = { post: [] as Outcome[], read: [] as Outcome[] }
   api = mockApi((call): Outcome => {
@@ -109,7 +118,7 @@ function server(saved = priceHistory.askingPrices) {
     }
     if (is(call, 'GET', LISTING_PATH)) {
       const [{ amount, source, checkedOn }] = prices
-      const body = { ...listingBody, askingPrice: { amount, source, checkedOn }, askingPrices: prices }
+      const body = { ...listingBody, askingPrice: { amount, source, checkedOn }, askingPrices: prices, recentTrades }
       return next.read.shift() ?? { status: 200, body }
     }
     if (is(call, 'GET', '/api/v1/me')) return me
@@ -156,6 +165,13 @@ async function addPrice(amount?: string, source?: string, checkedOn?: string) {
 function expectPrices(current: string, rows: string[][]) {
   expect(screen.getByText('현재 호가').nextElementSibling?.textContent).toBe(current)
   expect(screen.getAllByRole('listitem').map((row) => Array.from(row.children, (cell) => cell.textContent))).toEqual(rows)
+}
+
+/** 비교 표의 거래 줄(계약일, 층, 금액, 호가와 차이)이 이 순서로 보인다. */
+function expectTrades(rows: string[][]) {
+  const [head, ...trades] = within(screen.getByRole('table')).getAllByRole('row')
+  expect(Array.from(head.children, (cell) => cell.textContent)).toEqual(['계약일', '층', '금액', '호가와 차이'])
+  expect(trades.map((row) => Array.from(row.querySelectorAll('td'), (cell) => cell.textContent))).toEqual(rows)
 }
 
 describe('호가 이력(006/FR-001)', () => {
@@ -433,5 +449,102 @@ describe('저장 뒤 다시 읽지 못함(006/US1-14, 006/FR-018, 006/FR-005)', 
     await settle()
     expectPrices(latest, [[`${TODAY} 94,000`, SOURCE], ADDED_ROW, FIRST_ROW])
     expect(bodyText()).not.toContain(RETRY)
+  })
+})
+
+describe('현재 호가와 최근 실거래(006/US2, 006/FR-008~FR-011)', () => {
+  it('006/US2-1, 006/FR-008, 006/FR-010, 006/SC-002: 매물 상세를 여는 것만으로 현재 호가와 호가 이력 사이에 거래마다 계약일, 층, 금액, 차이가 서버가 준 순서대로 보인다', async () => {
+    server([{ askingPriceId: 701, amount: 95000, source: SOURCE, checkedOn: '2026-12-01' }], [SEPTEMBER, AUGUST])
+    openAt(LISTING_PAGE)
+    const current = await screen.findByText(`95,000 (${SOURCE}, 2026-12-01)`)
+    await settle()
+    expectTrades([
+      ['2026-09-12', '12층', '92,000', '3,000'],
+      ['2026-08-03', '7층', '90,500', '4,500'],
+    ])
+    const inOrder = [
+      current,
+      screen.getByRole('heading', { name: COMPARE_TITLE }),
+      screen.getByRole('table'),
+      screen.getByRole('heading', { name: '호가 이력' }),
+    ]
+    const byDocument = [...inOrder].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    expect(byDocument).toEqual(inOrder)
+  })
+
+  it('006/US2-3, 006/FR-010: 실거래 금액이 현재 호가보다 높으면 차이에 빼기 기호가 붙고 같으면 0이다', async () => {
+    server(undefined, [{ ...SEPTEMBER, amount: 93500 }, { ...AUGUST, amount: 92000 }])
+    await openDetail()
+    expectTrades([
+      ['2026-09-12', '12층', '93,500', '-1,500'],
+      ['2026-08-03', '7층', '92,000', '0'],
+    ])
+  })
+
+  it('006/US2-8, 006/FR-008: 건수가 2인 거래에만 금액 뒤에 (2건)이 붙고 건수가 1인 거래에는 붙지 않는다', async () => {
+    server(undefined, [{ ...SEPTEMBER, sameKeyCount: 2 }, AUGUST])
+    await openDetail()
+    expectTrades([
+      ['2026-09-12', '12층', '92,000 (2건)', '0'],
+      ['2026-08-03', '7층', '90,500', '1,500'],
+    ])
+  })
+
+  it('006/FR-009, 006/FR-010, 006/FR-011: 비교할 거래가 있으면 차이의 뜻과 제외 안내가 보이고 빈 안내는 없다', async () => {
+    server(undefined, [SEPTEMBER])
+    await openDetail()
+    screen.getByRole('table')
+    screen.getByText(DIFFERENCE_NOTE)
+    screen.getByText(EXCLUDED_NOTE)
+    expect(bodyText()).not.toContain(NO_TRADES)
+  })
+
+  it('006/US2-5, 006/FR-009, 006/FR-011: 비교할 거래가 없으면 표와 차이의 뜻 대신 빈 안내가 보이고 제외 안내, 현재 호가, 호가 이력은 보인다', async () => {
+    server()
+    await openDetail()
+    screen.getByRole('heading', { name: COMPARE_TITLE })
+    screen.getByText(NO_TRADES)
+    screen.getByText(EXCLUDED_NOTE)
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(bodyText()).not.toContain(DIFFERENCE_NOTE)
+    expectPrices(PRICE_LINE, [FIRST_ROW])
+  })
+
+  it('006/US2-6, 006/FR-005: 호가를 추가하면 다시 읽는 동안 앞의 차이가 보이다가 모든 차이가 새 현재 호가로 바뀐다', async () => {
+    server(undefined, [{ ...SEPTEMBER, amount: 93500 }, AUGUST])
+    await openDetail()
+    const before = [
+      ['2026-09-12', '12층', '93,500', '-1,500'],
+      ['2026-08-03', '7층', '90,500', '1,500'],
+    ]
+    expectTrades(before)
+    const reread = holdNext('GET', LISTING_PATH)
+    await addPrice()
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expectTrades(before)
+
+    act(() => reread.release())
+    await screen.findByText(ADDED_LINE)
+    await settle()
+    expectTrades([
+      ['2026-09-12', '12층', '93,500', '1,500'],
+      ['2026-08-03', '7층', '90,500', '4,500'],
+    ])
+  })
+
+  it('006/US2-6, 006/FR-005: 이른 날짜의 호가를 추가해 현재 호가가 그대로면 이력만 늘고 차이는 그대로다', async () => {
+    server(undefined, [SEPTEMBER, AUGUST])
+    await openDetail()
+    const rows = [
+      ['2026-09-12', '12층', '92,000', '0'],
+      ['2026-08-03', '7층', '90,500', '1,500'],
+    ]
+    expectTrades(rows)
+
+    await addPrice('94000', SOURCE, '2026-11-20')
+    await waitFor(() => expectPrices(PRICE_LINE, [FIRST_ROW, ['2026-11-20 94,000', SOURCE]]))
+    await settle()
+    expectTrades(rows)
   })
 })

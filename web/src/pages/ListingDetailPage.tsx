@@ -116,6 +116,35 @@ export function ListingDetailPage({
           <h2>호가와 최근 실거래</h2>
           <p>현재 호가</p>
           <p>{`${formatAmount(listing.askingPrice.amount)} (${listing.askingPrice.source}, ${listing.askingPrice.checkedOn})`}</p>
+          <h3>같은 단지, 같은 면적의 최근 실거래</h3>
+          {listing.recentTrades.length === 0 ? (
+            <p>같은 면적의 최근 실거래가 없습니다.</p>
+          ) : (
+            <>
+              <table className="compare">
+                <thead>
+                  <tr>
+                    <th>계약일</th>
+                    <th>층</th>
+                    <th>금액</th>
+                    <th>호가와 차이</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {listing.recentTrades.map(({ tradeId, dealDate, floor, amount, sameKeyCount }) => (
+                    <tr key={tradeId}>
+                      <td>{dealDate}</td>
+                      <td>{`${floor}층`}</td>
+                      <td>{sameKeyCount > 1 ? `${formatAmount(amount)} (${sameKeyCount}건)` : formatAmount(amount)}</td>
+                      <td>{formatAmount(listing.askingPrice.amount - amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p>차이는 호가에서 실거래가를 뺀 값</p>
+            </>
+          )}
+          <p>해제된 거래는 제외했습니다.</p>
           <h2>호가 이력</h2>
           <button className="button" type="button" onClick={() => setAdding(true)}>
             호가 추가
