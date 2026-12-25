@@ -4,12 +4,18 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import estate.common.web.ProblemCode;
+import estate.common.web.ProblemException;
+import estate.household.application.Memberships;
+import estate.household.domain.HouseholdLocks;
 import tools.jackson.databind.ObjectMapper;
 
 /** 가구의 임장 체크리스트 항목(007 research R8). */
@@ -32,14 +38,56 @@ public class ChecklistService {
     private final JdbcClient jdbc;
     private final ObjectMapper json;
 
-    ChecklistService(JdbcClient jdbc, ObjectMapper json) {
+    private final HouseholdLocks locks;
+    private final Memberships memberships;
+    private final ListingBodies bodies;
+
+    ChecklistService(JdbcClient jdbc, ObjectMapper json, HouseholdLocks locks, Memberships memberships,
+            ListingBodies bodies) {
         this.jdbc = jdbc;
         this.json = json;
+        this.locks = locks;
+        this.memberships = memberships;
+        this.bodies = bodies;
     }
 
     public Checklist find(long householdId) {
         List<Item> items = rows(householdId).stream().map(row -> new Item(row.id(), row.label())).toList();
         return new Checklist(version(items), items);
+    }
+
+    /** 가구 행 잠금, 구성원 확인, 본문 검증, 버전 비교, 항목 번호 확인 순서다(007 research R7). 목록 전체를 바꾼다. */
+    @Transactional
+    public Checklist save(long householdId, long userId, String body) {
+        // 권한 확인기가 읽은 뒤 가구가 삭제되었거나 구성원이 아니게 되었으면 403 NO_HOUSEHOLD
+        if (!locks.lock(householdId) || !memberships.isMember(householdId, userId)) {
+            throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
+        }
+        ListingBodies.SaveChecklist request = bodies.checklist(body);
+        Checklist current = find(householdId);
+        if (!current.version().equals(request.version())) {
+            throw new ProblemException(ProblemCode.CHECKLIST_MODIFIED);
+        }
+        Set<Long> ids = current.items().stream().map(Item::checklistItemId).collect(Collectors.toSet());
+        List<ListingBodies.ChecklistEntry> entries = request.items();
+        for (int i = 0; i < entries.size(); i++) {
+            Long id = entries.get(i).checklistItemId();
+            if (id != null && !ids.contains(id)) {
+                throw ListingBodies.unknownItem(i);
+            }
+        }
+        jdbc.sql("delete from checklist_item where household_id = :householdId").param("householdId", householdId)
+                .update();
+        for (int i = 0; i < entries.size(); i++) {
+            // 있던 항목은 번호를 그대로 넣는다. coalesce는 번호가 없을 때만 nextval을 부른다
+            jdbc.sql("insert into checklist_item (id, household_id, label, sort_order)"
+                    + " values (coalesce(cast(:id as bigint), nextval('checklist_item_id_seq')),"
+                    + " :householdId, :label, :sortOrder)")
+                    .param("id", entries.get(i).checklistItemId()).param("householdId", householdId)
+                    .param("label", entries.get(i).label()).param("sortOrder", i + 1)
+                    .update();
+        }
+        return find(householdId);
     }
 
     /** 현재 항목을 순서대로 준다. */

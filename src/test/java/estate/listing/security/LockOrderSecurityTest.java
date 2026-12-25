@@ -55,6 +55,7 @@ import estate.support.MutableClock;
 import estate.support.RealServerClient;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitLogs.Item;
 
 /**
  * T028 B5(관심 단지 몫): 관심 단지 추가와 빼기의 가구 행 공유 잠금(research R6, US2-11).
@@ -70,6 +71,8 @@ import estate.support.VisitLogs;
  * 006 B5(호가 추가 몫): 호가 추가와 매물 삭제, 가구 삭제, 다른 호가 추가가 매물 행 잠금에서 줄 서는 순서(006 research R2).
  * 007 B5(기록 작성 몫): 구성원 제거, 나가기, 가구 삭제와 기록 작성이 가구 행에서, 같은 방문일의 작성 둘이 매물 행에서 줄 서는 순서(007 research R6).
  * 007 B5(수정과 삭제 몫): 구성원 제거, 가구 삭제와 기록 수정, 삭제가 가구 행에서, 같은 기록의 삭제와 수정, 같은 날로 바꾸는 수정 둘이 매물 행에서 줄 서는 순서.
+ * 007 B5(체크리스트 몫): 같은 버전의 체크리스트 저장 둘, 체크리스트 저장과 기록 작성, 구성원 제거, 나가기, 가구 삭제와 체크리스트 저장이
+ * 가구 행에서 줄 서는 순서(007 research R7).
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -812,6 +815,140 @@ class LockOrderSecurityTest {
         assertThat(jdbc.sql("select concat_ws('|', id, visited_on, memo) from visit_log where listing_id = :l order by id").param("l", listing)
                 .query(String.class).list())
                 .containsExactly(firstLog + "|" + today + "|고친 메모", secondLog + "|" + today.minusDays(2) + "|저장한 메모");
+    }
+
+    @Test
+    @DisplayName("007/FR-015 007/FR-020 007/SC-008 007/US3-8: 가구 행 잠금 뒤에 두 구성원의 같은 버전 체크리스트 저장 둘이 줄 서면 먼저 줄 선 저장이 200, 뒤의 저장이 409 CHECKLIST_MODIFIED이고 먼저 저장한 항목이 남는다(저장의 가구 행 for update를 지우면 둘 다 바뀌기 전 버전을 읽어 뒤의 저장이 409가 아니게 되어 실패)")
+    void queuedSameVersionChecklistSavesKeepFirst() throws Exception {
+        World w = households.world();
+        JsonNode checklist = VisitLogs.checklist(mvc, w.ownerA().cookie());
+
+        Future<MvcResult> first;
+        Future<MvcResult> second;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            first = submit(() -> mvc.perform(addToChecklist(w.memberA(), checklist, "층간 소음")).andReturn());
+            lock.awaitWaiting(1);
+            second = submit(() -> mvc.perform(addToChecklist(w.ownerA(), checklist, "놀이터")).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(first.isDone()).as("가구 행 잠금이 있는 동안 저장이 끝나면 안 된다").isFalse();
+            assertThat(second.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(first.get(10, TimeUnit.SECONDS), 200);
+        expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, VisitLogSecurityTest.CHECKLIST_MODIFIED);
+        assertThat(VisitLogs.items(VisitLogs.checklist(mvc, w.ownerA().cookie()))).extracting(Item::label).as("먼저 저장한 항목이 남는다")
+                .hasSize(11).endsWith("주변 환경", "층간 소음");
+    }
+
+    @Test
+    @DisplayName("007/FR-005 007/FR-020 007/US3-10: 가구 행 잠금 뒤에 체크리스트 저장, 기록 작성이 줄 서면 저장이 200, 작성이 201이고 기록이 바뀐 항목의 이름과 순서로 저장되어 이름을 바꾼 항목은 체크됨, 추가한 항목은 체크되지 않음, 삭제한 항목은 없음이다(작성의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서, 잠그기 전에 항목을 읽으면 바뀌기 전 항목으로 저장되어 실패)")
+    void createAfterChecklistSaveUsesNewItems() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        JsonNode checklist = VisitLogs.checklist(mvc, w.ownerA().cookie());
+        List<Item> items = VisitLogs.items(checklist);
+        Item renamed = items.get(2);
+        Item deleted = items.get(5);
+        String saved = VisitLogs.checklistBody(checklist, List.of(items.get(6), new Item(null, "놀이터"), new Item(renamed.id(), "층간 소음"),
+                items.getFirst()));
+        String log = VisitLogs.body(LocalDate.ofInstant(clock.instant(), SEOUL), List.of(renamed.id(), deleted.id()), null, null);
+
+        Future<MvcResult> save;
+        Future<MvcResult> creation;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            save = submit(() -> mvc.perform(VisitLogs.saveChecklistRequest(saved).cookie(w.ownerA().cookie())).andReturn());
+            lock.awaitWaiting(1);
+            creation = submit(() -> mvc.perform(VisitLogs.createRequest(String.valueOf(listing), log).cookie(w.memberA().cookie())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(save.isDone()).as("가구 행 잠금이 있는 동안 저장이 끝나면 안 된다").isFalse();
+            assertThat(creation.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(save.get(10, TimeUnit.SECONDS), 200);
+        expectStatus(creation.get(10, TimeUnit.SECONDS), 201);
+        assertThat(jdbc.sql("""
+                select concat_ws('|', c.item_label, c.checked) from visit_log_check c join visit_log v on v.id = c.visit_log_id
+                where v.listing_id = :l order by c.sort_order""").param("l", listing).query(String.class).list())
+                .containsExactly("엘리베이터|f", "놀이터|f", "층간 소음|t", "채광|f");
+    }
+
+    @Test
+    @DisplayName("007/FR-020 007/US4-10: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 체크리스트 저장(올바른 본문, 이름이 빈 본문)이 줄 서면 제거가 204, 두 저장이 모두 403 NO_HOUSEHOLD이고 가구의 항목이 그대로다(저장의 가구 행 for update를 지우거나 본문을 먼저 해석하면 awaitWaiting(3)에서, 구성원 다시 확인을 지우면 올바른 저장이 200이 되어 실패)")
+    void saveChecklistAfterMemberRemovalIsForbidden() throws Exception {
+        World w = households.world();
+        expectChecklistSaveForbiddenAfter(w, write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-020 007/US4-10: 가구 행 잠금 뒤에 나가기, 그 사람의 체크리스트 저장(올바른 본문, 이름이 빈 본문)이 줄 서면 나가기가 204, 두 저장이 모두 403 NO_HOUSEHOLD이고 가구의 항목이 그대로다(저장의 가구 행 for update를 지우거나 본문을 먼저 해석하면 awaitWaiting(3)에서, 구성원 다시 확인을 지우면 올바른 저장이 200이 되어 실패)")
+    void saveChecklistAfterLeavingIsForbidden() throws Exception {
+        World w = households.world();
+        expectChecklistSaveForbiddenAfter(w, write(delete("/api/v1/household/membership"), w.memberA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 가구 삭제, 체크리스트 저장이 줄 서면 삭제가 204, 저장이 403 NO_HOUSEHOLD이고 항목과 가구 행이 없다(저장의 가구 행 for update를 지우면 삽입이 외래 키 위반이 되어 403이 아니게 실패)")
+    void saveChecklistAfterHouseholdDeletionIsForbidden() throws Exception {
+        World w = households.world();
+        JsonNode checklist = VisitLogs.checklist(mvc, w.memberA().cookie());
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> save;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            deletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            save = submit(() -> mvc.perform(addToChecklist(w.memberA(), checklist, "놀이터")).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("가구 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(save.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(save.get(10, TimeUnit.SECONDS));
+        assertThat(new VisitLogs(jdbc).itemRows(w.householdA())).as("항목이 없다").isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 체크리스트 저장 둘(올바른 본문, 틀린 본문)이 가구 행에서 줄 서면 떠나기 204, 저장은 모두 403이고 항목이 그대로다. */
+    private void expectChecklistSaveForbiddenAfter(World w, MockHttpServletRequestBuilder departure) throws Exception {
+        JsonNode checklist = VisitLogs.checklist(mvc, w.memberA().cookie());
+        List<String> rows = new VisitLogs(jdbc).itemRows(w.householdA());
+        assertThat(rows).as("기본 항목 열").hasSize(10);
+
+        Future<MvcResult> departed;
+        Future<MvcResult> save;
+        Future<MvcResult> invalidSave;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            departed = submit(() -> mvc.perform(departure).andReturn());
+            lock.awaitWaiting(1);
+            save = submit(() -> mvc.perform(addToChecklist(w.memberA(), checklist, "놀이터")).andReturn());
+            lock.awaitWaiting(2);
+            invalidSave = submit(() -> mvc.perform(addToChecklist(w.memberA(), checklist, " ")).andReturn());
+            lock.awaitWaiting(3);
+            assertThat(departed.isDone()).as("가구 행 잠금이 있는 동안 떠나기가 끝나면 안 된다").isFalse();
+            assertThat(save.isDone()).isFalse();
+            assertThat(invalidSave.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(departed.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(save.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(invalidSave.get(10, TimeUnit.SECONDS));
+        assertThat(new VisitLogs(jdbc).itemRows(w.householdA())).as("가구의 항목이 그대로").isEqualTo(rows);
+    }
+
+    /** 조회한 checklist의 버전으로 맨 뒤에 항목 하나를 더하는 저장 요청. label이 공백이면 틀린 본문이다. */
+    private static MockHttpServletRequestBuilder addToChecklist(Person person, JsonNode checklist, String label) {
+        List<Item> items = VisitLogs.items(checklist);
+        items.add(new Item(null, label));
+        return VisitLogs.saveChecklistRequest(VisitLogs.checklistBody(checklist, items)).cookie(person.cookie());
     }
 
     /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 작성 둘(올바른 본문, 틀린 본문)이 가구 행에서 줄 서면 떠나기 204, 작성은 모두 403이고 기록이 없다. */

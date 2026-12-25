@@ -39,6 +39,13 @@ class VisitLogController {
     }
 
     // 본문은 서비스가 잠금 뒤에 읽는다(007 research R6)
+    @PutMapping("/api/v1/household/checklist-items")
+    @Access(Permission.CHECKLIST_ITEM_WRITE)
+    ChecklistService.Checklist saveChecklist(HouseholdMembership membership,
+            @RequestBody(required = false) String body) {
+        return checklists.save(membership.householdId(), membership.userId(), body);
+    }
+
     @PostMapping("/api/v1/household/listings/{listingId}/visit-logs")
     @Access(Permission.VISIT_LOG_WRITE)
     @ResponseStatus(HttpStatus.CREATED)

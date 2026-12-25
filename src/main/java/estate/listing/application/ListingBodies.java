@@ -343,6 +343,11 @@ public class ListingBodies {
         return entries;
     }
 
+    /** 현재 항목에 없는 번호. 확인은 버전 비교 뒤에 저장 서비스가 한다. */
+    static ProblemException unknownItem(int index) {
+        return validationFailed("#/items/" + index + "/checklistItemId", RETRY);
+    }
+
     private static JsonNode array(JsonNode node, String field) {
         JsonNode value = node.path(field);
         if (!value.isArray()) {

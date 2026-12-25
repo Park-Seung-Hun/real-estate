@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -51,11 +52,12 @@ import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitLogs.Item;
 
 /**
  * 007 B1: 다른 가구의 매물과 기록은 없는 것과 같은 404이고, 체크리스트는 가구마다 나뉘며, 다른 가구의 항목 번호는 없는 번호와 같다(FR-023).
  * 007 B2: 작성자가 아닌 사람(owner 포함)의 수정과 삭제, 작성자가 비워진 기록의 수정과 삭제는 403이다(FR-011, 결정 기록 0011).
- * 007 B3: 체크리스트 조회, 기록 목록, 기록 작성, 수정, 삭제가 거절되는 순서와 뺀 단지의 409(FR-018, FR-022, research R3).
+ * 007 B3: 체크리스트 조회와 저장, 기록 목록, 기록 작성, 수정, 삭제가 거절되는 순서와 뺀 단지의 409(FR-018, FR-022, research R3).
  * 007 B7: 메모가 로그와 오류 응답에, 로그인 이메일이 목록 응답에 없다(FR-024, API 공통 규칙의 "응답에 담는 개인정보").
  * 메모와 항목 이름은 모두 가짜다.
  */
@@ -64,10 +66,13 @@ import estate.support.VisitLogs;
 @ExtendWith(OutputCaptureExtension.class)
 class VisitLogSecurityTest {
 
-    // specs/007-visit-log/contracts/openapi.yaml의 VisitLogExists, permissionDenied, ValidationFailed 예시. 필드별 문구는 research R4의 표
+    // specs/007-visit-log/contracts/openapi.yaml의 VisitLogExists, ChecklistModified, permissionDenied, ValidationFailed 예시. 필드별 문구는 research R4의 표
     static final String VISIT_LOG_EXISTS = """
             {"type": "https://example.com/problems/visit-log-exists", "title": "같은 방문일의 내 기록이 있습니다", "status": 409,
              "detail": "그 기록을 수정해 주세요.", "code": "VISIT_LOG_EXISTS"}""";
+    static final String CHECKLIST_MODIFIED = """
+            {"type": "https://example.com/problems/checklist-modified", "title": "다른 구성원이 먼저 수정했습니다", "status": 409,
+             "detail": "체크리스트를 다시 불러온 뒤 수정해 주세요.", "code": "CHECKLIST_MODIFIED"}""";
     private static final String PERMISSION_DENIED = """
             {"type": "https://example.com/problems/permission-denied", "title": "할 수 없는 동작입니다", "status": 403,
              "detail": "이 가구에서 할 수 없는 동작입니다.", "code": "PERMISSION_DENIED"}""";
@@ -77,6 +82,8 @@ class VisitLogSecurityTest {
     private static final String INVALID_VISITED_ON = VALIDATION_FAILED.formatted("#/visitedOn", "방문일은 오늘이나 그 이전 날짜로 입력해 주세요.");
     private static final String INVALID_CHECKED_LABELS = VALIDATION_FAILED.formatted("#/checkedLabels", "잠시 후 다시 시도해 주세요.");
     private static final String INVALID_SCORE = VALIDATION_FAILED.formatted("#/score", "점수는 1에서 5 사이여야 합니다.");
+    private static final String INVALID_LABEL = VALIDATION_FAILED.formatted("#/items/1/label", "항목 이름은 1자 이상 20자 이하로 입력해 주세요.");
+    private static final String INVALID_ITEM_ID = VALIDATION_FAILED.formatted("#/items/1/checklistItemId", "잠시 후 다시 시도해 주세요.");
     private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -364,6 +371,83 @@ class VisitLogSecurityTest {
         expectNoContent(send(VisitLogs.updateRequest(id, VisitLogs.updateBody(today, List.of("소음"), null, null)), world.ownerA()));
     }
 
+    @Test
+    @DisplayName("007/FR-022 007/US1-13: 앞 버전과 이름이 빈 항목을 함께 보낸 체크리스트 저장은 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD의 순서로 거절되고, 내 가구면 409가 아니라 그 이름을 가리키는 400이며 항목이 그대로다")
+    void checklistSaveIsRejectedInOrder() throws Exception {
+        JsonNode old = VisitLogs.checklist(mvc, world.ownerA().cookie());
+        logs.addItem(world.householdA(), "나중에 더한 항목", 11);
+        String invalid = VisitLogs.checklistBody(old, List.of(VisitLogs.items(old).getFirst(), new Item(null, " ")));
+        List<String> rows = logs.itemRows(world.householdA());
+
+        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
+        expectExactProblem(mvc.perform(saveChecklistFromOtherOrigin(invalid)).andReturn(), 401, ResponseOrderSecurityTest.UNAUTHENTICATED);
+        expectExactProblem(send(saveChecklistFromOtherOrigin(invalid), world.loner()), 403, ListingLocationSecurityTest.ORIGIN_REJECTED);
+        expectExactProblem(send(VisitLogs.saveChecklistRequest(invalid), world.loner()), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+        expectExactProblem(send(VisitLogs.saveChecklistRequest(invalid), world.ownerA()), 400, INVALID_LABEL);
+        assertThat(logs.itemRows(world.householdA())).isEqualTo(rows).hasSize(11);
+    }
+
+    @Test
+    @DisplayName("007/FR-023 007/US3-11: 둘째 항목에 다른 가구의 항목 번호를 넣은 체크리스트 저장은 아무 데도 없는 번호를 넣은 것과 글자까지 같은 400이고 두 가구의 항목이 그대로이며, 같은 자리에 우리 가구의 번호를 넣으면 200이고 우리 가구의 항목만 바뀐다")
+    void otherHouseholdItemIdInSaveIsTheSameAsMissing() throws Exception {
+        JsonNode checklist = VisitLogs.checklist(mvc, world.ownerA().cookie());
+        List<Item> own = VisitLogs.items(checklist);
+        long others = itemIds(world.ownerB()).get(1);
+        List<String> rowsA = logs.itemRows(world.householdA());
+        List<String> rowsB = logs.itemRows(world.householdB());
+        assertThat(rowsB).as("전제: 다른 가구에도 항목이 있다").hasSize(10);
+
+        List<String> bodies = new ArrayList<>();
+        for (long itemId : List.of(others, Long.MAX_VALUE)) {
+            MvcResult result = send(VisitLogs.saveChecklistRequest(
+                    VisitLogs.checklistBody(checklist, List.of(own.getFirst(), new Item(itemId, "바꾼 이름")))), world.ownerA());
+            expectExactProblem(result, 400, INVALID_ITEM_ID);
+            bodies.add(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        }
+        assertThat(bodies.get(1)).as("두 400 본문이 글자까지 같다").isEqualTo(bodies.get(0));
+        assertThat(logs.itemRows(world.householdA())).isEqualTo(rowsA);
+        assertThat(logs.itemRows(world.householdB())).isEqualTo(rowsB);
+
+        List<Item> changed = List.of(own.getFirst(), new Item(own.get(1).id(), "바꾼 이름"));
+        VisitLogs.saveChecklist(mvc, world.ownerA().cookie(), VisitLogs.checklistBody(checklist, changed));
+        assertThat(VisitLogs.items(VisitLogs.checklist(mvc, world.ownerA().cookie()))).as("짝: 우리 가구의 항목이 바뀌었다").isEqualTo(changed);
+        assertThat(logs.itemRows(world.householdB())).as("다른 가구의 항목 행이 그대로").isEqualTo(rowsB);
+    }
+
+    @Test
+    @DisplayName("007/FR-015 007/US3-11: 항목 이름이 모두 같은 다른 가구가 조회한 version으로 보낸 체크리스트 저장은 409 CHECKLIST_MODIFIED이고 두 가구의 항목이 그대로이며, 우리 가구의 version이면 200이다")
+    void otherHouseholdVersionConflicts() throws Exception {
+        JsonNode own = VisitLogs.checklist(mvc, world.ownerA().cookie());
+        JsonNode others = VisitLogs.checklist(mvc, world.ownerB().cookie());
+        assertThat(VisitLogs.items(others)).as("전제: 이름과 순서가 같고 번호만 다르다").extracting(Item::label)
+                .isEqualTo(VisitLogs.items(own).stream().map(Item::label).toList());
+        List<Item> changed = VisitLogs.items(own).subList(0, 3);
+        List<String> rowsA = logs.itemRows(world.householdA());
+        List<String> rowsB = logs.itemRows(world.householdB());
+
+        expectExactProblem(send(VisitLogs.saveChecklistRequest(VisitLogs.checklistBody(others, changed)), world.ownerA()), 409,
+                CHECKLIST_MODIFIED);
+        assertThat(logs.itemRows(world.householdA())).isEqualTo(rowsA);
+        assertThat(logs.itemRows(world.householdB())).isEqualTo(rowsB);
+
+        VisitLogs.saveChecklist(mvc, world.ownerA().cookie(), VisitLogs.checklistBody(own, changed));
+    }
+
+    @Test
+    @DisplayName("007/FR-015 007/FR-022: 앞 버전과 없는 항목 번호를 함께 보낸 체크리스트 저장은 그 번호의 400이 아니라 409 CHECKLIST_MODIFIED이고 항목이 그대로다")
+    void oldVersionIsCheckedBeforeItemIds() throws Exception {
+        JsonNode old = VisitLogs.checklist(mvc, world.ownerA().cookie());
+        List<Item> missing = List.of(VisitLogs.items(old).getFirst(), new Item(Long.MAX_VALUE, "바꾼 이름"));
+        // 짝: 바뀌기 전에는 같은 본문이 그 번호의 400이다
+        expectExactProblem(send(VisitLogs.saveChecklistRequest(VisitLogs.checklistBody(old, missing)), world.ownerA()), 400, INVALID_ITEM_ID);
+        logs.addItem(world.householdA(), "나중에 더한 항목", 11);
+        List<String> rows = logs.itemRows(world.householdA());
+
+        expectExactProblem(send(VisitLogs.saveChecklistRequest(VisitLogs.checklistBody(old, missing)), world.ownerA()), 409,
+                CHECKLIST_MODIFIED);
+        assertThat(logs.itemRows(world.householdA())).isEqualTo(rows);
+    }
+
     @ParameterizedTest(name = "estate 로거 {0}")
     @EnumSource(value = LogLevel.class, names = {"INFO", "DEBUG"})
     @DisplayName("007/FR-024 007/SC-009: 메모가 든 작성이 성공, 400(틀린 점수, 알 수 없는 필드), 409로 끝난 뒤 로그에 메모 원문이 없고 400과 409의 응답에도 없다")
@@ -452,6 +536,10 @@ class VisitLogSecurityTest {
     private static MockHttpServletRequestBuilder changeFromOtherOrigin(HttpMethod method, String id, String body) {
         return https(request(method, VisitLogs.logPath(id))).header(HttpHeaders.ORIGIN, "https://evil.example.com")
                 .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static MockHttpServletRequestBuilder saveChecklistFromOtherOrigin(String body) {
+        return https(put(CHECKLIST)).header(HttpHeaders.ORIGIN, "https://evil.example.com").contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private MvcResult create(Person person, String body) throws Exception {

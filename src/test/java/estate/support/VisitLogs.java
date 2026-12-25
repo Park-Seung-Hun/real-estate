@@ -33,6 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class VisitLogs {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String CHECKLIST = "/api/v1/household/checklist-items";
 
     private final JdbcClient jdbc;
 
@@ -164,7 +165,48 @@ public final class VisitLogs {
 
     /** 체크리스트 조회(GET)가 200이고 그 본문을 준다. */
     public static JsonNode checklist(MockMvc mvc, Cookie cookie) throws Exception {
-        return read(mvc, cookie, "/api/v1/household/checklist-items");
+        return read(mvc, cookie, CHECKLIST);
+    }
+
+    /** 체크리스트의 항목 하나. 저장 본문에서 id가 null이면 새 항목이다. */
+    public record Item(Long id, String label) {
+    }
+
+    /** 체크리스트 조회나 저장의 본문에 든 항목을 그 순서대로. */
+    public static List<Item> items(JsonNode checklist) {
+        List<Item> items = new ArrayList<>();
+        checklist.path("items").forEach(item -> items.add(new Item(item.path("checklistItemId").longValue(), item.path("label").stringValue())));
+        return items;
+    }
+
+    /** 체크리스트 저장 본문. version은 checklist가 준 본문의 것이다. 새 항목에는 번호 필드를 넣지 않는다. */
+    public static String checklistBody(JsonNode checklist, List<Item> items) {
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (Item item : items) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            if (item.id() != null) {
+                entry.put("checklistItemId", item.id());
+            }
+            entry.put("label", item.label());
+            entries.add(entry);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("version", checklist.path("version").stringValue());
+        body.put("items", entries);
+        return JSON.writeValueAsString(body);
+    }
+
+    /** Origin을 붙인 체크리스트 저장(PUT) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder saveChecklistRequest(String body) {
+        return Https.https(put(CHECKLIST)).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    /** 체크리스트 저장(PUT)이 200임을 확인하고 그 본문을 준다. */
+    public static JsonNode saveChecklist(MockMvc mvc, Cookie cookie, String body) throws Exception {
+        MvcResult result = mvc.perform(saveChecklistRequest(body).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("체크리스트 저장").isEqualTo(200);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     private static JsonNode read(MockMvc mvc, Cookie cookie, String path) throws Exception {
