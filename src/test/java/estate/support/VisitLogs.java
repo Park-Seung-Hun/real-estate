@@ -1,0 +1,99 @@
+package estate.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import jakarta.servlet.http.Cookie;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 임장 기록 테스트 도우미: {@code new VisitLogs(jdbc)}. 기록과 체크 결과, 체크리스트 항목을 SQL로 넣고 행 전체를 글자로 읽는다.
+ * 넣은 행은 {@code @LoginIntegrationTest}의 Reset이 지운다. 메모와 항목 이름은 가짜 값만 쓴다.
+ */
+public final class VisitLogs {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final JdbcClient jdbc;
+
+    public VisitLogs(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /**
+     * 기록 하나와 체크 결과를 SQL로 넣고 번호를 준다. authorId, score, memo는 null일 수 있다(authorId가 null이면 작성자가 비워진 기록).
+     * checks는 넣은 순서가 sort_order(1부터)다. created_at과 updated_at은 at이다.
+     */
+    public long insert(long listingId, Long authorId, LocalDate visitedOn, Integer score, String memo,
+            LinkedHashMap<String, Boolean> checks, Instant at) {
+        long id = jdbc.sql("select nextval('visit_log_id_seq')").query(Long.class).single();
+        jdbc.sql("""
+                insert into visit_log (id, listing_id, author_id, visited_on, score, memo, created_at, updated_at)
+                values (:id, :listing, :author, :visitedOn, :score, :memo, :at, :at)""")
+                .param("id", id).param("listing", listingId).param("author", authorId).param("visitedOn", visitedOn)
+                .param("score", score).param("memo", memo).param("at", Timestamp.from(at)).update();
+        int sortOrder = 1;
+        for (Map.Entry<String, Boolean> check : checks.entrySet()) {
+            jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked) values (:id, :label, :sort, :checked)")
+                    .param("id", id).param("label", check.getKey()).param("sort", sortOrder++).param("checked", check.getValue()).update();
+        }
+        return id;
+    }
+
+    /** 항목 하나를 SQL로 넣고 번호를 준다. */
+    public long addItem(long householdId, String label, int sortOrder) {
+        long id = jdbc.sql("select nextval('checklist_item_id_seq')").query(Long.class).single();
+        jdbc.sql("insert into checklist_item (id, household_id, label, sort_order) values (:id, :h, :label, :sort)")
+                .param("id", id).param("h", householdId).param("label", label).param("sort", sortOrder).update();
+        return id;
+    }
+
+    public void deleteItem(long checklistItemId) {
+        assertThat(jdbc.sql("delete from checklist_item where id = :id").param("id", checklistItemId).update())
+                .as("지운 항목 수").isOne();
+    }
+
+    /** 이 매물의 기록 행 전체(번호 순서)와 체크 결과 행 전체(기록 번호, sort_order 순서)를 글자로(null은 -). 거절된 요청 전후로 비교한다. */
+    public List<String> rows(long listingId) {
+        List<String> rows = new ArrayList<>(jdbc.sql("""
+                select concat_ws('|', id, listing_id, coalesce(author_id::text, '-'), visited_on, coalesce(score::text, '-'),
+                                 coalesce(memo, '-'), to_char(created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'),
+                                 to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'))
+                from visit_log where listing_id = :l order by id""").param("l", listingId).query(String.class).list());
+        rows.addAll(jdbc.sql("""
+                select concat_ws('|', c.visit_log_id, c.item_label, c.sort_order, c.checked)
+                from visit_log_check c join visit_log v on v.id = c.visit_log_id
+                where v.listing_id = :l order by c.visit_log_id, c.sort_order""").param("l", listingId).query(String.class).list());
+        return rows;
+    }
+
+    /** 이 가구의 항목 행 전체를 sort_order 순서의 글자로. */
+    public List<String> itemRows(long householdId) {
+        return jdbc.sql("select concat_ws('|', id, household_id, label, sort_order) from checklist_item where household_id = :h"
+                + " order by sort_order, id").param("h", householdId).query(String.class).list();
+    }
+
+    /** 기록 작성(POST)이 201임을 확인하고 번호를 준다. 007 T024의 경로가 생긴 뒤에 동작한다. */
+    public static long create(MockMvc mvc, Cookie cookie, long listingId, String body) throws Exception {
+        MvcResult result = mvc.perform(Https.https(post(ListingWrite.LISTINGS + listingId + "/visit-logs"))
+                .header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN).cookie(cookie)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("기록 작성").isEqualTo(201);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("visitLogId").longValue();
+    }
+}
