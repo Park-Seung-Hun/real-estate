@@ -73,6 +73,10 @@ export const SAVE_LOG = '기록 저장'
 export const DELETE_LOG = '기록 삭제'
 export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
 export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
+export const EDIT_ITEMS = '항목 편집'
+export const DONE = '완료'
+export const TOO_MANY = '항목은 30개까지 둘 수 있습니다.'
+export const LABEL_MESSAGE = '항목 이름은 1자 이상 20자 이하로 입력해 주세요.'
 export const SCORE = '점수 (1에서 5, 비워도 됩니다)'
 export const MAP_ALT = '매물 위치 지도'
 export const MAP_SOURCE = '출처: 브이월드'
@@ -230,6 +234,12 @@ export async function logFormReady(title = WRITE_LOG) {
   await screen.findByLabelText('방문일')
   await settle()
 }
+/** 작성 화면에서 "항목 편집"을 눌러 편집 화면이 보일 때까지 기다린다. */
+export async function openEditor() {
+  press(EDIT_ITEMS)
+  await screen.findByRole('heading', { name: '체크리스트 편집' })
+  await settle()
+}
 /** 매물 상세의 임장 기록 카드 */
 export const logCards = () => Array.from(document.querySelectorAll<HTMLElement>('.visit-log'))
 /** 매물 상세의 index번째 임장 기록 카드에서 "수정"을 눌러 수정 화면을 연다. */
@@ -259,6 +269,16 @@ export const complexNotInterest: Reply = {
     status: 409,
     detail: '임장 후보로 다시 추가하면 볼 수 있습니다.',
     code: 'COMPLEX_NOT_INTEREST',
+  },
+}
+export const checklistModified: Reply = {
+  status: 409,
+  body: {
+    type: 'https://example.com/problems/checklist-modified',
+    title: '다른 구성원이 먼저 수정했습니다',
+    status: 409,
+    detail: SERVER_DETAIL,
+    code: 'CHECKLIST_MODIFIED',
   },
 }
 export const invalidAt = (pointer: string): Reply => ({

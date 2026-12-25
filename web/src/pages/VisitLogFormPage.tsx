@@ -15,6 +15,7 @@ import {
 } from '../api/client'
 import type { Checklist, Listing, VisitLog } from '../api/client'
 import { seoulToday, storable, strip, textLength } from '../format'
+import { ChecklistEditor } from './ChecklistEditor'
 import { GONE_MS, useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
 
@@ -45,7 +46,7 @@ export function VisitLogFormPage({
   ...handlers
 }: { complexId: number; listingId: number; visitLogId?: number; myName: string | null } & Handlers) {
   const navigate = useNavigate()
-  const { state } = useLocation()
+  const { state, pathname } = useLocation()
   const editing = visitLogId !== undefined
   const detailPath = `/complexes/${complexId}/listings/${listingId}`
   const [listing, setListing] = useState<Listing | null>(null)
@@ -62,6 +63,8 @@ export function VisitLogFormPage({
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // 체크리스트 완료나 다시 불러오기의 응답 대기. 편집 화면을 다시 열어도 이어진다
+  const [waiting, setWaiting] = useState(false)
   const sending = useRef(false)
   const { gone, mounted, onError, onListingError } = useListingErrors(complexId, handlers)
 
@@ -216,6 +219,19 @@ export function VisitLogFormPage({
   })
   const message = (field: Field) => errors[field] && <p id={`${field}-error`}>{errors[field]}</p>
 
+  // 편집 화면은 같은 주소의 방문 기록 한 칸이다. 이 컴포넌트가 내려가지 않아 입력이 남는다(research R10).
+  if (!editing && !gone && state?.checklist && checklist)
+    return (
+      <ChecklistEditor
+        checklist={checklist}
+        waiting={waiting}
+        onWaiting={setWaiting}
+        onChecklist={setChecklist}
+        snapshot={handlers.snapshot}
+        onError={onError}
+      />
+    )
+
   return (
     <>
       <button className="button" type="button" onClick={() => navigate(detailPath)}>
@@ -243,6 +259,17 @@ export function VisitLogFormPage({
                 />
                 {message('visitedOn')}
                 <h2>체크리스트</h2>
+                {!editing && (
+                  // 저장 중에 열면 저장 뒤의 이동이 편집 화면의 기록 칸에서 일어난다
+                  <button
+                    className="button"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => navigate(pathname, { state: { ...state, checklist: true } })}
+                  >
+                    항목 편집
+                  </button>
+                )}
                 {!editing && boxes.length === 0 && <p>체크할 항목이 없습니다. 항목 편집에서 추가하세요.</p>}
                 {boxes.map((box) => (
                   <label key={box.key} className="check">

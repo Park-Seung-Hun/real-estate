@@ -35,6 +35,7 @@ import {
   controls,
   DELETE_LOG,
   detailReady,
+  EDIT_ITEMS,
   EDIT_LOG,
   EDIT_LOG_PAGE,
   EDIT_LOG_TITLE,
@@ -73,7 +74,6 @@ import {
   WRITE_LOG,
 } from './listing-page'
 
-const EDIT_ITEMS = '항목 편집'
 const NO_ITEMS = '체크할 항목이 없습니다. 항목 편집에서 추가하세요.'
 const LOGS = '임장 기록'
 const NO_LOGS = '아직 임장 기록이 없습니다.'

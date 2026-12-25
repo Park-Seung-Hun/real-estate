@@ -108,6 +108,11 @@ body {
   white-space: pre-wrap;
 }
 
+.row {
+  display: flex;
+  gap: 8px;
+}
+
 .check {
   display: flex;
   align-items: center;
