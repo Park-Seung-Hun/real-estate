@@ -24,7 +24,20 @@ import {
   unauthenticated,
   watchNavigation,
 } from './api-mock'
-import { ADDRESS, controls, CUSTOM, field, fill, ID, NAME, openAt, PAGE, PRICE_LINE, SAVE_FAILED } from './listing-page'
+import {
+  ADDRESS,
+  controls,
+  CUSTOM,
+  field,
+  fill,
+  ID,
+  NAME,
+  openAt,
+  PAGE,
+  PRICE_LINE,
+  priceHistory,
+  SAVE_FAILED,
+} from './listing-page'
 
 const SUBMIT = '매물 등록'
 const BACK = '<'
@@ -98,6 +111,7 @@ const listingOf = (over: Partial<Listing> = {}): Reply => ({
     status: '검토 중',
     version: 0,
     askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
+    ...priceHistory,
     ...over,
   },
 })

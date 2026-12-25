@@ -33,6 +33,12 @@ export const MAP_NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소
 export const MAP_LIMIT = '오늘은 지도를 더 볼 수 없습니다. 내일 다시 확인하세요.'
 export const MAP_FAILED = '지도를 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
 
+type RecentTrade = { tradeId: number; dealDate: string; floor: number; amount: number; sameKeyCount: number }
+/** 매물 조회의 호가 이력(PRICE_LINE과 같은 호가 한 건)과 비교할 실거래(없음). 계약은 specs/006-asking-price-compare/contracts/openapi.yaml */
+export const priceHistory = {
+  askingPrices: [{ askingPriceId: 701, amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' }],
+  recentTrades: [] as RecentTrade[],
+}
 /** 매물 조회의 본문 */
 export const listingBody = {
   listingId: LISTING_ID,
@@ -46,6 +52,7 @@ export const listingBody = {
   status: '검토 중',
   version: 3,
   askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
+  ...priceHistory,
 }
 /** 단지 상세의 본문(관심 단지, 매물 목록은 빔) */
 export const complexBody = {

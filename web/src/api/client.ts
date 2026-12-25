@@ -135,6 +135,12 @@ export type Trade = {
   sameKeyCount: number
 }
 export type TradePage = { items: Trade[]; nextCursor: string | null }
+// 006의 형식(specs/006-asking-price-compare/contracts/openapi.yaml)
+export type AskingPriceItem = { askingPriceId: number; amount: number; source: PriceSource; checkedOn: string }
+export type RecentTrade = { tradeId: number; dealDate: string; floor: number; amount: number; sameKeyCount: number }
+export type AddAskingPrice = { askingPrice: number; priceSource: PriceSource; checkedOn: string }
+export type Trend = { from: string; to: string; items: { dealDate: string; amount: number; sameKeyCount: number }[] }
+
 export type Listing = {
   listingId: number
   complexId: number
@@ -147,6 +153,8 @@ export type Listing = {
   status: ListingStatus
   version: number
   askingPrice: { amount: number; source: PriceSource; checkedOn: string }
+  askingPrices: AskingPriceItem[]
+  recentTrades: RecentTrade[]
 }
 export type CreateListing = {
   complexId: number
@@ -212,7 +220,7 @@ export const listTrades = async (
   return (await request('GET', `/api/v1/complexes/${complexId}/trades?${query}`)).json()
 }
 
-export const createListing = async (listing: CreateListing): Promise<Listing> =>
+export const createListing = async (listing: CreateListing): Promise<Omit<Listing, 'recentTrades'>> =>
   (await request('POST', '/api/v1/household/listings', listing)).json()
 
 export const getListing = async (listingId: number): Promise<Listing> =>
@@ -228,6 +236,15 @@ export const updateListingStatus = async (listingId: number, status: ListingStat
 
 export const deleteListing = async (listingId: number): Promise<void> => {
   await request('DELETE', `/api/v1/household/listings/${listingId}`)
+}
+
+export const addAskingPrice = async (listingId: number, price: AddAskingPrice): Promise<void> => {
+  await request('POST', `/api/v1/household/listings/${listingId}/asking-prices`, price)
+}
+
+export const getTradeTrend = async (complexId: number, area: number): Promise<Trend> => {
+  const query = new URLSearchParams({ area: String(area) })
+  return (await request('GET', `/api/v1/complexes/${complexId}/trade-trend?${query}`)).json()
 }
 
 export const getListingLocation = async (listingId: number): Promise<MapLocation> =>

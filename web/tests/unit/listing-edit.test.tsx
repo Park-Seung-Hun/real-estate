@@ -36,9 +36,9 @@ import {
   field,
   fill,
   ID,
-  LISTING_ID,
   LISTING_PAGE,
   LISTING_PATH,
+  listingBody,
   MODIFIED,
   NAME,
   notFound,
@@ -61,17 +61,9 @@ const AREA_MESSAGE = '전용면적은 1.00부터 999.99까지 입력해 주세�
 
 
 const initial = {
-  listingId: LISTING_ID,
-  complexId: ID,
-  complexName: NAME,
-  dong: '101동',
-  ho: '1203호' as string | null,
-  exclusiveArea: 84.97,
-  address: ADDRESS,
-  visitAt: '2026-12-06T14:30' as string | null,
-  status: '검토 중',
-  version: 3,
-  askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
+  ...listingBody,
+  ho: listingBody.ho as string | null,
+  visitAt: listingBody.visitAt as string | null,
 }
 /** 값을 바꾸지 않고 저장할 때의 본문 */
 const unchanged = {
