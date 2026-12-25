@@ -53,6 +53,7 @@ import estate.support.SessionRows;
  * T039(US3 몫): 매물 등록은 본문이 틀려도 로그인 없음 401, 가구 없음 403 NO_HOUSEHOLD가 먼저이고 그다음 400이다.
  * T050(US4 몫): 매물 수정과 상태 변경은 본문이 틀려도 401, 403, 다른 가구 매물 404가 먼저이고, 자기 매물은 400, 그다음 409다.
  * 006 B3(호가 추가 몫): 호가 추가도 T050과 같은 순서이고, 다른 Origin의 403 ORIGIN_REJECTED는 로그인 다음, 가구 확인보다 먼저다.
+ * 006 B3(추이 몫): 실거래 추이는 area가 없거나 틀려도 401, 403, 없는 단지 404가 먼저이고 그다음 400이다.
  * 오류가 경로 전체를 막아서 나온 것이 아님을 보려고, 같은 경로가 로그인하고 가구가 있으면 200인 짝을 함께 확인한다.
  */
 @LoginIntegrationTest
@@ -326,6 +327,39 @@ class ResponseOrderSecurityTest {
             assertThat(JSON.readTree(mock.getResponse().getContentAsString(StandardCharsets.UTF_8))).as("%s의 MockMvc 본문과 같다", query)
                     .isEqualTo(body);
         }
+    }
+
+    private static MockHttpServletRequestBuilder trend(String id, String query) {
+        return https(get("/api/v1/complexes/" + id + "/trade-trend" + query));
+    }
+
+    @Test
+    @DisplayName("006/FR-015 006/US3-9: area가 없거나 틀린 실거래 추이는 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 없는 단지와 abc와 long 범위를 넘는 번호면 404가 먼저이고, 있는 단지에서만 pointer가 area인 400이며 보낸 값을 되돌려 주지 않고, 올바른 area는 200(MockMvc)")
+    void trendOrderOnMockMvc() throws Exception {
+        String complex = String.valueOf(new Complexes(jdbc).complex("예시마을 1단지"));
+        List<String> missing = missingComplexIds();
+        List<String> ids = new ArrayList<>(missing);
+        ids.add(complex);
+        Person loner = households.newPerson();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+
+        for (String query : new String[] {"", "?area=qzxv9137"}) {
+            for (String id : ids) {
+                expectExactProblem(mvc.perform(trend(id, query)).andReturn(), 401, UNAUTHENTICATED);
+                expectExactProblem(mvc.perform(trend(id, query).cookie(loner.cookie())).andReturn(), 403, NO_HOUSEHOLD);
+            }
+            for (String id : missing) {
+                expectExactProblem(mvc.perform(trend(id, query).cookie(person.cookie())).andReturn(), 404, NOT_FOUND);
+            }
+            MvcResult existing = mvc.perform(trend(complex, query).cookie(person.cookie())).andReturn();
+            String body = existing.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            expectValidationPointer(existing.getResponse().getStatus(), existing.getResponse().getContentType(), body, "area");
+            assertThat(body).as("보낸 값이 본문에 없다").doesNotContain("qzxv9137");
+        }
+
+        // 짝: 올바른 area는 200이다(위 거절이 경로 전체를 막은 것이 아니다)
+        expectOk(mvc.perform(trend(complex, "?area=84.97").cookie(person.cookie())).andReturn(), "trade-trend");
     }
 
     static final String LISTINGS = "/api/v1/household/listings";
