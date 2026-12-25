@@ -27,7 +27,8 @@ const RENAMED = '층간소음과복도소음그리고외부도로소음확인'
 const ADDED = '놀이터'
 const ITEMS = [...DEFAULT_ITEMS.map((label) => (label === '소음' ? RENAMED : label)), ADDED]
 
-const OWNER_MEMO = `거실이 넓음\n${'가'.repeat(200)}`
+// 둘째 줄은 띄어쓰기 없는 라틴 글자다. 한글은 글자 사이에서 줄이 바뀌어 넘침을 가르지 못한다.
+const OWNER_MEMO = `거실이 넓음\n${'a'.repeat(200)}`
 const MEMBER_MEMO = '낮에 다시 보기'
 
 // 한국 시간 오늘
