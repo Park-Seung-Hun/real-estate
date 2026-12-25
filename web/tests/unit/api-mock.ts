@@ -77,6 +77,9 @@ const unavailableLocation: Reply = {
 // 계약(specs/006-asking-price-compare/contracts/openapi.yaml)의 TradeTrend. 거래가 없는 추이다.
 export const emptyTrend: Reply = { status: 200, body: { from: '2021-12-25', to: '2026-12-25', items: [] } }
 
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 임장 기록 목록. 빈 목록이다.
+export const noVisitLogs: Reply = { status: 200, body: { visitLogs: [] } }
+
 export const originRejected: Reply = {
   status: 403,
   body: {
@@ -101,10 +104,13 @@ const isLocationRequest = (call: ApiCall) =>
 const isTrendRequest = (call: ApiCall) =>
   call.method === 'GET' && /^\/api\/v1\/complexes\/\d+\/trade-trend$/.test(call.path)
 
+const isVisitLogsRequest = (call: ApiCall) =>
+  call.method === 'GET' && /^\/api\/v1\/household\/listings\/\d+\/visit-logs$/.test(call.path)
+
 /**
  * 전역 fetch를 흉내 낸다. handler가 networkError를 돌려주면 네트워크 오류로 끝난다.
  * undefined를 돌려주면(흉내 내지 않은 요청) 역시 네트워크 오류로 끝나고 unmatched에 남는다.
- * 관심 단지 목록 조회, 두 위치 요청, 실거래 추이 조회만은 handler가 undefined를 돌려주면 기본 응답(빈 목록, UNAVAILABLE, 빈 추이)으로 답한다.
+ * 관심 단지 목록 조회, 두 위치 요청, 실거래 추이 조회, 임장 기록 목록 조회만은 handler가 undefined를 돌려주면 기본 응답(빈 목록, UNAVAILABLE, 빈 추이, 빈 기록 목록)으로 답한다.
  */
 export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError | undefined) {
   const calls: ApiCall[] = []
@@ -125,7 +131,8 @@ export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError 
       handler(call) ??
       (call.method === 'GET' && call.path === '/api/v1/household/interest-complexes' ? noInterestComplexes : undefined) ??
       (isLocationRequest(call) ? unavailableLocation : undefined) ??
-      (isTrendRequest(call) ? emptyTrend : undefined)
+      (isTrendRequest(call) ? emptyTrend : undefined) ??
+      (isVisitLogsRequest(call) ? noVisitLogs : undefined)
     if (reply === networkError) throw new TypeError('Failed to fetch')
     if (!reply) {
       unmatched.push(call)

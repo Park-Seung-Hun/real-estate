@@ -124,6 +124,7 @@ export type ComplexDetail = {
   interest: boolean
   listings: ListingSummary[] | null
   remainingListingCount: number
+  remainingVisitLogCount: number
 }
 export type Trade = {
   tradeId: number
@@ -186,7 +187,31 @@ export type MapLocation = {
   mapDomain: string | null
 }
 
-export const isComplexNotInterest = (error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
+// 007의 형식(specs/007-visit-log/contracts/openapi.yaml)
+export type Checklist = { version: string; items: { checklistItemId: number; label: string }[] }
+export type SaveChecklist = { version: string; items: { checklistItemId?: number; label: string }[] }
+export type VisitLog = {
+  visitLogId: number
+  mine: boolean
+  authorLeft: boolean
+  authorDisplayName: string | null
+  visitedOn: string
+  score: number | null
+  memo: string | null
+  checks: { label: string; checked: boolean }[]
+  createdAt: string
+  updatedAt: string
+}
+export type CreateVisitLog = { visitedOn: string; checkedItemIds: number[]; memo: string | null; score: number | null }
+export type UpdateVisitLog = { visitedOn: string; checkedLabels: string[]; memo: string | null; score: number | null }
+
+export const isVisitLogExists = (error: unknown) => errorCode(error) === 'VISIT_LOG_EXISTS'
+
+export const isChecklistModified = (error: unknown) => errorCode(error) === 'CHECKLIST_MODIFIED'
+
+export const isListingHasOthersVisitLog = (error: unknown) => errorCode(error) === 'LISTING_HAS_OTHERS_VISIT_LOG'
+
+export const isComplexNotInterest =(error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
 
 export const isListingModified = (error: unknown) => errorCode(error) === 'LISTING_MODIFIED'
 
@@ -252,3 +277,24 @@ export const getListingLocation = async (listingId: number): Promise<MapLocation
 
 export const locateAddress = async (address: string): Promise<MapLocation> =>
   (await request('POST', '/api/v1/household/listings/location', { address })).json()
+
+export const getChecklist = async (): Promise<Checklist> =>
+  (await request('GET', '/api/v1/household/checklist-items')).json()
+
+export const saveChecklist = async (checklist: SaveChecklist): Promise<Checklist> =>
+  (await request('PUT', '/api/v1/household/checklist-items', checklist)).json()
+
+export const listVisitLogs = async (listingId: number): Promise<{ visitLogs: VisitLog[] }> =>
+  (await request('GET', `/api/v1/household/listings/${listingId}/visit-logs`)).json()
+
+export const createVisitLog = async (listingId: number, log: CreateVisitLog): Promise<void> => {
+  await request('POST', `/api/v1/household/listings/${listingId}/visit-logs`, log)
+}
+
+export const updateVisitLog = async (visitLogId: number, log: UpdateVisitLog): Promise<void> => {
+  await request('PUT', `/api/v1/household/visit-logs/${visitLogId}`, log)
+}
+
+export const deleteVisitLog = async (visitLogId: number): Promise<void> => {
+  await request('DELETE', `/api/v1/household/visit-logs/${visitLogId}`)
+}
