@@ -52,10 +52,15 @@ public final class VisitLogs {
                 .param("score", score).param("memo", memo).param("at", Timestamp.from(at)).update();
         int sortOrder = 1;
         for (Map.Entry<String, Boolean> check : checks.entrySet()) {
-            jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked) values (:id, :label, :sort, :checked)")
-                    .param("id", id).param("label", check.getKey()).param("sort", sortOrder++).param("checked", check.getValue()).update();
+            insertCheck(id, check.getKey(), sortOrder++, check.getValue());
         }
         return id;
+    }
+
+    /** 체크 결과 행 하나를 SQL로 넣는다. */
+    public void insertCheck(long visitLogId, String label, int sortOrder, boolean checked) {
+        jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked) values (:id, :label, :sort, :checked)")
+                .param("id", visitLogId).param("label", label).param("sort", sortOrder).param("checked", checked).update();
     }
 
     /** 항목 하나를 SQL로 넣고 번호를 준다. */
@@ -123,6 +128,13 @@ public final class VisitLogs {
         return logs;
     }
 
+    /** {@link #list}가 준 배열의 기록 번호를 그 순서대로. */
+    public static List<Long> ids(JsonNode visitLogs) {
+        List<Long> ids = new ArrayList<>();
+        visitLogs.forEach(log -> ids.add(log.path("visitLogId").longValue()));
+        return ids;
+    }
+
     /** 체크리스트 조회(GET)가 200이고 그 본문을 준다. */
     public static JsonNode checklist(MockMvc mvc, Cookie cookie) throws Exception {
         return read(mvc, cookie, "/api/v1/household/checklist-items");
@@ -134,7 +146,7 @@ public final class VisitLogs {
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
-    /** 기록 작성(POST)이 201임을 확인하고 번호를 준다. 007 T024의 경로가 생긴 뒤에 동작한다. */
+    /** 기록 작성(POST)이 201임을 확인하고 번호를 준다. */
     public static long create(MockMvc mvc, Cookie cookie, long listingId, String body) throws Exception {
         MvcResult result = mvc.perform(createRequest(String.valueOf(listingId), body).cookie(cookie)).andReturn();
         assertThat(result.getResponse().getStatus()).as("기록 작성").isEqualTo(201);

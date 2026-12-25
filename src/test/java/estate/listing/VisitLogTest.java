@@ -134,9 +134,9 @@ class VisitLogTest {
     void checksFollowStoredOrder() throws Exception {
         long id = insertLeft(0);
         // 넣는 순서(다, 가, 나)와 이름 순서(가, 나, 다)가 모두 순서 값(나, 다, 가)과 다르다
-        insertCheck(id, "다 항목", 2, true);
-        insertCheck(id, "가 항목", 3, false);
-        insertCheck(id, "나 항목", 1, true);
+        logs.insertCheck(id, "다 항목", 2, true);
+        logs.insertCheck(id, "가 항목", 3, false);
+        logs.insertCheck(id, "나 항목", 1, true);
 
         assertThat(checks(onlyLog(owner))).containsExactly("나 항목=true", "다 항목=true", "가 항목=false");
     }
@@ -190,7 +190,7 @@ class VisitLogTest {
         for (Person viewer : List.of(owner, member)) {
             JsonNode list = VisitLogs.list(mvc, viewer.cookie(), listing);
 
-            assertThat(ids(list)).containsExactly(ownerLog, memberLog);
+            assertThat(VisitLogs.ids(list)).containsExactly(ownerLog, memberLog);
             assertAuthor(list.get(0), viewer == owner, "하나", ownerSavedAt);
             assertAuthor(list.get(1), viewer == member, "두리", memberSavedAt);
         }
@@ -210,8 +210,8 @@ class VisitLogTest {
         long leftSecond = insertLeft(2);
 
         JsonNode seenByOwner = VisitLogs.list(mvc, owner.cookie(), listing);
-        assertThat(ids(seenByOwner)).containsExactly(ownerRecent, memberRecent, ownerMiddle, leftSecond, leftFirst, ownerOld);
-        assertThat(ids(VisitLogs.list(mvc, member.cookie(), listing)))
+        assertThat(VisitLogs.ids(seenByOwner)).containsExactly(ownerRecent, memberRecent, ownerMiddle, leftSecond, leftFirst, ownerOld);
+        assertThat(VisitLogs.ids(VisitLogs.list(mvc, member.cookie(), listing)))
                 .containsExactly(memberRecent, ownerRecent, leftSecond, leftFirst, ownerMiddle, ownerOld);
         JsonNode left = seenByOwner.get(3);
         assertThat(left.path("authorLeft").booleanValue()).isTrue();
@@ -299,11 +299,6 @@ class VisitLogTest {
         return logs.insert(listing, null, today.minusDays(daysAgo), null, null, new LinkedHashMap<>(), clock.instant());
     }
 
-    private void insertCheck(long visitLogId, String label, int sortOrder, boolean checked) {
-        jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked) values (:id, :label, :sort, :checked)")
-                .param("id", visitLogId).param("label", label).param("sort", sortOrder).param("checked", checked).update();
-    }
-
     private void removeInterest(Person person) throws Exception {
         mvc.perform(write(delete("/api/v1/household/interest-complexes/" + complex), person)).andExpect(status().isNoContent());
         assertThat(complexes.addedAt(world.householdA(), complex)).as("관심 단지에서 빠졌다").isEmpty();
@@ -330,12 +325,6 @@ class VisitLogTest {
 
     private static String inSeoul(Instant at) {
         return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(at.atZone(ZoneId.of("Asia/Seoul")));
-    }
-
-    private static List<Long> ids(JsonNode visitLogs) {
-        List<Long> ids = new ArrayList<>();
-        visitLogs.forEach(log -> ids.add(log.path("visitLogId").longValue()));
-        return ids;
     }
 
     private static List<String> checks(JsonNode log) {
