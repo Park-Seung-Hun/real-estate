@@ -46,7 +46,7 @@ export function LeaveHouseholdPage({
       <button className="button" type="button" onClick={onLeave}>
         나가기
       </button>
-      <button className="button" type="button" onClick={() => navigate('/')}>
+      <button className="button" type="button" onClick={() => navigate('/household')}>
         취소
       </button>
     </>

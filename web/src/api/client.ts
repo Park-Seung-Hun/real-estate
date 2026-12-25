@@ -13,12 +13,13 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly pointer?: string,
   ) {
     super(`API ${status} ${code ?? ''}`)
   }
 }
 
-// 같은 출처 상대 주소로만 요청한다(credentials 기본값 same-origin). 오류 본문은 Problem Details의 code만 읽는다.
+// 같은 출처 상대 주소로만 요청한다(credentials 기본값 same-origin). 오류 본문은 Problem Details의 code와 400의 pointer만 읽는다.
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const response = await fetch(path, {
     method,
@@ -27,7 +28,8 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
   })
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined)
-    throw new ApiError(response.status, problem?.code)
+    const pointer = response.status === 400 ? problem?.errors?.[0]?.pointer : undefined
+    throw new ApiError(response.status, problem?.code, pointer)
   }
   return response
 }
@@ -98,4 +100,122 @@ export const leaveHousehold = async (): Promise<void> => {
 
 export const deleteHousehold = async (): Promise<void> => {
   await request('DELETE', '/api/v1/household')
+}
+
+// 004의 형식(specs/004-interest-listings/contracts/openapi.yaml). 금액은 만원, 전용면적은 제곱미터, 방문 일시는 한국 시간이다.
+export type ListingStatus = '검토 중' | '보류' | '포기' | '계약'
+export type PriceSource = '네이버 부동산' | '호갱노노' | 'KB부동산' | '직방' | '중개사무소' | '기타'
+
+export type LatestTrade = { dealDate: string; exclusiveArea: number; amount: number; canceled: boolean }
+export type InterestComplex = { complexId: number; name: string; listingCount: number; latestTrade: LatestTrade | null }
+export type ComplexCandidate = { complexId: number; name: string; remainingListingCount: number }
+export type ListingSummary = {
+  listingId: number
+  dong: string
+  ho: string | null
+  exclusiveArea: number
+  status: ListingStatus
+}
+export type ComplexDetail = {
+  complexId: number
+  name: string
+  address: string
+  areas: number[]
+  interest: boolean
+  listings: ListingSummary[] | null
+  remainingListingCount: number
+}
+export type Trade = {
+  tradeId: number
+  dealDate: string
+  floor: number
+  exclusiveArea: number
+  amount: number
+  canceled: boolean
+  sameKeyCount: number
+}
+export type TradePage = { items: Trade[]; nextCursor: string | null }
+export type Listing = {
+  listingId: number
+  complexId: number
+  complexName: string
+  dong: string
+  ho: string | null
+  exclusiveArea: number
+  address: string
+  visitAt: string | null
+  status: ListingStatus
+  version: number
+  askingPrice: { amount: number; source: PriceSource; checkedOn: string }
+}
+export type CreateListing = {
+  complexId: number
+  dong: string
+  ho?: string | null
+  exclusiveArea: number
+  address: string
+  visitAt?: string | null
+  askingPrice: number
+  priceSource: PriceSource
+  checkedOn: string
+}
+export type UpdateListing = {
+  dong: string
+  ho?: string | null
+  exclusiveArea: number
+  address: string
+  visitAt?: string | null
+  version: number
+}
+
+export const isComplexNotInterest = (error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
+
+export const isListingModified = (error: unknown) => errorCode(error) === 'LISTING_MODIFIED'
+
+export const isNotFound = (error: unknown) => errorStatus(error) === 404
+
+export const listInterestComplexes = async (): Promise<{ interestComplexes: InterestComplex[] }> =>
+  (await request('GET', '/api/v1/household/interest-complexes')).json()
+
+export const addInterestComplex = async (complexId: number): Promise<void> => {
+  await request('PUT', `/api/v1/household/interest-complexes/${complexId}`)
+}
+
+export const removeInterestComplex = async (complexId: number): Promise<void> => {
+  await request('DELETE', `/api/v1/household/interest-complexes/${complexId}`)
+}
+
+export const listComplexCandidates = async (): Promise<{ complexes: ComplexCandidate[] }> =>
+  (await request('GET', '/api/v1/complexes')).json()
+
+export const getComplex = async (complexId: number): Promise<ComplexDetail> =>
+  (await request('GET', `/api/v1/complexes/${complexId}`)).json()
+
+// cursor는 앞 응답의 nextCursor를 해석하지 않고 그대로 보낸다. 첫 요청에는 보내지 않는다.
+export const listTrades = async (
+  complexId: number,
+  { area, limit, cursor }: { area: number; limit?: number; cursor?: string },
+): Promise<TradePage> => {
+  const query = new URLSearchParams({ area: String(area) })
+  if (limit !== undefined) query.set('limit', String(limit))
+  if (cursor !== undefined) query.set('cursor', cursor)
+  return (await request('GET', `/api/v1/complexes/${complexId}/trades?${query}`)).json()
+}
+
+export const createListing = async (listing: CreateListing): Promise<Listing> =>
+  (await request('POST', '/api/v1/household/listings', listing)).json()
+
+export const getListing = async (listingId: number): Promise<Listing> =>
+  (await request('GET', `/api/v1/household/listings/${listingId}`)).json()
+
+export const updateListing = async (listingId: number, listing: UpdateListing): Promise<void> => {
+  await request('PUT', `/api/v1/household/listings/${listingId}`, listing)
+}
+
+export const updateListingStatus = async (listingId: number, status: ListingStatus): Promise<void> => {
+  await request('PUT', `/api/v1/household/listings/${listingId}/status`, { status })
+}
+
+export const deleteListing = async (listingId: number): Promise<void> => {
+  await request('DELETE', `/api/v1/household/listings/${listingId}`)
 }

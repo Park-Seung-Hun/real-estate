@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURE_DIR = re.compile(r"(\d{3})-.+")
-PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003", "listing": "004"}
+PACKAGE_FEATURE = {"user": "001", "household": "002", "trade": "003", "complex": "003", "listing": "004", "screen": "004"}
 TEST_ANN = {"Test", "ParameterizedTest", "RepeatedTest", "TestFactory"}
 LIMITS = (
     "한계: 어노테이션은 같은 줄이 아니어도 괄호 짝으로 읽지만, 메서드에 붙은 어노테이션 묶음(어노테이션 사이에 "

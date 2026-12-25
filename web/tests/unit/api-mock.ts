@@ -1,5 +1,8 @@
-// 화면 테스트 공용 준비: fetch 흉내와 문서 이동 감시. 실제 네트워크는 쓰지 않는다.
-import { vi } from 'vitest'
+// 화면 테스트 공용 준비: fetch 흉내와 문서 이동 감시, 화면을 열고 누르는 짧은 도우미. 실제 네트워크는 쓰지 않는다.
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
+import { expect, vi } from 'vitest'
+import { App } from '../../src/App'
 
 export type ApiCall = {
   method: string
@@ -62,6 +65,9 @@ export const hasHousehold: Reply = {
 
 export const noContent: Reply = { status: 204 }
 
+// 계약(specs/004-interest-listings/contracts/openapi.yaml)의 InterestComplexes. 빈 목록이다.
+export const noInterestComplexes: Reply = { status: 200, body: { interestComplexes: [] } }
+
 export const originRejected: Reply = {
   status: 403,
   body: {
@@ -82,6 +88,7 @@ export const networkError = 'network-error' as const
 /**
  * 전역 fetch를 흉내 낸다. handler가 networkError를 돌려주면 네트워크 오류로 끝난다.
  * undefined를 돌려주면(흉내 내지 않은 요청) 역시 네트워크 오류로 끝나고 unmatched에 남는다.
+ * 관심 단지 목록 조회만은 handler가 undefined를 돌려주면 빈 목록으로 답한다.
  */
 export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError | undefined) {
   const calls: ApiCall[] = []
@@ -98,7 +105,9 @@ export function mockApi(handler: (call: ApiCall) => Reply | typeof networkError 
       body: typeof init?.body === 'string' ? init.body : undefined,
     }
     calls.push(call)
-    const reply = handler(call)
+    const reply =
+      handler(call) ??
+      (call.method === 'GET' && call.path === '/api/v1/household/interest-complexes' ? noInterestComplexes : undefined)
     if (reply === networkError) throw new TypeError('Failed to fetch')
     if (!reply) {
       unmatched.push(call)
@@ -171,3 +180,35 @@ export function holdNext(method: string, path: string) {
   })
   return hold
 }
+
+/** 처음 한 번만 reply, 그 뒤는 undefined(기본 응답) */
+export function once<S>(reply: Reply | ((s: S) => Reply)) {
+  let used = false
+  return (s: S): Reply | undefined => {
+    if (used) return undefined
+    used = true
+    return typeof reply === 'function' ? reply(s) : reply
+  }
+}
+
+/** 브라우저 뒤로 가기로 첫 화면(관심 단지 목록)에 돌아간다. */
+export async function leaveToHome() {
+  act(() => window.history.back())
+  await screen.findByRole('heading', { name: '관심 단지' })
+  await settle()
+  expect(window.location.pathname).toBe('/')
+}
+
+/** 기록을 남기지 않고 path를 연다(첫 화면 다음 기록이 없다). */
+export function openPage(path: string) {
+  window.history.replaceState(null, '', path)
+  render(createElement(App))
+}
+
+export const is = (call: ApiCall, method: string, path: string) => call.method === method && call.path === path
+export const callsOf = (api: { calls: ApiCall[] }, method: string, path: string) => api.calls.filter((c) => is(c, method, path))
+export const householdReads = (api: { calls: ApiCall[] }) => callsOf(api, 'GET', '/api/v1/household')
+export const bodyText = () => document.body.textContent ?? ''
+export const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+export const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+export const areaSelect = () => screen.getByRole('combobox', { name: '면적' }) as HTMLSelectElement

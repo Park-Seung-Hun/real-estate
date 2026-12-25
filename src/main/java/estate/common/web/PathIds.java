@@ -1,15 +1,12 @@
-package estate.household.application;
-
-import estate.common.web.ProblemCode;
-import estate.common.web.ProblemException;
+package estate.common.web;
 
 /** 경로 번호 해석. 숫자가 아니거나 long 범위를 넘으면 404다(research R3). */
-final class PathIds {
+public final class PathIds {
 
     private PathIds() {
     }
 
-    static long parse(String value) {
+    public static long parse(String value) {
         // 경로 값을 예외 메시지에 넣지 않는다
         try {
             if (value.matches("[0-9]{1,19}")) {

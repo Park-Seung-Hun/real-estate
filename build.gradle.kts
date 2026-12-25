@@ -50,6 +50,8 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // 개발 PC의 시간대가 Asia/Seoul이면 시간대를 빠뜨린 코드가 통과한다. 화면 테스트의 TZ=UTC와 같은 이유다
+    systemProperty("user.timezone", "UTC")
 }
 
 // 테스트 가치 측정(scripts/test-value). 임계값과 빌드 실패 조건은 두지 않는다.

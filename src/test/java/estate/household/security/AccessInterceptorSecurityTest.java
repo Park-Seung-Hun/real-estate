@@ -121,6 +121,46 @@ class AccessInterceptorSecurityTest {
             return Seen.of(membership);
         }
 
+        /** 키 둘. owner는 둘 다 허용, member는 household:read만 허용. */
+        @GetMapping("/api/test-only/two-keys")
+        @Access({Permission.HOUSEHOLD_READ, Permission.HOUSEHOLD_DELETE})
+        Seen twoKeys(HouseholdMembership membership) {
+            return Seen.of(membership);
+        }
+
+        /** 위와 같은 키 둘을 반대 순서로 적는다. 첫 키나 마지막 키만 확인하는 구현은 둘 중 하나에서 member를 통과시킨다. */
+        @GetMapping("/api/test-only/two-keys-reversed")
+        @Access({Permission.HOUSEHOLD_DELETE, Permission.HOUSEHOLD_READ})
+        Seen twoKeysReversed(HouseholdMembership membership) {
+            return Seen.of(membership);
+        }
+
+        /** 키 둘. owner와 member 모두 둘 다 허용. */
+        @GetMapping("/api/test-only/two-keys-both-roles")
+        @Access({Permission.HOUSEHOLD_READ, Permission.COMPLEX_READ})
+        Seen twoKeysBothRoles(HouseholdMembership membership) {
+            return Seen.of(membership);
+        }
+
+        /** 권한 키를 하나도 적지 않은 표시. */
+        @GetMapping("/api/test-only/no-keys")
+        @Access({})
+        Seen noKeys(HouseholdMembership membership) {
+            return Seen.of(membership);
+        }
+
+        @GetMapping("/api/test-only/no-keys-optional")
+        @Access(value = {}, membership = MembershipRule.OPTIONAL)
+        Seen noKeysOptional(HouseholdMembership membership) {
+            return Seen.of(membership);
+        }
+
+        @PostMapping("/api/test-only/no-keys-absent")
+        @Access(value = {}, membership = MembershipRule.ABSENT)
+        Seen noKeysAbsent() {
+            return Seen.of(null);
+        }
+
         @GetMapping("/api/test-only/unmarked")
         Seen unmarked() {
             return Seen.of(null);
@@ -203,6 +243,28 @@ class AccessInterceptorSecurityTest {
         mvc.perform(getAs("/api/test-only/member-key", memberA)).andExpect(status().isOk());
     }
 
+    @ParameterizedTest(name = "T008 B9 research R3: GET {0}")
+    @ValueSource(strings = {"/api/test-only/two-keys", "/api/test-only/two-keys-reversed"})
+    @DisplayName("T008 B9 research R3: 키 둘(household:read, household:delete)을 표시하면 적은 순서와 관계없이 둘 다 허용하는 owner만 200, household:read만 허용하는 member는 403 PERMISSION_DENIED, 멤버십이 없으면 403 NO_HOUSEHOLD")
+    void twoKeysRequireEveryKey(String path) throws Exception {
+        mvc.perform(getAs(path, ownerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.householdId").value(householdA))
+                .andExpect(jsonPath("$.role").value("owner"));
+        expectProblem(mvc.perform(getAs(path, memberA)), 403, "PERMISSION_DENIED");
+        expectProblem(mvc.perform(getAs(path, loner)), 403, "NO_HOUSEHOLD");
+        // 대조: member는 household:read 하나만 표시한 핸들러를 통과하므로 위의 403은 household:delete 때문이다
+        mvc.perform(getAs("/api/test-only/required", memberA)).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("T008 B9 research R3: 키 둘(household:read, complex:read)을 owner와 member 모두 허용하면 둘 다 200, 멤버십이 없으면 403 NO_HOUSEHOLD")
+    void twoKeysAllowedToBothRolesPass() throws Exception {
+        mvc.perform(getAs("/api/test-only/two-keys-both-roles", ownerA)).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("owner"));
+        mvc.perform(getAs("/api/test-only/two-keys-both-roles", memberA)).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("member"));
+        expectProblem(mvc.perform(getAs("/api/test-only/two-keys-both-roles", loner)), 403, "NO_HOUSEHOLD");
+    }
+
     @Test
     @DisplayName("T009 B2 결정 기록 0011 기본 거부 research R2: @Access가 없는 /api/** 핸들러는 멤버십이 있어도 없어도 403 PERMISSION_DENIED, 표시가 있는 핸들러는 같은 사람에게 200")
     void unmarkedHandlerIsDenied() throws Exception {
@@ -212,9 +274,29 @@ class AccessInterceptorSecurityTest {
         mvc.perform(getAs("/api/test-only/optional", loner)).andExpect(status().isOk());
     }
 
+    @Test
+    @DisplayName("T008 B9 결정 기록 0011 기본 거부 research R3: 권한 키를 하나도 적지 않은 @Access({}) 핸들러는 owner와 member 모두 403 PERMISSION_DENIED, 키가 있는 핸들러는 같은 사람에게 200")
+    void emptyKeyListIsDenied() throws Exception {
+        expectProblem(mvc.perform(getAs("/api/test-only/no-keys", ownerA)), 403, "PERMISSION_DENIED");
+        expectProblem(mvc.perform(getAs("/api/test-only/no-keys", memberA)), 403, "PERMISSION_DENIED");
+        mvc.perform(getAs("/api/test-only/required", ownerA)).andExpect(status().isOk());
+        mvc.perform(getAs("/api/test-only/required", memberA)).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("T008 B9 결정 기록 0011 기본 거부 research R3: 멤버십 규칙이 OPTIONAL이나 ABSENT여도 권한 키가 없는 @Access({})는 멤버십이 없는 사람과 owner, member 모두 403 PERMISSION_DENIED, 같은 규칙의 키가 있는 핸들러는 멤버십이 없는 사람에게 200")
+    void emptyKeyListIsDeniedForEveryMembershipRule() throws Exception {
+        for (Person person : new Person[] {loner, ownerA, memberA}) {
+            expectProblem(mvc.perform(getAs("/api/test-only/no-keys-optional", person)), 403, "PERMISSION_DENIED");
+            expectProblem(mvc.perform(postAs("/api/test-only/no-keys-absent", person)), 403, "PERMISSION_DENIED");
+        }
+        mvc.perform(getAs("/api/test-only/optional", loner)).andExpect(status().isOk());
+        mvc.perform(postAs("/api/test-only/absent", loner)).andExpect(status().isOk());
+    }
+
     @ParameterizedTest(name = "T009 B2 FR-023 (1): 로그인 없이 GET {0} 은 401 UNAUTHENTICATED")
     @ValueSource(strings = {"/api/test-only/required", "/api/test-only/optional", "/api/test-only/none", "/api/test-only/owner-key",
-            "/api/test-only/member-key", "/api/test-only/unmarked"})
+            "/api/test-only/member-key", "/api/test-only/two-keys", "/api/test-only/unmarked"})
     @DisplayName("T009 B2 FR-023 (1): 로그인 상태가 없으면 멤버십 규칙과 표시와 관계없이 401 UNAUTHENTICATED")
     void getWithoutLoginIsUnauthenticated(String path) throws Exception {
         expectProblem(mvc.perform(https(get(path))), 401, "UNAUTHENTICATED");

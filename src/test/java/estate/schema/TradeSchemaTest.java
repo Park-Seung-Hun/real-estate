@@ -1,16 +1,14 @@
 package estate.schema;
 
+import static estate.support.Constraints.assertConstraint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import estate.support.IntegrationTest;
-import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** V3__trade_collection.sql의 제약(체크, 유니크)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
@@ -160,20 +158,5 @@ class TradeSchemaTest {
 
     private int count(String sql) {
         return jdbc.sql(sql).query(Integer.class).single();
-    }
-
-    private static void assertConstraint(Throwable e, String name) {
-        assertThat(e).isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(constraintName(e)).contains(name);
-    }
-
-    /** Hibernate가 아니라 드라이버가 서버에서 받은 제약 이름 필드를 읽는다(메시지 언어와 무관). */
-    private static Optional<String> constraintName(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof PSQLException psql && psql.getServerErrorMessage() != null) {
-                return Optional.ofNullable(psql.getServerErrorMessage().getConstraint());
-            }
-        }
-        return Optional.empty();
     }
 }

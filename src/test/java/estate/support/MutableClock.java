@@ -3,8 +3,10 @@ package estate.support;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -36,6 +38,20 @@ public final class MutableClock extends Clock {
 
     public void freezeAt(Instant t) {
         state.set(new State(t, Duration.ZERO));
+    }
+
+    /** 지금 시각에 멈추고 그 한국 날짜를 준다(테스트 도중 날짜가 넘어가지 않게). */
+    public LocalDate freezeToday() {
+        Instant now = instant();
+        freezeAt(now);
+        return LocalDate.ofInstant(now, ZoneId.of("Asia/Seoul"));
+    }
+
+    /** 앞으로 옮겨 초 단위 시각에 멈춘다(세션 만료 계산 때문에 뒤로 옮기지 않는다). */
+    public Instant freezeLater(long seconds) {
+        Instant at = instant().plusSeconds(seconds).truncatedTo(ChronoUnit.SECONDS);
+        freezeAt(at);
+        return at;
     }
 
     public void reset() {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Route, Routes, useNavigate } from 'react-router'
+import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import {
   createHousehold,
   getHousehold,
@@ -11,10 +11,14 @@ import {
   logout,
 } from './api/client'
 import type { Member } from './api/client'
+import { ComplexDetailPage } from './pages/ComplexDetailPage'
 import { DeleteHouseholdPage } from './pages/DeleteHouseholdPage'
 import { LeaveHouseholdPage } from './pages/LeaveHouseholdPage'
+import { ListingDetailPage } from './pages/ListingDetailPage'
+import { ListingFormPage } from './pages/ListingFormPage'
 import { LoginFailedPage } from './pages/LoginFailedPage'
-import { HomePage } from './pages/HomePage'
+import { FamilyPage } from './pages/FamilyPage'
+import { InterestListPage } from './pages/InterestListPage'
 import { InvitePage } from './pages/InvitePage'
 import { LoginPage } from './pages/LoginPage'
 import { NoHouseholdPage } from './pages/NoHouseholdPage'
@@ -42,6 +46,41 @@ export function App() {
     <BrowserRouter>
       <Shell />
     </BrowserRouter>
+  )
+}
+
+// 주소의 단지 번호가 바뀌면 key가 바뀌어 화면 상태가 새로 시작한다.
+function ComplexDetailRoute(props: Omit<Parameters<typeof ComplexDetailPage>[0], 'complexId'>) {
+  const { complexId } = useParams()
+  return <ComplexDetailPage key={complexId} complexId={Number(complexId)} {...props} />
+}
+
+function ListingFormRoute(props: Omit<Parameters<typeof ListingFormPage>[0], 'complexId'>) {
+  const { complexId } = useParams()
+  return <ListingFormPage key={complexId} complexId={Number(complexId)} {...props} />
+}
+
+function ListingDetailRoute(props: Omit<Parameters<typeof ListingDetailPage>[0], 'complexId' | 'listingId'>) {
+  const { complexId, listingId } = useParams()
+  return (
+    <ListingDetailPage
+      key={`${complexId}/${listingId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      {...props}
+    />
+  )
+}
+
+function ListingEditRoute(props: Omit<Parameters<typeof ListingFormPage>[0], 'complexId' | 'listingId'>) {
+  const { complexId, listingId } = useParams()
+  return (
+    <ListingFormPage
+      key={`${complexId}/${listingId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      {...props}
+    />
   )
 }
 
@@ -100,14 +139,38 @@ function Shell() {
   }
   const reload = () => loadHousehold()
 
-  // 가구 삭제, 나가기, 만들기, 화면을 떠난 뒤 온 들어가기 성공 뒤에는 어느 경로에 있었든 첫 화면에서 목록을 다시 읽는다(US1-2).
-  // 다시 읽는 동안은 확인 중으로 두어, 지운 가구의 옛 목록과 버튼이 잠깐 다시 그려지지 않게 한다.
-  const goHome = () => {
-    // 이미 첫 화면이면 확인 중으로 두지 않는다. 첫 화면에서 받은 늦은 신호가 방금 만든 링크와 입력값을 지우지 않게.
-    // 늦은 콜백에서도 불리므로 렌더 때 값이 아니라 부르는 순간의 주소를 읽는다.
+  // 가족 초대, 가구 삭제, 가구 나가기 화면을 화면 안 이동으로 열면 목록을 다시 읽는다(004/FR-029). 경로가 같은 방문
+  // 기록 사이의 이동도 있어 location.key로 이동을 안다. 처음 연 기록은 ref의 처음 값이라 건너뛴다(첫 조회와 겹치지
+  // 않는다). 실제로 보인 확인 화면(삭제는 owner, 나가기는 member)에서 가족 초대로 돌아올 때는 읽지 않는다. 확인 화면을
+  // 열 때 이미 읽었고, 보낸 삭제나 나가기 요청의 늦은 응답이 화면을 정하게 두기 위해서다.
+  const { pathname, key } = useLocation()
+  const last = useRef({ pathname, key })
+  useEffect(() => {
+    if (last.current.key === key) return
+    const from = last.current.pathname
+    last.current = { pathname, key }
+    const role = members.find((m) => m.me)?.role
+    const confirmShown =
+      (role === 'owner' && /^\/household\/delete\/?$/.test(from)) ||
+      (role === 'member' && /^\/household\/leave\/?$/.test(from))
+    if (confirmShown && /^\/household\/?$/.test(pathname)) return
+    if (session === 'household' && /^\/household(\/(delete|leave))?\/?$/.test(pathname)) reload()
+  }, [key])
+
+  // 첫 화면으로 옮겨 목록을 다시 읽는다. 다시 읽는 동안은 확인 중으로 두어, 지운 가구의 옛 목록과 버튼이 잠깐 다시
+  // 그려지지 않게 한다. 이미 첫 화면이면 확인 중으로 두지 않는다.
+  // 늦은 콜백에서도 불리므로 렌더 때 값이 아니라 부르는 순간의 주소를 읽는다.
+  const openFirstScreen = () => {
     if (window.location.pathname !== '/') setSession('loading')
     navigate('/')
     loadHousehold()
+  }
+
+  // 가구 삭제, 나가기, 화면을 떠난 뒤 온 들어가기 성공 뒤의 신호(US1-2). 가족 초대 화면은 002 첫 화면의 내용이라,
+  // 거기서 받은 늦은 신호는 화면을 옮기지 않고 목록만 다시 읽어 방금 만든 링크와 입력값을 남긴다.
+  const goHome = () => {
+    if (window.location.pathname === '/household') reload()
+    else openFirstScreen()
   }
 
   useEffect(() => {
@@ -138,13 +201,14 @@ function Shell() {
     )
 
   // 409 HAS_HOUSEHOLD는 다른 탭에서 이미 만든 것이므로 만든 것과 같이 첫 화면에서 목록을 다시 읽는다.
+  // 가구 없음 화면은 /household 주소에서도 보이므로, 만든 뒤에는 늘 첫 화면인 관심 단지 목록을 연다(FR-001).
   const onCreate = () => {
     const same = snapshot()
     createHousehold().then(
-      () => same() && goHome(),
+      () => same() && openFirstScreen(),
       (error) => {
         if (!same()) return
-        if (isHasHousehold(error)) goHome()
+        if (isHasHousehold(error)) openFirstScreen()
         else if (isUnauthenticated(error)) goAnonymous()
         else setSession('error')
       },
@@ -153,12 +217,11 @@ function Shell() {
 
   const home =
     session === 'household' ? (
-      <HomePage
-        members={members}
+      <InterestListPage
         snapshot={snapshot}
-        onLogout={onLogout}
-        onReload={reload}
+        onNoHousehold={goHome}
         onUnauthenticated={onUnauthenticated}
+        onLogout={onLogout}
       />
     ) : session === 'noHousehold' ? (
       <NoHouseholdPage onCreate={onCreate} onLogout={onLogout} />
@@ -199,6 +262,21 @@ function Shell() {
           }
         />
         <Route
+          path="/household"
+          element={
+            session === 'household' ? (
+              <FamilyPage
+                members={members}
+                snapshot={snapshot}
+                onReload={reload}
+                onUnauthenticated={onUnauthenticated}
+              />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
           path="/household/leave"
           element={
             session === 'household' && members.some((m) => m.me && m.role === 'member') ? (
@@ -218,6 +296,46 @@ function Shell() {
                 onDeleted={goHome}
                 onUnauthenticated={onUnauthenticated}
               />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId"
+          element={
+            session === 'household' ? (
+              <ComplexDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/new"
+          element={
+            session === 'household' ? (
+              <ListingFormRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId"
+          element={
+            session === 'household' ? (
+              <ListingDetailRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId/edit"
+          element={
+            session === 'household' ? (
+              <ListingEditRoute snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
             ) : (
               home
             )

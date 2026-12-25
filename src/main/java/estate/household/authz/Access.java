@@ -10,7 +10,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Access {
 
-    Permission value();
+    Permission[] value();
 
     MembershipRule membership() default MembershipRule.REQUIRED;
 }
