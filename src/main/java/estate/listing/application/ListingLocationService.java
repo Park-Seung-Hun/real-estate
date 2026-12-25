@@ -27,27 +27,32 @@ public class ListingLocationService {
     private final ListingService listings;
     private final ListingBodies bodies;
     private final GeocoderProperties properties;
+    private final LocationLimiter limiter;
     private final GeocoderClient geocoder;
 
     public ListingLocationService(ListingService listings, ListingBodies bodies, GeocoderProperties properties,
-            GeocoderClient geocoder) {
+            LocationLimiter limiter, GeocoderClient geocoder) {
         this.listings = listings;
         this.bodies = bodies;
         this.properties = properties;
+        this.limiter = limiter;
         this.geocoder = geocoder;
     }
 
     public MapLocation ofListing(long userId, long householdId, long listingId) {
-        return locate(listings.find(householdId, listingId).address());
+        return locate(userId, listings.find(householdId, listingId).address());
     }
 
     public MapLocation ofAddress(long userId, String body) {
-        return locate(bodies.location(body));
+        return locate(userId, bodies.location(body));
     }
 
-    private MapLocation locate(String address) {
+    private MapLocation locate(long userId, String address) {
         if (!properties.hasKeys()) {
             return without(GeocodeResult.Status.UNAVAILABLE);
+        }
+        if (!limiter.tryAcquire(userId)) {
+            return without(GeocodeResult.Status.LIMIT_EXCEEDED);
         }
         GeocodeResult found = geocoder.geocode(address);
         if (found.status() != GeocodeResult.Status.FOUND) {

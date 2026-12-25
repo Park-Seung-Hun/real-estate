@@ -55,11 +55,13 @@ import estate.support.Households.Person;
 import estate.support.Households.World;
 import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
+import estate.support.MutableClock;
 import estate.support.SessionRows;
 
 /**
  * T012 B1 B2: 저장된 매물의 위치 요청이 거절되는 순서와 본문(005 FR-011, FR-012). 거절된 요청은 지오코더를 부르지 않는다.
  * T022 B2: 입력한 주소의 위치 요청이 거절되는 순서와 본문(005 FR-011, contracts LocateAddress).
+ * T032 B3: 두 경로가 함께 쓰는 하루 상한과 세지 않는 거절(005 FR-008, FR-009, research R5, 결정 기록 0015). 세는 규칙은 LocationLimiterTest가 본다.
  * T013 T023 B4: 위치 요청의 로그와 응답에 주소, 찾은 주소, 키가 새지 않음(005 FR-013, research R7, 결정 기록 0012).
  * 사용자별 상한(3)은 테스트 사이에 비우지 않으므로 사례마다 새 사용자이고, 지오코더가 받은 요청을 함께 본다. 주소와 키는 모두 가짜다.
  */
@@ -98,6 +100,8 @@ class ListingLocationSecurityTest {
     JdbcClient jdbc;
     @Autowired
     SessionRows sessions;
+    @Autowired
+    MutableClock clock;
 
     private Households households;
     private Complexes complexes;
@@ -223,6 +227,144 @@ class ListingLocationSecurityTest {
             assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("result").asString()).isEqualTo("FOUND");
         }
         assertThat(FakeGeocoderServer.requests()).extracting(Request::address).containsExactly("가", longest, longest);
+    }
+
+    @Test
+    @DisplayName("005/FR-008 005/FR-009 005/SC-003 005/US3-1 005/US3-2: 두 경로를 섞어 상한 3을 채우면 두 경로 모두 지오코더를 부르지 않고 200 LIMIT_EXCEEDED와 null 필드이고, 같은 가구의 다른 구성원은 FOUND다")
+    void limitIsSharedByBothPathsAndCountedPerUser() throws Exception {
+        clock.freezeToday();
+        World world = households.world();
+        long id = registerFound(world.ownerA());
+
+        expectThreeFoundThenLimited(world.ownerA(), id);
+        expectLimited(locateAddress(write(post(LOCATE), world.ownerA()), addressBody(ADDRESS)));
+        assertThat(FakeGeocoderServer.requests()).hasSize(3);
+
+        assertThat(resultOf(locate(world.memberA(), String.valueOf(id)))).isEqualTo("FOUND");
+        assertThat(FakeGeocoderServer.requests()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 로그인 없음 401로 거절된 요청은 상한에 세지 않는다")
+    void unauthenticatedRequestsAreNotCounted() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        long id = registerFound(person);
+
+        for (int i = 0; i < 4; i++) {
+            expectExactProblem(mvc.perform(https(get(path(String.valueOf(id))))).andReturn(), 401, ResponseOrderSecurityTest.UNAUTHENTICATED);
+        }
+        expectThreeFoundThenLimited(person, id);
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 가구 없음 403으로 거절된 요청은 상한에 세지 않아 가구를 만든 뒤 세 번 된다")
+    void requestsWithoutHouseholdAreNotCounted() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+
+        for (int i = 0; i < 4; i++) {
+            expectExactProblem(locateAddress(write(post(LOCATE), person), addressBody(ADDRESS)), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+        }
+        households.createHousehold(person);
+        expectThreeFoundThenLimited(person, registerFound(person));
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 다른 가구의 매물이라 404로 거절된 요청은 상한에 세지 않는다")
+    void notFoundRequestsAreNotCounted() throws Exception {
+        clock.freezeToday();
+        World world = households.world();
+        long other = registerFound(world.ownerA());
+
+        for (int i = 0; i < 4; i++) {
+            expectExactProblem(locate(world.ownerB(), String.valueOf(other)), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        }
+        expectThreeFoundThenLimited(world.ownerB(), registerFound(world.ownerB()));
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 입력한 주소가 101자라 400으로 거절된 요청은 상한에 세지 않는다")
+    void invalidRequestsAreNotCounted() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+
+        for (int i = 0; i < 4; i++) {
+            expectExactProblem(locateAddress(write(post(LOCATE), person), addressBody(WIDE.repeat(101))), 400, INVALID_ADDRESS);
+        }
+        expectThreeFoundThenLimited(person, registerFound(person));
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 관심 단지에서 뺀 단지의 매물이라 409로 거절된 요청은 상한에 세지 않는다")
+    void removedComplexRequestsAreNotCounted() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        long removed = registerFound(person);
+        mvc.perform(write(delete(INTEREST + complex), person)).andExpect(status().isNoContent());
+
+        for (int i = 0; i < 4; i++) {
+            expectExactProblem(locate(person, String.valueOf(removed)), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        }
+        expectThreeFoundThenLimited(person,
+                ListingWrite.register(mvc, person.cookie(), complexes.complex("예시마을 2단지"), ADDRESS));
+    }
+
+    @Test
+    @DisplayName("005/FR-008 005/US3-5: 지오코더 ERROR로 끝난 요청도 한 번으로 세어, 그 뒤 두 번 성공하면 네 번째는 지오코더를 부르지 않고 LIMIT_EXCEEDED다")
+    void failedRequestIsCounted() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        String id = String.valueOf(registerFound(person));
+
+        FakeGeocoderServer.willReturn(ADDRESS, "PARCEL", Reply.body(FakeGeocoderServer.error("SYSTEM_ERROR", "가짜 오류 문장")));
+        assertThat(resultOf(locate(person, id))).isEqualTo("UNAVAILABLE");
+        FakeGeocoderServer.willReturn(ADDRESS, "PARCEL", Reply.body(FOUND));
+        assertThat(resultOf(locate(person, id))).isEqualTo("FOUND");
+        assertThat(resultOf(locate(person, id))).isEqualTo("FOUND");
+        assertThat(FakeGeocoderServer.requests()).hasSize(3);
+
+        expectLimited(locate(person, id));
+        assertThat(FakeGeocoderServer.requests()).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("005/FR-008: 지번과 도로명으로 두 번 호출한 요청은 한 번으로 세어, 세 번 요청하면 지오코더 호출은 여섯 번이고 네 번째는 LIMIT_EXCEEDED다")
+    void requestCallingTheGeocoderTwiceIsCountedOnce() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+
+        // 응답을 정하지 않은 주소는 지번과 도로명 모두 NOT_FOUND다
+        for (int i = 0; i < 3; i++) {
+            assertThat(resultOf(locateAddress(write(post(LOCATE), person), addressBody(ADDRESS)))).isEqualTo("NOT_FOUND");
+        }
+        assertThat(FakeGeocoderServer.requests()).hasSize(6);
+
+        expectLimited(locateAddress(write(post(LOCATE), person), addressBody(ADDRESS)));
+        assertThat(FakeGeocoderServer.requests()).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("005/FR-006 005/US3-1: 상한에 도달해도 매물 등록, 수정, 상태 바꾸기, 삭제가 된다")
+    void listingsAreStillManagedAtTheLimit() throws Exception {
+        clock.freezeToday();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        expectThreeFoundThenLimited(person, registerFound(person));
+
+        long id = registerFound(person);
+        for (ListingWrite op : List.of(ListingWrite.UPDATE, ListingWrite.STATUS)) {
+            mvc.perform(op.mock(String.valueOf(id), op.validBody(0)).cookie(person.cookie())).andExpect(status().isNoContent());
+        }
+        JsonNode saved = ListingWrite.read(mvc, person.cookie(), id);
+        assertThat(saved.path("address").asString()).isEqualTo("예시동 고친WR 7-7");
+        assertThat(saved.path("status").asString()).isEqualTo("보류");
+        mvc.perform(ListingWrite.DELETE.mock(String.valueOf(id), null).cookie(person.cookie())).andExpect(status().isNoContent());
     }
 
     /** 지번 요청에 지오코더가 보인 동작 하나와 그때의 result, 로그 문장(정규식). 못 찾음은 도로명까지 요청한다. logged가 null이면 어댑터가 로그를 남기지 않는다. */
@@ -395,6 +537,29 @@ class ListingLocationSecurityTest {
         JsonNode location = JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
         assertThat(location.path("result").asString()).isEqualTo("FOUND");
         assertThat(FakeGeocoderServer.requests()).extracting(Request::address).containsExactly(ADDRESS);
+    }
+
+    /** 아직 세지 않은 사람이 두 경로를 섞어 세 번 FOUND를 받고, 네 번째는 지오코더를 부르지 않고 LIMIT_EXCEEDED다. */
+    private void expectThreeFoundThenLimited(Person person, long id) throws Exception {
+        assertThat(FakeGeocoderServer.requests()).as("앞의 요청은 지오코더를 부르지 않았다").isEmpty();
+        assertThat(resultOf(locate(person, String.valueOf(id)))).isEqualTo("FOUND");
+        assertThat(resultOf(locateAddress(write(post(LOCATE), person), addressBody(ADDRESS)))).isEqualTo("FOUND");
+        assertThat(resultOf(locate(person, String.valueOf(id)))).isEqualTo("FOUND");
+        assertThat(FakeGeocoderServer.requests()).hasSize(3);
+
+        expectLimited(locate(person, String.valueOf(id)));
+        assertThat(FakeGeocoderServer.requests()).hasSize(3);
+    }
+
+    private static void expectLimited(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))).isEqualTo(JSON.readTree("""
+                {"result": "LIMIT_EXCEEDED", "lat": null, "lng": null, "matchedAddress": null, "mapKey": null, "mapDomain": null}"""));
+    }
+
+    private static String resultOf(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("result").asString();
     }
 
     private MvcResult locate(Person person, String id) throws Exception {
