@@ -40,6 +40,7 @@ import {
   watchNavigation,
 } from './api-mock'
 import {
+  addressOf,
   complexBody,
   complexNotInterest,
   DELETE,
@@ -606,7 +607,6 @@ describe('위치 요청의 응답(005/FR-014, 005/US1-9, 005 research R8)', () =
 describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005/US2-9)', () => {
   const locate: Case = { label: '입력한 주소의 위치', target: 'locate', page: `${PAGE}/listings/new` }
   const NEXT = '예시로 12'
-  const addressOf = (call: ApiCall) => (JSON.parse(call.body ?? '') as { address: string }).address
   const located = () => callsTo('locate').map(addressOf)
   const matched = (address: string) => `찾은 주소: 가상시 가상구 ${address}`
 

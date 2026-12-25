@@ -12,6 +12,7 @@ import { LocationMap } from '../../src/pages/LocationMap'
 import { callsOf, holdNext, me, members, mockApi, noContent, press, type Reply, settle } from './api-mock'
 import {
   ADDRESS,
+  addressOf,
   complexBody,
   detailReady,
   EDIT,
@@ -62,8 +63,6 @@ afterEach(() => {
   expect(api.unmatched).toEqual([])
 })
 
-const addressOf = (body: string | undefined) => (JSON.parse(body ?? '') as { address: string }).address
-
 /**
  * 저장된 매물 하나를 갖는 서버 흉내. 저장된 매물의 위치는 요청을 받은 순간의 저장된 주소로, 입력한 주소의 위치는 본문의 주소로 답한다.
  * 등록과 수정은 저장된 매물을 바꾼다. saved를 고치면 다른 구성원이 고친 것이고, 읽은 version이 다르면 수정은 409 LISTING_MODIFIED다.
@@ -75,9 +74,9 @@ function server(locate: (address: string) => Reply = mapFound) {
       Object.assign(saved, JSON.parse(call.body ?? ''))
       return noContent
     }
-    if (call.method === 'POST' && call.path === LOCATE_PATH) return locate(addressOf(call.body))
+    if (call.method === 'POST' && call.path === LOCATE_PATH) return locate(addressOf(call))
     if (call.method === 'POST' && call.path === CREATE_PATH) {
-      saved.address = addressOf(call.body)
+      saved.address = addressOf(call)
       return { status: 201, body: { ...saved } }
     }
     if (call.method === 'PUT' && call.path === LISTING_PATH) {
@@ -266,7 +265,7 @@ const NEXT_LINE = `찾은 주소: 가상시 가상구 ${NEXT}`
 const WIDE = '\u{20BB7}'
 
 /** 입력한 주소의 위치 요청이 보낸 주소(보낸 순서) */
-const located = () => callsOf(api, 'POST', LOCATE_PATH).map((call) => addressOf(call.body))
+const located = () => callsOf(api, 'POST', LOCATE_PATH).map(addressOf)
 const blurAddress = () => fireEvent.blur(field('주소'))
 
 /** 주소 말고 비어 있는 필수 값을 채운다. */
@@ -280,7 +279,7 @@ function fillRequired() {
 async function expectSaved(method: string, path: string, address: string) {
   await detailReady()
   expect(window.location.pathname).toBe(LISTING_PAGE)
-  expect(callsOf(api, method, path).map((call) => addressOf(call.body))).toEqual([address])
+  expect(callsOf(api, method, path).map(addressOf)).toEqual([address])
 }
 
 /** 붙잡은 새 주소의 응답을 기다리는 동안 두 칸이 비고, 풀면 새 주소의 지도가 보인다. */

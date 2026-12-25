@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect } from 'vitest'
 import { App } from '../../src/App'
-import { type Reply, settle } from './api-mock'
+import { type ApiCall, type Reply, settle } from './api-mock'
 
 export const ADDRESS = '예시동 123-4'
 export const PRICE_LINE = '92,000 (네이버 부동산, 2026-12-01)'
@@ -74,6 +74,8 @@ export const mapResult = (result: 'NOT_FOUND' | 'LIMIT_EXCEEDED' | 'UNAVAILABLE'
   status: 200,
   body: { result, lat: null, lng: null, matchedAddress: null, mapKey: null, mapDomain: null },
 })
+/** 요청 본문의 주소 */
+export const addressOf = (call: ApiCall) => (JSON.parse(call.body ?? '') as { address: string }).address
 /** 지도 자리의 그림 칸과 글 칸 */
 export const mapCells = () => Array.from(document.querySelector('.map')?.children ?? [])
 
