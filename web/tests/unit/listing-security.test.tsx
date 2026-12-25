@@ -17,9 +17,18 @@
  * 005 B6(매물 상세 몫, 005 FR-014, research R8): 위치 요청(`GET .../location`)의 401과 403은 4번과 같고, 404와 409는 화면을 옮기지 않고
  * 지도 자리에 안내만 보인다.
  * 005 B6(등록 화면 몫): 입력한 주소의 위치 요청(`POST .../listings/location`)은 앞 주소의 늦은 응답을 버리고, 401과 403은 4번과 같다.
+ * 007 B8(목록과 작성 몫, 007 FR-007, FR-022, research R11): 매물 상세의 기록 목록(`GET .../visit-logs`)과 작성 화면(`.../visit-logs/new`)의
+ * 매물 조회와 저장(`POST .../visit-logs`)은 1, 2, 4, 5번과 같다(저장에는 2번의 409가 없다). 체크리스트 조회(`GET /api/v1/household/checklist-items`)는
+ * 4번과 같다. 입력한 메모는 브라우저 저장소와 주소, 방문 기록의 state에 남지 않는다.
+ * 007 B8(수정과 삭제 몫, 007 FR-012, US2-8, US2-9, research R10, R11): 수정 화면(`.../visit-logs/{번호}/edit`)의 매물 조회와 기록 목록은 1, 2, 4, 5번과 같다.
+ * 수정(`PUT /api/v1/household/visit-logs/{번호}`)과 삭제(같은 경로의 DELETE)는 2, 4, 5번과 같고, 404면 "이미 삭제된 임장 기록입니다."를 보이고
+ * 2초 뒤 매물 상세로 replace 한다. 목록에 그 번호가 없어도 같다. 그 번호가 내 기록이 아니면 입력란 없이 바로 매물 상세로 replace 한다.
+ * 007 B8(체크리스트 몫, 007 FR-022, research R11): 체크리스트 편집의 "완료"(`PUT /api/v1/household/checklist-items`)와 409 뒤의 "다시 불러오기"(같은 경로의 GET)는
+ * 4, 5번과 같다. 편집 화면은 작성 화면과 같은 주소의 방문 기록 한 칸이라, 첫 화면으로 떠나려면 두 칸 뒤로 간다.
  */
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../../src/App'
 import {
   type ApiCall,
   bodyText,
@@ -43,14 +52,22 @@ import {
 } from './api-mock'
 import {
   addressOf,
+  CHECKLIST_PATH,
+  checklistBody,
+  checklistModified,
   complexBody,
   complexNotInterest,
+  controls,
   DELETE,
   DELETE_WARNING,
   DELETED,
   detailReady,
+  DONE,
   EDIT,
+  EDIT_LOG_PAGE,
+  EDIT_LOG_TITLE,
   EDIT_PAGE,
+  editLogCard,
   editReady,
   field,
   fill,
@@ -61,6 +78,13 @@ import {
   listingBody,
   LOCATE_PATH,
   LOCATION_PATH,
+  LOG_DELETED,
+  LOG_ID,
+  LOG_PATH,
+  logCards,
+  logDialogButton,
+  logFormReady,
+  LOGS_PATH,
   MAP_ALT,
   MAP_FAILED,
   MAP_NOT_FOUND,
@@ -69,8 +93,11 @@ import {
   mapResult,
   MODIFIED,
   NAME,
+  NEW_LOG_PAGE,
   notFound,
   openAt,
+  openEditor,
+  openLogDialog,
   openPriceSheet,
   PAGE,
   PRICE_LINE,
@@ -79,10 +106,13 @@ import {
   RETRY,
   SAVE,
   SAVE_FAILED,
+  SAVE_LOG,
   STATUS_PATH,
   statusSelect,
   submitPrice,
+  visitLogOf,
   wait,
+  WRITE_LOG,
 } from './listing-page'
 
 const LOGIN = 'Google 계정으로 로그인'
@@ -131,7 +161,21 @@ const listingModified: Reply = {
 }
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
-type Target = 'read' | 'update' | 'status' | 'delete' | 'addPrice' | 'location' | 'create' | 'locate'
+type Target =
+  | 'read'
+  | 'update'
+  | 'status'
+  | 'delete'
+  | 'addPrice'
+  | 'location'
+  | 'create'
+  | 'locate'
+  | 'logs'
+  | 'checklist'
+  | 'saveChecklist'
+  | 'saveLog'
+  | 'saveEdit'
+  | 'deleteLog'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
@@ -141,6 +185,12 @@ const REQUESTS: Record<Target, [string, string]> = {
   location: ['GET', LOCATION_PATH],
   create: ['POST', '/api/v1/household/listings'],
   locate: ['POST', LOCATE_PATH],
+  logs: ['GET', LOGS_PATH],
+  checklist: ['GET', CHECKLIST_PATH],
+  saveChecklist: ['PUT', CHECKLIST_PATH],
+  saveLog: ['POST', LOGS_PATH],
+  saveEdit: ['PUT', LOG_PATH],
+  deleteLog: ['DELETE', LOG_PATH],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -171,9 +221,9 @@ type State = { session: boolean; household: Reply; interest: boolean }
 
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
- * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204,
- * 호가 추가가 201이다.
- * 두 위치 요청은 mockApi의 기본 응답이다.
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제(기록의 수정과 삭제 포함)가 204,
+ * 호가 추가와 기록 작성이 201, 체크리스트 조회가 항목 넷, 체크리스트 저장이 같은 항목과 새 version이다.
+ * 두 위치 요청은 mockApi의 기본 응답이다. 기록 목록도 route가 없으면 가구가 없어도 mockApi의 기본 응답(빈 목록)이다.
  */
 function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outcome>> = {}) {
   const state: State = { session: true, household: members, interest: true }
@@ -185,14 +235,18 @@ function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outc
     if (!state.session) return unauthenticated
     if (is(call, 'GET', '/api/v1/me')) return me
     if (is(call, 'GET', HOUSEHOLD_PATH)) return state.household
-    if (state.household === noHousehold) return noHousehold
     const target = (Object.keys(REQUESTS) as Target[]).find((t) => is(call, ...REQUESTS[t]))
+    if (target === 'logs' && !routes.logs) return undefined
+    if (state.household === noHousehold) return noHousehold
     const route = target && routes[target]
     const routed = route ? route(state, call) : undefined
     if (routed !== undefined) return routed
     if (target === 'read') return listingOf(ID)
     if (target === 'create') return { ...listingOf(ID), status: 201 }
     if (target === 'addPrice') return priceAdded
+    if (target === 'checklist') return { status: 200, body: checklistBody }
+    if (target === 'saveChecklist') return { status: 200, body: { ...checklistBody, version: 'v2' } }
+    if (target === 'saveLog') return { status: 201, body: { visitLogId: 901 } }
     if (target && target !== 'location' && target !== 'locate') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
@@ -209,7 +263,8 @@ function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outc
   return { state, handler }
 }
 
-type Case = { label: string; target: Target; page: string }
+/** editor는 작성 화면에서 연 체크리스트 편집 화면의 요청이다. target이 checklist면 완료의 409 뒤 "다시 불러오기"다. */
+type Case = { label: string; target: Target; page: string; editor?: true }
 const cases: Case[] = [
   { label: '매물 상세의 매물 조회', target: 'read', page: LISTING_PAGE },
   { label: '매물 수정의 매물 조회', target: 'read', page: EDIT_PAGE },
@@ -221,7 +276,8 @@ const cases: Case[] = [
 const readCases = cases.filter((c) => c.target === 'read')
 
 /** 대상 요청이 나가 붙잡힐 때까지 진행한다. */
-async function reach({ target, page }: Case) {
+async function reach({ target, page, editor }: Case) {
+  if (editor) return reachEditor(target)
   const hold = holdTarget(target)
   openAt(page)
   if (target === 'status') {
@@ -240,10 +296,42 @@ async function reach({ target, page }: Case) {
     fill('호가(만원)', '95000')
     fill('호가 출처', '호갱노노')
     submitPrice()
+  } else if (target === 'saveLog') {
+    await logFormReady()
+    press(SAVE_LOG)
+  } else if (target === 'saveEdit') {
+    await logFormReady(EDIT_LOG_TITLE)
+    press(SAVE_LOG)
+  } else if (target === 'deleteLog') {
+    await logFormReady(EDIT_LOG_TITLE)
+    await openLogDialog()
+    fireEvent.click(logDialogButton('삭제'))
   }
   await waitFor(() => expect(hold.held).toBe(true))
   expect(callsTo(target)).toHaveLength(1)
   return hold
+}
+
+/** 편집 화면에서 "완료"를, target이 checklist면 이어서 "다시 불러오기"를 눌러 그 요청이 붙잡힐 때까지 진행한다. */
+async function reachEditor(target: Target) {
+  openAt(NEW_LOG_PAGE)
+  await logFormReady()
+  await openEditor()
+  if (target === 'checklist') {
+    press(DONE)
+    await screen.findByText(MODIFIED)
+  }
+  const sent = callsTo(target).length
+  const hold = holdTarget(target)
+  press(target === 'checklist' ? RELOAD : DONE)
+  await waitFor(() => expect(hold.held).toBe(true))
+  expect(callsTo(target)).toHaveLength(sent + 1)
+  return hold
+}
+
+/** 첫 화면으로 떠난다. 편집 화면에서는 작성 화면을 지나 두 칸 뒤다. */
+async function leave({ editor }: Case) {
+  await leaveToHome(editor ? 2 : 1)
 }
 
 /** 뒤로 가기가 첫 화면이다. 매물 화면이 기록에 남지 않았다(replace 이동). */
@@ -751,4 +839,415 @@ describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005
     expect(bodyText()).not.toContain(MAP_NOT_FOUND)
     expect(api.calls.slice(at)).toEqual([])
   })
+})
+
+describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-007, 007/FR-012, 007/FR-022, 007/US1-13, 007/US2-8, 007/US2-9, 007 research R11)', () => {
+  const logs: Case = { label: '기록 목록', target: 'logs', page: LISTING_PAGE }
+  const read: Case = { label: '작성 화면의 매물 조회', target: 'read', page: NEW_LOG_PAGE }
+  const checklist: Case = { label: '체크리스트 조회', target: 'checklist', page: NEW_LOG_PAGE }
+  const save: Case = { label: '기록 저장', target: 'saveLog', page: NEW_LOG_PAGE }
+  const editRead: Case = { label: '수정 화면의 매물 조회', target: 'read', page: EDIT_LOG_PAGE }
+  const editLogs: Case = { label: '수정 화면의 기록 목록', target: 'logs', page: EDIT_LOG_PAGE }
+  const saveEdit: Case = { label: '기록 수정', target: 'saveEdit', page: EDIT_LOG_PAGE }
+  const saveChecklist: Case = { label: '체크리스트 저장', target: 'saveChecklist', page: NEW_LOG_PAGE, editor: true }
+  const reload: Case = { label: '체크리스트 다시 불러오기', target: 'checklist', page: NEW_LOG_PAGE, editor: true }
+  const deleteLog: Case = { label: '기록 삭제', target: 'deleteLog', page: EDIT_LOG_PAGE }
+
+  const logsReply = (...visitLogs: object[]): Reply => ({ status: 200, body: { visitLogs } })
+  /** 대상 요청만 route로 답하는 서버. 수정 화면이면 기록 목록이 내 기록 하나다. 다시 불러오기면 완료가 409이고 처음 조회는 기본 응답이다. */
+  const serverFor = (c: Case, route: (s: State) => Outcome) =>
+    server({
+      ...(c.page === EDIT_LOG_PAGE ? { logs: () => logsReply(visitLogOf()) } : {}),
+      ...(c === reload ? { saveChecklist: () => checklistModified } : {}),
+      [c.target]: c === reload ? (s: State) => (callsTo('checklist').length > 1 ? route(s) : undefined) : route,
+    })
+
+  async function expectLoginAfter401(c: Case) {
+    api = mockApi(serverFor(c, () => unauthenticated).handler)
+    const hold = await reach(c)
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  }
+
+  async function expectLoginAfterLate401(c: Case) {
+    api = mockApi(serverFor(c, () => unauthenticated).handler)
+    const hold = await reach(c)
+    await leave(c)
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  }
+
+  async function expectRereadAfter403(c: Case) {
+    const { state, handler } = serverFor(c, () => noHousehold)
+    api = mockApi(handler)
+    const hold = await reach(c)
+    await settle()
+    const reads = householdReads(api).length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+    // 화면이 열린 뒤 다른 탭에서 가구가 삭제되었다
+    state.household = noHousehold
+    act(() => hold.release())
+
+    // 가구 없음 화면은 403이 아니라 다시 읽은 목록이 정한다
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads(api)).toHaveLength(reads + 1)
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+
+    act(() => reread.release())
+    await screen.findByText(NO_HOUSEHOLD)
+    expectNoListing()
+  }
+
+  async function expectLoginKeptAfterLogout(c: Case, reply: Reply) {
+    api = mockApi(serverFor(c, () => reply).handler)
+    const hold = await reach(c)
+    await leave(c)
+    press(LOGOUT)
+    await screen.findByRole('link', { name: LOGIN })
+    await settle()
+    const reads = householdReads(api).length
+
+    act(() => hold.release())
+    await expectOnlyLoginScreen()
+    expect(householdReads(api)).toHaveLength(reads)
+  }
+
+  /** 문구가 1초 안에는 그대로이고 2초 뒤 단지 상세로 replace 한다. */
+  async function expectGoneAfter404(c: Case) {
+    api = mockApi(serverFor(c, () => notFound).handler)
+    const hold = await reach(c)
+    act(() => hold.release())
+    await screen.findByText(DELETED)
+    expectNoListing()
+    expectNoOtherMessages()
+
+    await wait(1000)
+    expect(window.location.pathname).toBe(c.page)
+    screen.getByText(DELETED)
+
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 2000 })
+    await screen.findByRole('heading', { name: TRADES })
+    expect(callsTo(c.target)).toHaveLength(1)
+    await expectBackIsHome()
+  }
+
+  /** 문구 없이 바로 단지 상세로 replace 한다. */
+  async function expectComplexAfter409(c: Case) {
+    api = mockApi(
+      serverFor(c, (s) => {
+        s.interest = false
+        return complexNotInterest
+      }).handler,
+    )
+    const hold = await reach(c)
+    act(() => hold.release())
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE), { timeout: 1000 })
+    await screen.findByRole('button', { name: '임장 후보로 추가' })
+    await settle()
+    expect(bodyText()).not.toContain(DELETED)
+    expectNoOtherMessages()
+    await expectBackIsHome()
+  }
+
+  it('007/FR-022 007/US1-13: 기록 목록의 401이면 로그인 화면이다', () => expectLoginAfter401(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 401이면 로그인 화면이다', () => expectLoginAfter401(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 401이면 로그인 화면이다', () => expectLoginAfter401(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 401이면 로그인 화면이다', () => expectLoginAfter401(save))
+
+  it('007/FR-022 007/US1-13: 기록 목록의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(save))
+
+  it('007/FR-022 007/US1-13: 기록 목록의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(logs))
+  it('007/FR-022 007/US1-13: 작성 화면의 매물 조회의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(read))
+  it('007/FR-022 007/US1-13: 체크리스트 조회의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(checklist))
+  it('007/FR-022 007/US1-13: 기록 저장의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(save))
+
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 목록의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(logs, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 작성 화면의 매물 조회의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(read, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 조회의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(checklist, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 저장의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(save, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 저장의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(save, unauthenticated))
+
+  it('007/FR-008: 기록 목록의 404면 매물 상세 전체가 삭제 안내로 바뀌고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(logs), 10_000)
+  it('007/FR-002: 작성 화면의 매물 조회의 404면 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(read), 10_000)
+  it('007/FR-007: 기록 저장의 404면 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(save), 10_000)
+
+  it('007/FR-008: 기록 목록의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(logs))
+  it('007/FR-002: 작성 화면의 매물 조회의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(read))
+
+  /**
+   * 매물 상세에서 연 화면(openForm)이 send로 보낸 대상 요청을 붙잡은 채 첫 화면으로 돌아가고, 응답이 온 뒤에도 첫 화면 그대로이며 후속 요청이 없다.
+   * 첫 화면 앞에도 기록을 둔다. 성공 뒤 한 칸 뒤로 가면 첫 화면을 벗어난다.
+   */
+  async function expectHomeKept(target: Target, openForm: () => Promise<void>, send: () => Promise<void>, late = settle) {
+    const hold = holdTarget(target)
+    window.history.replaceState(null, '', PAGE)
+    window.history.pushState(null, '', '/')
+    window.history.pushState(null, '', LISTING_PAGE)
+    render(<App />)
+    await detailReady()
+    await openForm()
+    await send()
+    await waitFor(() => expect(hold.held).toBe(true))
+
+    await leaveToHome(2)
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await late()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    for (const text of [DELETED, LOG_DELETED]) expect(bodyText()).not.toContain(text)
+    expectNoOtherMessages()
+    expect(api.calls.slice(at).filter(isListingOrComplex)).toEqual([])
+  }
+
+  /** 수정 화면이 보낸 저장이나 삭제의 응답이 첫 화면으로 돌아간 뒤 온다. 404면 2초 이동까지 기다린다. */
+  async function expectHomeKeptAfterChange(c: Case, reply: Reply) {
+    api = mockApi(serverFor(c, () => reply).handler)
+    await expectHomeKept(
+      c.target,
+      () => editLogCard(),
+      async () => {
+        if (c.target === 'saveEdit') {
+          press(SAVE_LOG)
+        } else {
+          await openLogDialog()
+          fireEvent.click(logDialogButton('삭제'))
+        }
+      },
+      reply === notFound ? () => wait(2500) : settle,
+    )
+  }
+
+  it('007/FR-007: 첫 화면으로 돌아간 뒤 온 기록 저장의 201은 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', async () => {
+    api = mockApi(server().handler)
+    await expectHomeKept(
+      'saveLog',
+      async () => {
+        press(WRITE_LOG)
+        await logFormReady()
+      },
+      async () => {
+        press(SAVE_LOG)
+      },
+    )
+  })
+
+  it('007/FR-008: 첫 화면으로 돌아간 뒤 온 기록 목록은 첫 화면을 바꾸지 않는다', async () => {
+    api = mockApi(server({ logs: () => ({ status: 200, body: { visitLogs: [visitLogOf()] } }) }).handler)
+    const hold = await reach(logs)
+    await leaveToHome()
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(logCards()).toEqual([])
+    expect(api.calls.slice(at)).toEqual([])
+  })
+
+  it('007/FR-007: 입력한 메모는 저장을 기다리는 동안 localStorage, sessionStorage, 주소, 방문 기록의 state에 없다', async () => {
+    // 주소에서 다른 글자로 바뀌지 않는 메모
+    const memo = 'fake-memo-1234'
+    api = mockApi(server().handler)
+    const hold = holdTarget('saveLog')
+    openAt(NEW_LOG_PAGE)
+    await logFormReady()
+    fill('메모', memo)
+    press(SAVE_LOG)
+    await waitFor(() => expect(hold.held).toBe(true))
+    expect(field('메모').value).toBe(memo)
+    expect(callsTo('saveLog')[0].body).toContain(memo)
+
+    const kept = [{ ...localStorage }, { ...sessionStorage }, window.location.href, window.history.state as unknown]
+    expect(JSON.stringify(kept)).not.toContain(memo)
+    act(() => hold.release())
+    await settle()
+  })
+
+  it('007/FR-002: 첫 화면으로 돌아간 뒤 온 작성 화면의 다른 단지의 매물은 첫 화면과 주소를 바꾸지 않는다', async () => {
+    api = mockApi(server({ read: () => listingOf(OTHER_ID) }).handler)
+    const hold = await reach(read)
+    await leaveToHome()
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(api.calls.slice(at)).toEqual([])
+  })
+
+  it('007/FR-022: 수정 화면의 매물 조회의 401이면 로그인 화면이다', () => expectLoginAfter401(editRead))
+  it('007/FR-022: 수정 화면의 기록 목록의 401이면 로그인 화면이다', () => expectLoginAfter401(editLogs))
+  it('007/FR-022: 기록 수정의 401이면 로그인 화면이다', () => expectLoginAfter401(saveEdit))
+  it('007/FR-022: 기록 삭제의 401이면 로그인 화면이다', () => expectLoginAfter401(deleteLog))
+
+  it('007/FR-022: 수정 화면의 매물 조회의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(editRead))
+  it('007/FR-022: 수정 화면의 기록 목록의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(editLogs))
+  it('007/FR-022: 기록 수정의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(saveEdit))
+  it('007/FR-022: 기록 삭제의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(deleteLog))
+
+  it('007/FR-022: 수정 화면의 매물 조회의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(editRead))
+  it('007/FR-022: 수정 화면의 기록 목록의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(editLogs))
+  it('007/FR-022: 기록 수정의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(saveEdit))
+  it('007/FR-022: 기록 삭제의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(deleteLog))
+
+  it('007/FR-022: 로그아웃 뒤 늦게 온 수정 화면의 매물 조회의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(editRead, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 수정 화면의 기록 목록의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(editLogs, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 수정의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(saveEdit, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 삭제의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deleteLog, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 수정의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(saveEdit, unauthenticated))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 기록 삭제의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deleteLog, unauthenticated))
+
+  it('007/FR-009: 수정 화면의 매물 조회의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editRead), 10_000)
+  it('007/FR-009: 수정 화면의 기록 목록의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editLogs), 10_000)
+
+  it('007/FR-018 007/US2-9: 수정 화면의 매물 조회의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(editRead))
+  it('007/FR-018 007/US2-9: 수정 화면의 기록 목록의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(editLogs))
+  it('007/FR-018 007/US2-9: 기록 수정의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(saveEdit))
+  it('007/FR-018 007/US2-9: 기록 삭제의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(deleteLog))
+
+  /** 기록 삭제 안내만 보인다. 입력란, 확인 창, 매물 삭제 안내가 없다. */
+  async function expectLogDeleted(c: Case, reply: Reply) {
+    api = mockApi(serverFor(c, () => reply).handler)
+    const hold = await reach(c)
+    act(() => hold.release())
+    await screen.findByText(LOG_DELETED)
+    expect(controls()).toEqual([])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bodyText()).not.toContain(DELETED)
+    expectNoOtherMessages()
+  }
+
+  /** 문구가 1초 안에는 그대로이고 2초 뒤 매물 상세로 replace 한다. 매물은 삭제되지 않았으므로 매물 내용이 보인다. */
+  async function expectDetailAfterLogDeleted(c: Case, reply: Reply) {
+    await expectLogDeleted(c, reply)
+    await wait(1000)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+    screen.getByText(LOG_DELETED)
+
+    await waitFor(() => expect(window.location.pathname).toBe(LISTING_PAGE), { timeout: 2000 })
+    await detailReady()
+    for (const text of [DELETED, LOG_DELETED]) expect(bodyText()).not.toContain(text)
+    await expectBackIsHome()
+  }
+
+  async function expectHomeKeptAfterLogDeleted(c: Case) {
+    await expectLogDeleted(c, notFound)
+    await leaveToHome()
+    await wait(2500)
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(bodyText()).not.toContain(LOG_DELETED)
+  }
+
+  it('007/FR-012 007/US2-8: 기록 수정의 404면 기록 삭제 안내를 보이고 2초 뒤 매물 상세로 replace 한다', () => expectDetailAfterLogDeleted(saveEdit, notFound), 10_000)
+  it('007/FR-012 007/US2-8: 기록 삭제의 404면 확인 창이 닫히고 기록 삭제 안내를 보이며 2초 뒤 매물 상세로 replace 한다', () => expectDetailAfterLogDeleted(deleteLog, notFound), 10_000)
+  it('007/FR-012 007/US2-8: 기록 목록에 없는 번호의 수정 주소를 열면 기록 삭제 안내를 보이고 2초 뒤 매물 상세로 replace 한다', () => expectDetailAfterLogDeleted(editLogs, logsReply(visitLogOf({ visitLogId: 902 }))), 10_000)
+
+  it('007/FR-012 007/US2-8: 기록 수정의 404 뒤 2초 안에 화면을 떠나면 매물 상세로 옮기지 않는다', () => expectHomeKeptAfterLogDeleted(saveEdit), 10_000)
+  it('007/FR-012 007/US2-8: 기록 삭제의 404 뒤 2초 안에 화면을 떠나면 매물 상세로 옮기지 않는다', () => expectHomeKeptAfterLogDeleted(deleteLog), 10_000)
+
+  const othersLogs = logsReply(visitLogOf({ visitLogId: 902 }), visitLogOf({ mine: false, authorDisplayName: '아빠' }))
+
+  it('007/FR-009 007/FR-011: 남의 기록 번호의 수정 주소를 열면 입력란 없이 바로 매물 상세로 replace 하고, 같은 목록의 내 기록 번호는 입력란이 보인다', async () => {
+    api = mockApi(server({ logs: () => othersLogs }).handler)
+    openAt(EDIT_LOG_PAGE.replace(`${LOG_ID}`, '902'))
+    await logFormReady(EDIT_LOG_TITLE)
+    cleanup()
+
+    const hold = holdTarget('logs')
+    openAt(EDIT_LOG_PAGE)
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    expect(controls()).toEqual([])
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+
+    act(() => hold.release())
+    // 삭제된 기록의 2초 대기 없이 바로 옮긴다. 옮기기 전까지 입력란이 한 번도 보이지 않는다
+    let shown = false
+    await waitFor(
+      () => {
+        shown ||= screen.queryByLabelText('방문일') !== null
+        expect(window.location.pathname).toBe(LISTING_PAGE)
+      },
+      { timeout: 1000 },
+    )
+    await detailReady()
+    expect(shown).toBe(false)
+    expect(screen.queryByLabelText('방문일')).toBeNull()
+    expect(bodyText()).not.toContain(LOG_DELETED)
+    await expectBackIsHome()
+  })
+
+  it('007/FR-009 007/FR-011: 첫 화면으로 돌아간 뒤 온 수정 화면의 기록 목록에서 그 번호가 남의 기록이어도 첫 화면 그대로다', async () => {
+    api = mockApi(server({ logs: () => othersLogs }).handler)
+    const hold = await reach(editLogs)
+    await leaveToHome()
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(api.calls.slice(at)).toEqual([])
+  })
+
+  it('007/FR-009: 첫 화면으로 돌아간 뒤 온 기록 수정의 204는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(saveEdit, noContent))
+  it('007/FR-012: 첫 화면으로 돌아간 뒤 온 기록 수정의 404는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(saveEdit, notFound), 10_000)
+  it('007/FR-018: 첫 화면으로 돌아간 뒤 온 기록 수정의 409는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(saveEdit, complexNotInterest))
+  it('007/FR-009: 첫 화면으로 돌아간 뒤 온 기록 수정의 500은 문구를 보이지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(saveEdit, serverError))
+  it('007/FR-010: 첫 화면으로 돌아간 뒤 온 기록 삭제의 204는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deleteLog, noContent))
+  it('007/FR-012: 첫 화면으로 돌아간 뒤 온 기록 삭제의 404는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deleteLog, notFound), 10_000)
+  it('007/FR-018: 첫 화면으로 돌아간 뒤 온 기록 삭제의 409는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deleteLog, complexNotInterest))
+  it('007/FR-010: 첫 화면으로 돌아간 뒤 온 기록 삭제의 500은 문구를 보이지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deleteLog, serverError))
+
+  it('007/FR-022: 체크리스트 저장의 401이면 로그인 화면이다', () => expectLoginAfter401(saveChecklist))
+  it('007/FR-022: 체크리스트 다시 불러오기의 401이면 로그인 화면이다', () => expectLoginAfter401(reload))
+
+  it('007/FR-022: 체크리스트 저장의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(saveChecklist))
+  it('007/FR-022: 체크리스트 다시 불러오기의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(reload))
+
+  it('007/FR-022: 체크리스트 저장의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(saveChecklist))
+  it('007/FR-022: 체크리스트 다시 불러오기의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(reload))
+
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 저장의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(saveChecklist, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 다시 불러오기의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(reload, noHousehold))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 저장의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(saveChecklist, unauthenticated))
+  it('007/FR-022: 로그아웃 뒤 늦게 온 체크리스트 다시 불러오기의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(reload, unauthenticated))
+
+  /** 편집 화면이 보낸 요청의 응답이 첫 화면으로 떠난 뒤 와도 첫 화면 그대로이고 후속 요청이 없다. */
+  async function expectHomeKeptAfterEditor(c: Case, reply: Reply) {
+    api = mockApi(serverFor(c, () => reply).handler)
+    // 첫 화면 앞에도 기록을 둔다. 떠난 뒤에도 한 칸 뒤로 가면 첫 화면을 벗어난다
+    window.history.replaceState(null, '', PAGE)
+    window.history.pushState(null, '', '/')
+    const hold = await reach(c)
+    await leave(c)
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expectNoOtherMessages()
+    expect(api.calls.slice(at)).toEqual([])
+  }
+  const newChecklist: Reply = { status: 200, body: { ...checklistBody, version: 'v2' } }
+
+  it('007/FR-013: 첫 화면으로 돌아간 뒤 온 체크리스트 저장의 200은 화면과 방문 기록을 옮기지 않는다', () => expectHomeKeptAfterEditor(saveChecklist, newChecklist))
+  it('007/FR-015: 첫 화면으로 돌아간 뒤 온 체크리스트 저장의 409는 화면과 방문 기록을 옮기지 않고 충돌 안내도 보이지 않는다', () => expectHomeKeptAfterEditor(saveChecklist, checklistModified))
+  it('007/FR-013: 첫 화면으로 돌아간 뒤 온 체크리스트 저장의 500은 화면과 방문 기록을 옮기지 않고 문구도 보이지 않는다', () => expectHomeKeptAfterEditor(saveChecklist, serverError))
+  it('007/FR-015: 첫 화면으로 돌아간 뒤 온 체크리스트 다시 불러오기의 200은 화면과 방문 기록을 옮기지 않는다', () => expectHomeKeptAfterEditor(reload, newChecklist))
+  it('007/FR-015: 첫 화면으로 돌아간 뒤 온 체크리스트 다시 불러오기의 500은 화면과 방문 기록을 옮기지 않고 문구도 보이지 않는다', () => expectHomeKeptAfterEditor(reload, serverError))
 })

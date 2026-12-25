@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import estate.common.web.ProblemCode;
 import estate.common.web.ProblemException;
 import estate.complex.ComplexQueries;
+import estate.household.application.Memberships;
 import estate.household.domain.HouseholdLocks;
 import estate.listing.domain.AskingPrice;
 import estate.listing.domain.AskingPriceRepository;
@@ -49,6 +50,7 @@ public class ListingService {
     }
 
     private final HouseholdLocks locks;
+    private final Memberships memberships;
     private final ComplexQueries complexes;
     private final InterestComplexService interests;
     private final ListingBodies bodies;
@@ -59,10 +61,12 @@ public class ListingService {
     private final EntityManager entities;
     private final JdbcClient jdbc;
 
-    ListingService(HouseholdLocks locks, ComplexQueries complexes, InterestComplexService interests,
-            ListingBodies bodies, ListingColumns columns, ListingRepository listings, AskingPriceRepository prices,
-            InterestComplexRepository interestRows, EntityManager entities, JdbcClient jdbc) {
+    ListingService(HouseholdLocks locks, Memberships memberships, ComplexQueries complexes,
+            InterestComplexService interests, ListingBodies bodies, ListingColumns columns, ListingRepository listings,
+            AskingPriceRepository prices, InterestComplexRepository interestRows, EntityManager entities,
+            JdbcClient jdbc) {
         this.locks = locks;
+        this.memberships = memberships;
         this.complexes = complexes;
         this.interests = interests;
         this.bodies = bodies;
@@ -146,17 +150,39 @@ public class ListingService {
                 request.checkedOn())));
     }
 
-    /** 호가와 매물만 삭제하고 관심 단지는 남긴다(research R7). */
+    /**
+     * 가구 행 잠금, 구성원 확인, 매물 행 잠금, 관심 단지, 남의 기록 순서다(007 research R9). 체크 결과, 기록, 호가, 매물을 삭제하고 관심
+     * 단지는 남긴다.
+     */
     @Transactional
-    public void delete(long householdId, long listingId) {
+    public void delete(long householdId, long userId, long listingId) {
+        shareHousehold(householdId, userId);
         requireInterest(householdId, lock(householdId, listingId));
-        // 007이 다른 구성원의 임장 기록 거절과 기록 삭제를, 010이 방문 알림 발송 기록 삭제를 넣는 자리
+        // 작성자가 비워진 기록도 남의 기록이다. `<>`는 null인 행을 고르지 못한다
+        boolean others = jdbc.sql("select exists (select 1 from visit_log"
+                        + " where listing_id = :id and author_id is distinct from :userId)")
+                .param("id", listingId).param("userId", userId).query(Boolean.class).single();
+        if (others) {
+            throw new ProblemException(ProblemCode.LISTING_HAS_OTHERS_VISIT_LOG);
+        }
+        // 010이 방문 알림 발송 기록 삭제를 넣는 자리
+        // 008이 사진 행을, 커밋 뒤에는 그 파일을 삭제할 자리
+        jdbc.sql("delete from visit_log_check where visit_log_id in (select id from visit_log where listing_id = :id)")
+                .param("id", listingId).update();
+        jdbc.sql("delete from visit_log where listing_id = :id").param("id", listingId).update();
         jdbc.sql("delete from asking_price where listing_id = :id").param("id", listingId).update();
         jdbc.sql("delete from listing where id = :id").param("id", listingId).update();
     }
 
+    // 권한 확인기가 읽은 뒤 가구가 삭제되었거나 구성원이 아니게 되었으면 403 NO_HOUSEHOLD
+    void shareHousehold(long householdId, long userId) {
+        if (!locks.share(householdId) || !memberships.isMember(householdId, userId)) {
+            throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
+        }
+    }
+
     /** 매물 행을 잠그고 단지 번호를 돌려준다. 다른 가구의 매물과 없는 매물은 같은 404다. 가구 행은 잠그지 않는다. */
-    private long lock(long householdId, long listingId) {
+    long lock(long householdId, long listingId) {
         return jdbc.sql("select complex_id from listing where id = :id and household_id = :householdId for update")
                 .param("id", listingId)
                 .param("householdId", householdId)
@@ -165,7 +191,7 @@ public class ListingService {
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
     }
 
-    private void requireInterest(long householdId, long complexId) {
+    void requireInterest(long householdId, long complexId) {
         if (!interestRows.existsById(new InterestComplex.Key(householdId, complexId))) {
             throw new ProblemException(ProblemCode.COMPLEX_NOT_INTEREST);
         }

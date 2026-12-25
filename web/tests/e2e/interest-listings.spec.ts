@@ -1,13 +1,15 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import {
   button,
   createInvite,
   expectMobileLayout,
   field,
   heading,
+  item,
   joinWithLink,
   loginWithFakeGoogle,
   openFamily,
+  registerListing,
   SEED_COMPLEX,
   SEED_TRADE_COUNT,
 } from './support'
@@ -15,20 +17,6 @@ import {
 const EMPTY_LIST = '아직 관심 단지가 없습니다. 단지 추가를 눌러 임장 후보를 고르세요.'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const OWNER = '김집주'
-
-// 관심 단지 목록, 시트, 매물 목록의 항목 버튼은 여러 글자를 이어 담아 앞부분으로 찾는다.
-const item = (page: Page, text: string) => page.getByRole('button', { name: new RegExp(text) })
-
-// 매물 등록 화면을 채워 저장하고 매물 상세까지 간다. 호는 비울 수 있다.
-async function registerListing(page: Page, dong: string, ho = '') {
-  await field(page, '동').fill(dong)
-  await field(page, '호').fill(ho)
-  await field(page, '호가(만원)').fill('92000')
-  await field(page, '호가 출처').selectOption('네이버 부동산')
-  await field(page, '방문 일시').fill('2026-01-10T14:30')
-  await button(page, '매물 등록').click()
-  await expect(button(page, '매물 수정')).toBeVisible()
-}
 
 test('004/US1~US4, 004/FR-028, 004/SC-009 관심 단지 추가부터 가구 삭제까지 두 사람이 한 바퀴(360px)', async ({ browser }) => {
   test.setTimeout(180_000)
@@ -144,7 +132,7 @@ test('004/US1~US4, 004/FR-028, 004/SC-009 관심 단지 추가부터 가구 삭�
     await button(owner, '매물 수정').click()
     await button(owner, '매물 삭제').click()
     const dialog = owner.getByRole('dialog', { name: '매물 삭제' })
-    await expect(dialog.getByText('매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.')).toBeVisible()
+    await expect(dialog.getByText('매물과 호가 기록, 내 임장 기록이 삭제되고 되돌릴 수 없습니다.')).toBeVisible()
     await expectMobileLayout(owner)
     await dialog.getByRole('button', { name: '삭제', exact: true }).click()
     await expect(button(owner, '관심 단지에서 빼기')).toBeVisible()
@@ -154,7 +142,7 @@ test('004/US1~US4, 004/FR-028, 004/SC-009 관심 단지 추가부터 가구 삭�
 
   await test.step('owner: 관심 단지 빼기와 다시 추가, 남은 매물은 그대로(US2)', async () => {
     await button(owner, '관심 단지에서 빼기').click()
-    await expect(owner.getByRole('status')).toHaveText('등록한 매물은 남고, 다시 추가하면 보입니다.')
+    await expect(owner.getByRole('status')).toHaveText('매물과 임장 기록은 남고, 다시 추가하면 보입니다.')
     await expect(owner.getByText('등록한 매물 1건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')).toBeVisible()
     await expect(item(owner, '102동')).toHaveCount(0)
     await expectMobileLayout(owner)

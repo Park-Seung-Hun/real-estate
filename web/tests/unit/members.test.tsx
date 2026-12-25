@@ -45,7 +45,7 @@ const CANCEL = '취소'
 const REAUTH_GUIDE = '구성원을 제거하려면 구글 계정을 한 번 더 확인해야 합니다.'
 const REAUTH_LINK = '구글 계정 확인'
 const RETRY = '잠시 후 다시 시도해 주세요.'
-const LEAVE_GUIDE = '가구를 나가면 이 가구의 기록을 볼 수 없습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'
+const LEAVE_GUIDE = '가구를 나가면 이 가구의 기록을 볼 수 없습니다. 내가 작성한 임장 기록은 작성자 이름 없이 가구에 남습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'
 const MEMBER_PATH = '/api/v1/household/members/2'
 const MEMBERSHIP_PATH = '/api/v1/household/membership'
 

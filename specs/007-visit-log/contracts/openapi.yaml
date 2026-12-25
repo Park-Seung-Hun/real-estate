@@ -1,0 +1,614 @@
+openapi: 3.1.0
+info:
+  title: 007 임장 기록
+  version: 0.1.0
+  description: >
+    임장 기록과 체크리스트의 계약이고, 004의 매물 삭제와 단지 상세에 이 기능이 추가하는 것을 적습니다.
+    형식과 권한 표기는 docs/architecture/api-conventions.md를 따릅니다.
+    상태를 바꾸는 요청(POST, PUT, DELETE)의 Origin 검사(403 ORIGIN_REJECTED)는 001과 같고 로그인 상태 확인(401) 뒤에 합니다.
+    요청은 401, 403 ORIGIN_REJECTED, 멤버십(403 NO_HOUSEHOLD), 권한 키(403 PERMISSION_DENIED), 경로 자원(404 NOT_FOUND),
+    작성자 확인(403 PERMISSION_DENIED, x-owner-only가 true인 동작), 입력 검증(400), 상태 충돌(409) 순서로 확인하고 처음 걸린 것으로 응답합니다.
+    이 기능의 경로는 모두 멤버십이 있어야 합니다. x-permission에 키가 둘이면 둘 다 통과해야 합니다.
+    다른 가구의 매물과 임장 기록은 없는 것과 같은 404 본문입니다. 본문을 404와 작성자 확인 뒤에 해석하므로 그 전에 걸리면 깨진 JSON이어도 400이 아닙니다.
+    날짜는 YYYY-MM-DD, 시각은 Asia/Seoul 오프셋(+09:00)을 붙인 ISO 8601입니다. 글자 수는 앞뒤 공백을 뺀 코드 포인트 수입니다.
+    입력 검증 실패는 스키마에 적은 필드 순서에서 처음 걸린 하나만 errors에 담고, errors의 detail은 고정 문구이며 입력 값을 담지 않습니다.
+    깨진 JSON, 빈 본문, 객체가 아닌 본문, 알 수 없는 필드의 pointer는 "#"입니다. 메모는 오류 응답과 로그에 담지 않습니다.
+    각 경로에 적지 않은 오류(없는 경로 404, 405, 415, 500)는 001과 같이 Problem 형식이지만 code가 없습니다.
+paths:
+  /api/v1/household/checklist-items:
+    get:
+      summary: 체크리스트 조회
+      description: 이 가구의 항목을 순서대로 모두 반환합니다. 항목이 없으면 빈 배열입니다.
+      security:
+        - sessionCookie: []
+      x-permission: household:read
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 체크리스트입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Checklist"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+    put:
+      summary: 체크리스트 저장
+      description: >
+        본문의 목록으로 이 가구의 항목 전체를 바꿉니다. 본문에 없는 항목은 삭제되고, checklistItemId가 없는 항목은 새로 만들고, 순서는 배열 순서입니다.
+        version은 항목의 번호, 이름, 순서로 계산합니다. 편집 화면이 보여 준 목록(본문의 version)과 지금 저장된 목록이 다르면 409 CHECKLIST_MODIFIED이고 아무것도 바꾸지 않습니다.
+        그 목록을 읽은 뒤 바뀐 것이 409의 대상입니다. 바뀌었다가 같은 목록으로 돌아왔으면 저장을 허용하고, 이때 잃는 변경은 없습니다. 삭제했다가 같은 이름으로 다시 추가한 항목은 번호가 달라 다른 목록입니다.
+        권한을 확인한 뒤 요청한 사람이 가구에서 제거되거나 나갔으면 본문이 틀려도 403 NO_HOUSEHOLD이고 아무것도 바꾸지 않습니다. 본문은 그 뒤에 해석합니다(기록 작성과 같음).
+        version이 같은데 현재 항목에 없는 checklistItemId가 있으면 400입니다. 다른 가구의 항목 번호도 없는 번호와 같습니다.
+        이미 저장한 임장 기록의 체크 결과는 바뀌지 않습니다.
+      security:
+        - sessionCookie: []
+      x-permission: checklist_item:write
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveChecklist"
+      responses:
+        "200":
+          description: 저장한 체크리스트와 새 version입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Checklist"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ChecklistModified"
+  /api/v1/household/listings/{listingId}/visit-logs:
+    parameters:
+      - $ref: "#/components/parameters/ListingId"
+    get:
+      summary: 매물의 임장 기록 목록
+      description: >
+        그 매물의 기록을 모두 방문일이 늦은 것부터, 같은 날이면 내 기록부터, 그다음은 번호가 큰 것부터 반환합니다. 페이지를 나누지 않습니다.
+        관심 단지에서 뺀 단지의 매물이면 409입니다.
+      security:
+        - sessionCookie: []
+      x-permission: household:read
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 임장 기록입니다. 없으면 빈 배열입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VisitLogs"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+    post:
+      summary: 임장 기록 작성
+      description: >
+        작성자는 로그인한 사람입니다. 현재 가구의 체크리스트 항목마다 이름, 순서, 체크 여부를 기록에 복사합니다.
+        그 매물의 단지가 관심 단지가 아니면 관심 단지로 만듭니다. 같은 매물에 같은 방문일의 내 기록이 있으면 409 VISIT_LOG_EXISTS입니다.
+        권한을 확인한 뒤 가구가 삭제되었거나 요청한 사람이 가구에서 제거되거나 나갔으면 본문이 틀려도 403 NO_HOUSEHOLD이고 아무것도 저장하지 않습니다.
+        새 자원을 만드는 동작이라 x-owner-only는 false입니다.
+      security:
+        - sessionCookie: []
+      x-permission: visit_log:write
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateVisitLog"
+      responses:
+        "201":
+          description: 만든 기록의 번호입니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [visitLogId]
+                properties:
+                  visitLogId:
+                    type: integer
+                    format: int64
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/VisitLogExists"
+  /api/v1/household/visit-logs/{visitLogId}:
+    parameters:
+      - $ref: "#/components/parameters/VisitLogId"
+    put:
+      summary: 내 임장 기록 수정
+      description: >
+        방문일, 저장된 항목의 체크 여부, 메모, 점수를 본문의 값으로 모두 바꾸고 updatedAt을 현재 시각으로 바꿉니다. 저장된 항목의 이름과 순서는 바뀌지 않습니다.
+        내 가구의 기록이지만 작성자가 아니면(owner이거나 작성자가 비워진 기록이어도) 403 PERMISSION_DENIED입니다.
+        뺀 단지의 매물이면 409 COMPLEX_NOT_INTEREST, 다른 내 기록과 방문일이 겹치면 409 VISIT_LOG_EXISTS이고 이 순서로 확인합니다.
+        권한을 확인한 뒤 가구가 삭제되었거나 제거되거나 나간 경우는 기록 작성과 같습니다.
+      security:
+        - sessionCookie: []
+      x-permission: visit_log:write
+      x-household-scope: true
+      x-owner-only: true
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateVisitLog"
+      responses:
+        "204":
+          description: 수정했습니다.
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 뺀 단지의 매물이거나 같은 방문일의 다른 내 기록이 있습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                complexNotInterest:
+                  $ref: "#/components/examples/ComplexNotInterest"
+                visitLogExists:
+                  $ref: "#/components/examples/VisitLogExists"
+    delete:
+      summary: 내 임장 기록 삭제
+      description: >
+        기록과 체크 결과를 삭제합니다. 매물과 다른 기록은 바꾸지 않습니다. 재인증은 없습니다.
+        작성자 확인은 수정과 같고, 뺀 단지의 매물이면 409입니다. 권한을 확인한 뒤 가구가 삭제되었거나 제거되거나 나간 경우는 기록 작성과 같습니다.
+      security:
+        - sessionCookie: []
+      x-permission: visit_log:write
+      x-household-scope: true
+      x-owner-only: true
+      x-reauth: false
+      responses:
+        "204":
+          description: 삭제했습니다.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+  /api/v1/household/listings/{listingId}:
+    parameters:
+      - $ref: "#/components/parameters/ListingId"
+    delete:
+      summary: 매물 삭제(004, 이 기능이 거절과 연쇄를 추가함)
+      description: >
+        권한을 확인한 뒤 가구가 삭제되었거나 요청한 사람이 가구에서 제거되거나 나갔으면 그 매물에 기록이 있든 없든 403 NO_HOUSEHOLD이고 아무것도 삭제하지 않습니다(기록 작성과 같음).
+        가구 행을 잠그고 이것을 확인한 다음 매물 행을 잠급니다. 다른 가구와 없는 매물은 404, 뺀 단지의 매물이면 409 COMPLEX_NOT_INTEREST,
+        요청한 사람이 작성하지 않은 임장 기록(작성자가 비워진 기록 포함)이 있으면 409 LISTING_HAS_OTHERS_VISIT_LOG이고 아무것도 삭제하지 않습니다.
+        그 밖에는 그 매물의 임장 기록과 체크 결과, 호가, 매물을 삭제하고 관심 단지는 남깁니다. 재인증은 없습니다.
+      security:
+        - sessionCookie: []
+      x-permission: listing:write
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "204":
+          description: 삭제했습니다.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 뺀 단지의 매물이거나 요청한 사람이 작성하지 않은 임장 기록이 있습니다.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                complexNotInterest:
+                  $ref: "#/components/examples/ComplexNotInterest"
+                listingHasOthersVisitLog:
+                  $ref: "#/components/examples/ListingHasOthersVisitLog"
+  /api/v1/complexes/{complexId}:
+    parameters:
+      - $ref: "#/components/parameters/ComplexId"
+    get:
+      summary: 단지 상세(004, 이 기능이 응답 필드를 추가함)
+      description: >
+        004의 응답에 남은 임장 기록 수(remainingVisitLogCount)를 추가합니다. 나머지 필드, 확인 순서, 오류는 004 계약과 같습니다.
+      security:
+        - sessionCookie: []
+      x-permission: [complex:read, household:read]
+      x-household-scope: false
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 단지 상세입니다. 004의 필드는 004 계약의 ComplexDetail이고 여기에는 추가한 필드만 적습니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remainingVisitLogCount]
+                properties:
+                  remainingVisitLogCount:
+                    type: integer
+                    minimum: 0
+                    description: 관심 단지가 아닐 때 이 가구가 그 단지의 매물에 남긴 임장 기록 수입니다. 관심 단지이면 0입니다.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-Http-session
+  parameters:
+    ComplexId:
+      name: complexId
+      in: path
+      required: true
+      description: 단지 번호. 숫자가 아니거나 범위를 넘거나 없는 단지이면 404입니다.
+      schema:
+        type: string
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      description: 매물 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 매물이면 같은 404입니다.
+      schema:
+        type: string
+    VisitLogId:
+      name: visitLogId
+      in: path
+      required: true
+      description: 임장 기록 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 기록이면 같은 404입니다.
+      schema:
+        type: string
+  schemas:
+    Checklist:
+      type: object
+      required: [version, items]
+      properties:
+        version:
+          type: string
+          description: 현재 항목의 내용으로 계산한 값입니다. 화면은 해석하지 않고 저장할 때 그대로 보냅니다.
+          examples: ["6f1c0d6d7f0e4f7b9a5f2b1f0c3a8e4d5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e"]
+        items:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [checklistItemId, label]
+            properties:
+              checklistItemId:
+                type: integer
+                format: int64
+              label:
+                type: string
+                examples: ["채광"]
+    SaveChecklist:
+      type: object
+      additionalProperties: false
+      required: [version, items]
+      properties:
+        version:
+          type: string
+          description: 편집 화면이 보여 준 목록과 함께 받은 version
+        items:
+          type: array
+          maxItems: 30
+          description: 저장할 항목 전체를 순서대로 담습니다. 빈 배열이면 항목을 모두 삭제합니다. 앞뒤 공백을 뺀 이름이 겹치면 뒤의 항목이 400입니다. 이름에 U+0000이나 짝이 없는 서로게이트가 있어도 400입니다. 항목은 앞에서부터 번호, 이름의 길이와 글자, 겹침 순서로 확인합니다.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label]
+            properties:
+              checklistItemId:
+                type: [integer, "null"]
+                format: int64
+                minimum: 1
+                description: 있던 항목의 번호. 없거나 null이면 새 항목입니다. 같은 번호를 두 번 보내면 400입니다.
+              label:
+                type: string
+                minLength: 1
+                maxLength: 20
+    VisitLogs:
+      type: object
+      required: [visitLogs]
+      properties:
+        visitLogs:
+          type: array
+          items:
+            $ref: "#/components/schemas/VisitLog"
+    VisitLog:
+      type: object
+      required: [visitLogId, mine, authorLeft, authorDisplayName, visitedOn, score, memo, checks, createdAt, updatedAt]
+      properties:
+        visitLogId:
+          type: integer
+          format: int64
+        mine:
+          type: boolean
+          description: 로그인한 사람이 작성했으면 true입니다.
+        authorLeft:
+          type: boolean
+          description: 작성자가 가구를 나가 비워졌으면 true이고 authorDisplayName은 null입니다. 화면은 "나간 구성원"으로 보입니다.
+        authorDisplayName:
+          type: [string, "null"]
+          description: 작성자의 현재 표시 이름입니다. 표시 이름이 없는 사람이면 null입니다.
+          examples: ["하나"]
+        visitedOn:
+          type: string
+          format: date
+          examples: ["2026-10-18"]
+        score:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 5
+          examples: [4]
+        memo:
+          type: [string, "null"]
+          examples: ["거실이 밝고 소음이 적음"]
+        checks:
+          type: array
+          description: 저장할 때의 체크리스트 순서입니다. 체크하지 않은 항목도 담습니다.
+          items:
+            type: object
+            required: [label, checked]
+            properties:
+              label:
+                type: string
+                examples: ["주차"]
+              checked:
+                type: boolean
+        createdAt:
+          type: string
+          format: date-time
+          examples: ["2026-10-19T09:30:00+09:00"]
+        updatedAt:
+          type: string
+          format: date-time
+          description: 수정한 적이 없으면 createdAt과 같은 값입니다.
+          examples: ["2026-10-20T21:05:00+09:00"]
+    CreateVisitLog:
+      type: object
+      additionalProperties: false
+      required: [visitedOn, checkedItemIds]
+      properties:
+        visitedOn:
+          $ref: "#/components/schemas/VisitedOn"
+        checkedItemIds:
+          type: array
+          description: 체크한 항목의 번호입니다. 현재 이 가구의 항목이 아닌 번호는 버리고, 같은 번호가 여럿이면 하나로 봅니다.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+        memo:
+          $ref: "#/components/schemas/Memo"
+        score:
+          $ref: "#/components/schemas/Score"
+    UpdateVisitLog:
+      type: object
+      additionalProperties: false
+      required: [visitedOn, checkedLabels]
+      properties:
+        visitedOn:
+          $ref: "#/components/schemas/VisitedOn"
+        checkedLabels:
+          type: array
+          description: 체크한 항목의 이름입니다. 여기에 없는 저장된 항목은 체크되지 않은 것이 됩니다. 이 기록에 저장되지 않은 이름이면 400이고, 같은 이름이 여럿이면 하나로 봅니다.
+          items:
+            type: string
+        memo:
+          $ref: "#/components/schemas/Memo"
+        score:
+          $ref: "#/components/schemas/Score"
+    VisitedOn:
+      type: string
+      format: date
+      description: 방문일. 한국 시간 오늘이나 그 이전입니다. 연도 0000은 400입니다.
+      examples: ["2026-10-18"]
+    Memo:
+      type: [string, "null"]
+      maxLength: 2000
+      description: 없거나 null이거나 공백만 있으면 비웁니다. U+0000이나 짝이 없는 서로게이트가 있으면 400입니다. 줄바꿈은 그대로 저장합니다.
+    Score:
+      type: [integer, "null"]
+      minimum: 1
+      maximum: 5
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                type: string
+              detail:
+                type: string
+  examples:
+    ComplexNotInterest:
+      value:
+        type: https://example.com/problems/complex-not-interest
+        title: 관심 단지가 아닌 단지의 매물입니다
+        status: 409
+        detail: 임장 후보로 다시 추가하면 볼 수 있습니다.
+        code: COMPLEX_NOT_INTEREST
+    VisitLogExists:
+      value:
+        type: https://example.com/problems/visit-log-exists
+        title: 같은 방문일의 내 기록이 있습니다
+        status: 409
+        detail: 그 기록을 수정해 주세요.
+        code: VISIT_LOG_EXISTS
+    ListingHasOthersVisitLog:
+      value:
+        type: https://example.com/problems/listing-has-others-visit-log
+        title: 다른 구성원의 기록이 있는 매물입니다
+        status: 409
+        detail: 다른 구성원의 기록이 있어 지울 수 없습니다
+        code: LISTING_HAS_OTHERS_VISIT_LOG
+    NoHousehold:
+      value:
+        type: https://example.com/problems/no-household
+        title: 가구가 없습니다
+        status: 403
+        detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+        code: NO_HOUSEHOLD
+  responses:
+    Unauthenticated:
+      description: 로그인하지 않았습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/unauthenticated
+            title: 로그인이 필요합니다
+            status: 401
+            detail: 다시 로그인해 주세요.
+            code: UNAUTHENTICATED
+    NoHousehold:
+      description: 가구가 없습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            noHousehold:
+              $ref: "#/components/examples/NoHousehold"
+    Forbidden:
+      description: 가구가 없거나, 요청 출처가 다르거나, 할 수 없는 동작입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            noHousehold:
+              $ref: "#/components/examples/NoHousehold"
+            permissionDenied:
+              value:
+                type: https://example.com/problems/permission-denied
+                title: 할 수 없는 동작입니다
+                status: 403
+                detail: 이 가구에서 할 수 없는 동작입니다.
+                code: PERMISSION_DENIED
+            originRejected:
+              value:
+                type: https://example.com/problems/origin-rejected
+                title: 허용하지 않은 요청입니다
+                status: 403
+                detail: 서비스 화면에서 다시 시도해 주세요.
+                code: ORIGIN_REJECTED
+    NotFound:
+      description: 없거나 다른 가구의 것입니다. 두 경우의 본문이 같습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/not-found
+            title: 찾을 수 없습니다
+            status: 404
+            detail: 주소를 확인해 주세요.
+            code: NOT_FOUND
+    ValidationFailed:
+      description: 입력값이 올바르지 않습니다. 필드별 문구는 research R4의 표입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/validation-failed
+            title: 입력값이 올바르지 않습니다
+            status: 400
+            detail: 입력값 하나를 확인해 주세요.
+            code: VALIDATION_FAILED
+            errors:
+              - pointer: "#/visitedOn"
+                detail: 방문일은 오늘이나 그 이전 날짜로 입력해 주세요.
+    ComplexNotInterest:
+      description: 관심 단지에서 뺀 단지의 매물입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            complexNotInterest:
+              $ref: "#/components/examples/ComplexNotInterest"
+    VisitLogExists:
+      description: 같은 매물에 같은 방문일의 내 기록이 있습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            visitLogExists:
+              $ref: "#/components/examples/VisitLogExists"
+    ChecklistModified:
+      description: 편집 화면이 보여 준 목록과 지금 저장된 목록이 다릅니다. 그 목록을 읽은 뒤 다른 구성원이 바꿨습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/checklist-modified
+            title: 다른 구성원이 먼저 수정했습니다
+            status: 409
+            detail: 체크리스트를 다시 불러온 뒤 수정해 주세요.
+            code: CHECKLIST_MODIFIED

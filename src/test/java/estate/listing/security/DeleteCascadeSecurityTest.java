@@ -1,14 +1,17 @@
 package estate.listing.security;
 
 import static estate.support.Households.write;
+import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -28,15 +31,18 @@ import estate.support.Complexes;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * T037 B4(research R7, data-model.md 삭제와 보존, FR-022): owner가 가구를 삭제하면 그 가구의 interest_complex, listing, asking_price 행이 없어지고
  * 같은 단지를 관심 단지로 둔 다른 가구의 행과 complex, trade 행은 값까지 그대로다. 관심 단지와 매물은 API로 만든다.
  * 가구 삭제는 재인증 대상이라 로그인 직후(5분 안)에 보내고 시계를 옮기지 않는다(002 HouseholdDeletionCascadeSecurityTest와 같음).
  * T047 B4(FR-020): 매물 삭제는 그 매물과 그 호가 행만 지우고 관심 단지와 다른 매물은 남긴다.
+ * 007 B6(매물 삭제 몫): 요청한 사람이 작성하지 않은 임장 기록이 있는 매물의 삭제는 거절하고, 없으면 그 매물의 기록과 체크 결과까지 지운다(007 FR-017, research R9).
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -46,6 +52,11 @@ class DeleteCascadeSecurityTest {
     static final String LISTINGS = "/api/v1/household/listings";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    // specs/007-visit-log/contracts/openapi.yaml의 ListingHasOthersVisitLog 예시
+    static final String LISTING_HAS_OTHERS_VISIT_LOG = """
+            {"type": "https://example.com/problems/listing-has-others-visit-log", "title": "다른 구성원의 기록이 있는 매물입니다", "status": 409,
+             "detail": "다른 구성원의 기록이 있어 지울 수 없습니다", "code": "LISTING_HAS_OTHERS_VISIT_LOG"}""";
+    private static final LocalDate VISITED_ON = LocalDate.of(2026, 10, 18);
 
     @Autowired
     MockMvc mvc;
@@ -163,6 +174,118 @@ class DeleteCascadeSecurityTest {
         assertThat(after.interests()).as("관심 단지 행은 added_at까지 그대로").isEqualTo(before.interests());
         assertThat(after.complexes()).isEqualTo(before.complexes()).hasSize(2);
         assertThat(after.trades()).isEqualTo(before.trades()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("007/FR-017 007/SC-003 007/US4-1: 내 기록과 함께 다른 구성원의 기록이나 작성자가 비워진 기록이 있는 매물의 삭제는 owner와 member 모두 계약 예시와 같은 409 LISTING_HAS_OTHERS_VISIT_LOG이고 매물, 호가, 모든 기록과 체크 결과가 그대로다")
+    void othersVisitLogBlocksDeletion() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        VisitLogs logs = new VisitLogs(jdbc);
+        long memberLog = listingWithLogs(complex, w.ownerA(), w.memberA());
+        long ownerLog = listingWithLogs(complex, w.memberA(), w.ownerA());
+        long leftLogForOwner = listingWithLogs(complex, w.ownerA(), null);
+        long leftLogForMember = listingWithLogs(complex, w.memberA(), null);
+
+        expectBlocked(logs, w.ownerA(), memberLog);
+        expectBlocked(logs, w.memberA(), ownerLog);
+        expectBlocked(logs, w.ownerA(), leftLogForOwner);
+        expectBlocked(logs, w.memberA(), leftLogForMember);
+    }
+
+    @Test
+    @DisplayName("007/FR-017 007/US4-2: 내 기록 둘만 있는 매물과 기록이 없는 매물의 삭제는 204이고 그 매물, 호가, 기록과 체크 결과가 없어지며, 같은 가구의 다른 매물과 다른 가구의 매물, 그 호가와 기록, 관심 단지 행은 값까지 그대로다")
+    void deleteListingRemovesOwnVisitLogs() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        VisitLogs logs = new VisitLogs(jdbc);
+        long target = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        VisitLogs.create(mvc, w.memberA().cookie(), target, VisitLogs.body(VISITED_ON, List.of(), "가짜 메모 하나", 4));
+        VisitLogs.create(mvc, w.memberA().cookie(), target, VisitLogs.body(VISITED_ON.minusDays(1), List.of(), null, null));
+        long withoutLogs = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 2-2");
+        long sameHousehold = listingWithLogs(complex, w.memberA(), w.ownerA());
+        long otherHousehold = ListingWrite.register(mvc, w.ownerB().cookie(), complex, "예시동 3-3");
+        VisitLogs.create(mvc, w.ownerB().cookie(), otherHousehold, VisitLogs.body(VISITED_ON, List.of(), "가짜 메모 둘", 3));
+
+        assertThat(logs.rows(target)).as("내 기록 둘과 그 체크 결과 스물").hasSize(22);
+        assertThat(logs.rows(withoutLogs)).isEmpty();
+        List<String> sameHouseholdLogs = logs.rows(sameHousehold);
+        List<String> otherHouseholdLogs = logs.rows(otherHousehold);
+        assertThat(sameHouseholdLogs).hasSize(22);
+        assertThat(otherHouseholdLogs).hasSize(11);
+        Snapshot before = snapshot(List.of(complex));
+
+        for (long id : new long[] {target, withoutLogs}) {
+            assertThat(deleteListing(w.memberA(), id).getResponse().getStatus()).as("매물 삭제").isEqualTo(204);
+        }
+
+        Snapshot after = snapshot(List.of(complex));
+        assertThat(logs.rows(target)).as("그 매물의 기록과 체크 결과가 없다").isEmpty();
+        assertThat(after.listings()).as("삭제한 두 매물 행만 없어진다")
+                .isEqualTo(before.listings().stream().filter(row -> !List.of(target, withoutLogs).contains(row.get("id"))).toList())
+                .hasSize(2);
+        assertThat(after.prices()).as("삭제한 두 매물의 호가 행만 없어진다")
+                .isEqualTo(before.prices().stream().filter(row -> !List.of(target, withoutLogs).contains(row.get("listing_id"))).toList())
+                .hasSize(2);
+        assertThat(logs.rows(sameHousehold)).as("같은 가구 다른 매물의 기록이 그대로").isEqualTo(sameHouseholdLogs);
+        assertThat(logs.rows(otherHousehold)).as("다른 가구 매물의 기록이 그대로").isEqualTo(otherHouseholdLogs);
+        assertThat(after.interests()).as("관심 단지 행은 added_at까지 그대로").isEqualTo(before.interests()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("007/FR-017 004/FR-012: 남의 기록이 있는 매물의 삭제는 단지를 관심 단지에서 빼기 전에는 409 LISTING_HAS_OTHERS_VISIT_LOG, 뺀 뒤에는 409 COMPLEX_NOT_INTEREST이고 둘 다 매물, 호가, 기록이 그대로다")
+    void removedComplexComesBeforeOthersVisitLog() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        VisitLogs logs = new VisitLogs(jdbc);
+        long listing = listingWithLogs(complex, w.ownerA(), w.memberA());
+
+        expectBlocked(logs, w.ownerA(), listing);
+        assertThat(mvc.perform(write(delete(INTEREST + complex), w.memberA())).andReturn().getResponse().getStatus())
+                .as("관심 단지 빼기").isEqualTo(204);
+
+        expectRejected(logs, w.ownerA(), listing, 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+    }
+
+    @Test
+    @DisplayName("007/FR-022 007/FR-023: 다른 가구의 기록이 있는 매물의 삭제는 409가 아니라 없는 매물과 같은 404 NOT_FOUND이고 그 매물, 호가, 기록이 그대로다")
+    void otherHouseholdsListingWithVisitLogIsNotFound() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        VisitLogs logs = new VisitLogs(jdbc);
+        long listing = listingWithLogs(complex, w.ownerA(), w.memberA());
+
+        expectRejected(logs, w.ownerB(), listing, 404, ResponseOrderSecurityTest.NOT_FOUND);
+        expectExactProblem(deleteListing(w.ownerB(), listing + 1_000_000), 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    /** 가구 A의 매물에 author의 기록과 다른 사람의 기록을 하나씩 둔다. other가 null이면 작성자가 비워진 기록이다. */
+    private long listingWithLogs(long complexId, Person author, Person other) throws Exception {
+        long listing = ListingWrite.register(mvc, w.ownerA().cookie(), complexId, "예시동 9-9");
+        VisitLogs.create(mvc, author.cookie(), listing, VisitLogs.body(VISITED_ON, List.of(), "내 가짜 메모", 5));
+        if (other == null) {
+            LinkedHashMap<String, Boolean> checks = new LinkedHashMap<>(Map.of("채광", true));
+            new VisitLogs(jdbc).insert(listing, null, VISITED_ON, 2, "나간 사람의 가짜 메모", checks, Instant.parse("2026-10-19T00:30:00Z"));
+        } else {
+            VisitLogs.create(mvc, other.cookie(), listing, VisitLogs.body(VISITED_ON, List.of(), "남의 가짜 메모", null));
+        }
+        return listing;
+    }
+
+    private void expectBlocked(VisitLogs logs, Person person, long listingId) throws Exception {
+        expectRejected(logs, person, listingId, 409, LISTING_HAS_OTHERS_VISIT_LOG);
+    }
+
+    /** 매물 삭제가 이 응답으로 거절되고 모든 매물과 호가, 그 매물의 기록과 체크 결과가 그대로다. */
+    private void expectRejected(VisitLogs logs, Person person, long listingId, int status, String problem) throws Exception {
+        List<String> listings = ListingWrite.rows(jdbc);
+        List<String> visitLogs = logs.rows(listingId);
+        assertThat(visitLogs).as("매물에 기록 둘과 체크 결과가 있다").hasSizeGreaterThan(2);
+
+        expectExactProblem(deleteListing(person, listingId), status, problem);
+
+        assertThat(ListingWrite.rows(jdbc)).as("매물과 호가가 그대로").isEqualTo(listings);
+        assertThat(logs.rows(listingId)).as("기록과 체크 결과가 그대로").isEqualTo(visitLogs);
+    }
+
+    private MvcResult deleteListing(Person person, long listingId) throws Exception {
+        return mvc.perform(write(delete(LISTINGS + "/" + listingId), person)).andReturn();
     }
 
     private void deleteHousehold(Person owner) throws Exception {

@@ -4,7 +4,7 @@ import { isComplexNotInterest, isNoHousehold, isNotFound, isUnauthenticated } fr
 
 export type Handlers = { snapshot: () => () => boolean; onNoHousehold: () => void; onUnauthenticated: () => void }
 
-const GONE_MS = 2000
+export const GONE_MS = 2000
 
 // 매물 화면들의 응답 처리. complexId는 주소의 단지 번호다.
 export function useListingErrors(complexId: number, { onNoHousehold, onUnauthenticated }: Handlers) {

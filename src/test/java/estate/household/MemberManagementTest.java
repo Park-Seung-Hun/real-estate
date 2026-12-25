@@ -1,5 +1,6 @@
 package estate.household;
 
+import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -7,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,13 +29,16 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.support.Complexes;
 import estate.support.GoogleAccount;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * T055 US3: 함께 보는 사람 목록(GET /api/v1/household), 구성원 제거(DELETE /api/v1/household/members/{userId}),
@@ -192,6 +197,51 @@ class MemberManagementTest {
 
         assertMemberOf(world.memberA(), world.householdB());
         assertThat(invitationStatusOf(world.householdB())).isEqualTo("수락");
+    }
+
+    @Test
+    @DisplayName("007/FR-011 007/FR-019 007/US4-6: 제거된 구성원의 기록은 owner의 목록에서 authorLeft true, 이름 null이고 작성일과 수정일이 그대로이며, 새 초대로 다시 들어온 그 사람에게도 mine false이고 수정이 403 PERMISSION_DENIED다")
+    void removedAuthorsLogStaysLeftAfterRejoin() throws Exception {
+        World world = households.world();
+        Person member = world.memberA();
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 1-1");
+        LocalDate visitedOn = LocalDate.of(2026, 10, 18);
+        long id = VisitLogs.create(mvc, member.cookie(), listing, VisitLogs.body(visitedOn, List.of(), "가짜 메모", 4));
+        JsonNode before = onlyLog(member, listing, id);
+        assertThat(before.path("mine").booleanValue()).as("제거 전에는 내 기록").isTrue();
+        assertThat(before.path("authorLeft").booleanValue()).isFalse();
+        assertThat(before.path("authorDisplayName").stringValue()).isEqualTo("테스트 사용자");
+
+        remove(world.ownerA(), member).andExpect(status().isNoContent());
+
+        assertAuthorLeft(onlyLog(world.ownerA(), listing, id), before);
+
+        households.accept(member, households.invite(world.ownerA(), 3));
+
+        assertAuthorLeft(onlyLog(member, listing, id), before);
+        List<String> rows = new VisitLogs(jdbc).rows(listing);
+        String update = VisitLogs.updateBody(visitedOn, List.of(), "고친 가짜 메모", 5);
+        expectExactProblem(mvc.perform(VisitLogs.updateRequest(String.valueOf(id), update).cookie(member.cookie())).andReturn(), 403,
+                HouseholdErrorBodyServerTest.PERMISSION_DENIED);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("거절된 수정이 기록을 바꾸지 않는다").isEqualTo(rows);
+    }
+
+    /** 이 매물의 기록 목록이 그 기록 하나이고 그 항목을 준다. */
+    private JsonNode onlyLog(Person person, long listingId, long visitLogId) throws Exception {
+        JsonNode logs = VisitLogs.list(mvc, person.cookie(), listingId);
+        assertThat(VisitLogs.ids(logs)).containsExactly(visitLogId);
+        return logs.path(0);
+    }
+
+    /** 작성자가 나간 기록의 모습이고 작성일과 수정일은 before와 같다. */
+    private static void assertAuthorLeft(JsonNode log, JsonNode before) {
+        assertThat(log.path("mine").isBoolean()).isTrue();
+        assertThat(log.path("mine").booleanValue()).isFalse();
+        assertThat(log.path("authorLeft").booleanValue()).isTrue();
+        assertThat(log.path("authorDisplayName").isNull()).as("키는 있고 값이 null").isTrue();
+        assertThat(log.path("createdAt").stringValue()).isEqualTo(before.path("createdAt").stringValue());
+        assertThat(log.path("updatedAt").stringValue()).isEqualTo(before.path("updatedAt").stringValue());
     }
 
     private void assertMemberOf(Person person, long household) {

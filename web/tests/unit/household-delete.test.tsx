@@ -3,7 +3,7 @@
  * 공개 표면은 login.test.tsx, invite.test.tsx, members.test.tsx 맨 위 주석에 더해 다음을 따른다.
  * - owner의 가족 초대 화면(`/household`)에는 목록 아래 마지막에 이름이 "가구 삭제"인 버튼이 있다. member 화면에는 없다.
  *   누르면 `/household/delete`(확인 화면)로 이동한다. 이때 목록 다시 읽기(`GET /household`)는 나가고 삭제 요청은 나가지 않는다.
- * - 확인 화면에는 "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다."(한 요소의 글자 전체,
+ * - 확인 화면에는 "가구를 삭제하면 가구, 구성원 {N}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록, 임장 기록, 체크리스트 항목이 삭제되며 되돌릴 수 없습니다."(한 요소의 글자 전체,
  *   N은 `GET /api/v1/household`의 members 사람 수)와 "가구 삭제", "취소" 버튼이 있다. 처음에는 재인증 안내와 링크가 없다.
  *   이 화면을 그릴 때는 보낸 초대 목록(`GET /api/v1/household/invitations`)을 요청하지 않는다.
  * - "취소"는 요청 없이 `/household`의 가족 초대 화면으로 돌아간다. "가구 삭제"는 `DELETE /api/v1/household`(본문 없음)를 보낸다.
@@ -50,7 +50,7 @@ const LOGOUT = '로그아웃'
 const REMOVE = '제거'
 const LEAVE_OPEN = '가구 나가기'
 const LEAVE = '나가기'
-const LEAVE_GUIDE = '가구를 나가면 이 가구의 기록을 볼 수 없습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'
+const LEAVE_GUIDE = '가구를 나가면 이 가구의 기록을 볼 수 없습니다. 내가 작성한 임장 기록은 작성자 이름 없이 가구에 남습니다. 다시 들어오려면 새 초대 링크가 필요합니다.'
 const REAUTH_GUIDE = '가구를 삭제하려면 구글 계정을 한 번 더 확인해야 합니다.'
 const REAUTH_LINK = '구글 계정 확인'
 const REAUTH_HREF = '/oauth2/authorization/google?purpose=reauth&returnTo=/household/delete'
@@ -61,7 +61,7 @@ const MEMBER_PATH = '/api/v1/household/members/2'
 const MEMBERSHIP_PATH = '/api/v1/household/membership'
 const EMAILS = ['user1@example.com', 'user2@example.com', 'owner@example.com']
 
-const guideFor = (n: number) => `가구를 삭제하면 가구, 구성원 ${n}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.`
+const guideFor = (n: number) => `가구를 삭제하면 가구, 구성원 ${n}명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록, 임장 기록, 체크리스트 항목이 삭제되며 되돌릴 수 없습니다.`
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
 

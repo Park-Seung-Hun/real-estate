@@ -7,13 +7,14 @@ import {
   deleteListing,
   getComplex,
   getListing,
+  isListingHasOthersVisitLog,
   isListingModified,
   locateAddress,
   updateListing,
 } from '../api/client'
 import type { ComplexDetail, Listing, PriceSource } from '../api/client'
-import { formatArea } from '../format'
-import { AskingPriceFields, PRICE_MESSAGES, seoulToday, validatePrice } from './AskingPriceFields'
+import { formatArea, seoulToday, strip, textLength } from '../format'
+import { AskingPriceFields, PRICE_MESSAGES, validatePrice } from './AskingPriceFields'
 import type { PriceValues } from './AskingPriceFields'
 import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
@@ -21,6 +22,7 @@ import type { Handlers } from './useListingErrors'
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
+const OTHERS_LOG = '다른 구성원의 기록이 있어 지울 수 없습니다'
 const CUSTOM = 'custom'
 
 // 서버의 detail과 같은 문구(research R8). 화면은 서버에서 pointer만 읽는다.
@@ -46,10 +48,7 @@ type Values = {
   visitAt: string
 } & PriceValues
 
-// 서버의 Strings.strip과 같은 글자를 지운다(자바스크립트 공백에는 U+001C~U+001F가 없다).
-const strip = (text: string) => text.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g, '')
-const length = (text: string) => [...strip(text)].length
-const validAddress = (text: string) => length(text) >= 1 && length(text) <= 100
+const validAddress = (text: string) => textLength(text) >= 1 && textLength(text) <= 100
 // 지도를 요청할 주소. 저장할 수 없는 주소면 null이다.
 const mapped = (text: string) => (validAddress(text) ? strip(text) : null)
 
@@ -68,8 +67,8 @@ const areaText = (values: Values) => (values.area === CUSTOM ? values.customArea
 function validate(values: Values, badVisitAt: boolean): Errors {
   const { dong, ho, address, visitAt } = values
   const valid: Record<Exclude<Field, keyof PriceValues>, boolean> = {
-    dong: length(dong) >= 1 && length(dong) <= 20,
-    ho: length(ho) <= 20,
+    dong: textLength(dong) >= 1 && textLength(dong) <= 20,
+    ho: textLength(ho) <= 20,
     exclusiveArea: validArea(areaText(values)),
     address: validAddress(address),
     // 일부만 입력하면 값이 빈 글자라 badInput으로만 알 수 있다.
@@ -276,9 +275,9 @@ export function ListingFormPage({
     send(
       () => deleteListing(id),
       () => navigate(`/complexes/${complexId}`, { replace: true }),
-      () => {
+      (error) => {
         setConfirming(false)
-        setFailure(RETRY)
+        setFailure(isListingHasOthersVisitLog(error) ? OTHERS_LOG : RETRY)
       },
     )
   }
@@ -367,7 +366,7 @@ export function ListingFormPage({
         {editing && confirming && (
           <div className="sheet-backdrop">
             <div className="sheet" role="dialog" aria-modal="true" aria-label="매물 삭제">
-              <p>매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.</p>
+              <p>매물과 호가 기록, 내 임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
               <button className="button" type="button" disabled={saving} onClick={() => remove(listingId)}>
                 삭제
               </button>

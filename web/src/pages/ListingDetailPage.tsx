@@ -7,6 +7,7 @@ import { AskingPriceSheet } from './AskingPriceSheet'
 import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
+import { VisitLogs } from './VisitLogs'
 
 const STATUSES: ListingStatus[] = ['검토 중', '보류', '포기', '계약']
 
@@ -91,6 +92,13 @@ export function ListingDetailPage({
           <p>{listing.ho === null ? listing.dong : `${listing.dong} ${listing.ho}`}</p>
           <p>{formatArea(listing.exclusiveArea)}</p>
           <p>{listing.visitAt === null ? '방문 일시 없음' : listing.visitAt.replace('T', ' ')}</p>
+          <button
+            className="button"
+            type="button"
+            onClick={() => navigate(`/complexes/${complexId}/listings/${listingId}/visit-logs/new`, { state: { fromDetail: true } })}
+          >
+            임장 기록 작성
+          </button>
           <label htmlFor="status">상태</label>
           <select
             id="status"
@@ -164,6 +172,12 @@ export function ListingDetailPage({
           >
             매물 수정
           </button>
+          <VisitLogs
+            complexId={complexId}
+            listingId={listingId}
+            snapshot={handlers.snapshot}
+            onListingError={onListingError}
+          />
           {adding && (
             <AskingPriceSheet
               listingId={listingId}

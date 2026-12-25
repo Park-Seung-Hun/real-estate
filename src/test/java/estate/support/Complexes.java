@@ -1,5 +1,8 @@
 package estate.support;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -8,6 +11,9 @@ import java.util.Comparator;
 import java.util.List;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+
+import estate.support.Households.Person;
 
 /**
  * 가짜 단지와 거래를 SQL로 넣는 도우미: {@code new Complexes(jdbc).standard(today)}. 이름, 법정동, 지번, 값은 모두 가짜다(공개 저장소).
@@ -117,6 +123,11 @@ public final class Complexes {
         return jdbc.sql("select added_at from interest_complex where household_id = :h and complex_id = :c")
                 .param("h", householdId).param("c", complexId).query(Timestamp.class).list().stream()
                 .map(Timestamp::toInstant).toList();
+    }
+
+    /** 이 사람이 관심 단지에서 빼는 요청(DELETE)이 204임을 확인한다. */
+    public static void removeInterest(MockMvc mvc, Person person, long complexId) throws Exception {
+        mvc.perform(Households.write(delete("/api/v1/household/interest-complexes/" + complexId), person)).andExpect(status().isNoContent());
     }
 
     /** 매물 n건. 네 상태를 돌려 가며 넣는다. 동과 주소는 복호화하지 않는 경로용 가짜 바이트다. */

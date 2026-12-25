@@ -41,7 +41,7 @@ export function LeaveHouseholdPage({
 
   return (
     <>
-      <p>가구를 나가면 이 가구의 기록을 볼 수 없습니다. 다시 들어오려면 새 초대 링크가 필요합니다.</p>
+      <p>가구를 나가면 이 가구의 기록을 볼 수 없습니다. 내가 작성한 임장 기록은 작성자 이름 없이 가구에 남습니다. 다시 들어오려면 새 초대 링크가 필요합니다.</p>
       {retry && <p>잠시 후 다시 시도해 주세요.</p>}
       <button className="button" type="button" onClick={onLeave}>
         나가기

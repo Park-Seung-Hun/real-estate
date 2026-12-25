@@ -14,7 +14,8 @@ export const CUSTOM = '직접 입력'
 export const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
 export const DELETED = '이미 삭제된 매물입니다.'
 export const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
-export const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
+export const DELETE_WARNING = '매물과 호가 기록, 내 임장 기록이 삭제되고 되돌릴 수 없습니다.'
+export const OTHERS_LOG = '다른 구성원의 기록이 있어 지울 수 없습니다'
 export const RETRY = '잠시 후 다시 시도해 주세요.'
 export const ADD_PRICE = '호가 추가'
 export const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
@@ -60,6 +61,26 @@ export const STATUS_PATH = `${LISTING_PATH}/status`
 export const PRICES_PATH = `${LISTING_PATH}/asking-prices`
 export const LOCATION_PATH = `${LISTING_PATH}/location`
 export const LOCATE_PATH = '/api/v1/household/listings/location'
+export const LOGS_PATH = `${LISTING_PATH}/visit-logs`
+export const CHECKLIST_PATH = '/api/v1/household/checklist-items'
+export const NEW_LOG_PAGE = `${LISTING_PAGE}/visit-logs/new`
+export const LOG_ID = 901
+export const LOG_PATH = `/api/v1/household/visit-logs/${LOG_ID}`
+export const EDIT_LOG_PAGE = `${LISTING_PAGE}/visit-logs/${LOG_ID}/edit`
+export const WRITE_LOG = '임장 기록 작성'
+export const EDIT_LOG_TITLE = '임장 기록 수정'
+export const EDIT_LOG = '수정'
+export const SAVE_LOG = '기록 저장'
+export const DELETE_LOG = '기록 삭제'
+export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
+export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
+export const EDIT_ITEMS = '항목 편집'
+export const EDITOR = '체크리스트 편집'
+export const NO_ITEMS = '체크할 항목이 없습니다. 항목 편집에서 추가하세요.'
+export const DONE = '완료'
+export const TOO_MANY = '항목은 30개까지 둘 수 있습니다.'
+export const LABEL_MESSAGE = '항목 이름은 1자 이상 20자 이하로 입력해 주세요.'
+export const SCORE = '점수 (1에서 5, 비워도 됩니다)'
 export const MAP_ALT = '매물 위치 지도'
 export const MAP_SOURCE = '출처: 브이월드'
 export const MAP_NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소를 확인하세요.'
@@ -96,7 +117,38 @@ export const complexBody = {
   interest: true,
   listings: [],
   remainingListingCount: 0,
+  remainingVisitLogCount: 0,
 }
+
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값
+export const checklistBody = {
+  version: 'v1',
+  items: [
+    { checklistItemId: 1, label: '채광' },
+    { checklistItemId: 3, label: '소음' },
+    { checklistItemId: 6, label: '주차' },
+    { checklistItemId: 7, label: '엘리베이터' },
+  ],
+}
+/** 내 기록 하나의 본문. 수정한 적이 없다. */
+export const visitLogOf = (over: object = {}): object => ({
+  visitLogId: LOG_ID,
+  mine: true,
+  authorLeft: false,
+  authorDisplayName: '엄마',
+  visitedOn: '2026-10-18',
+  score: 4,
+  memo: '거실이 밝고 소음이 적음',
+  checks: [
+    { label: '채광', checked: true },
+    { label: '소음', checked: false },
+    { label: '주차', checked: true },
+    { label: '엘리베이터', checked: false },
+  ],
+  createdAt: '2026-10-19T09:30:00+09:00',
+  updatedAt: '2026-10-19T09:30:00+09:00',
+  ...over,
+})
 
 // 계약(specs/005-map-location/contracts/openapi.yaml)의 MapLocation. 좌표와 키는 가짜다
 export const mapFound = (address: string): Reply => ({
@@ -180,6 +232,42 @@ export async function editReady() {
   await settle()
 }
 
+/** 임장 기록 작성 화면(title을 주면 그 제목의 화면)의 제목과 입력란이 보일 때까지 기다린다. */
+export async function logFormReady(title = WRITE_LOG) {
+  await screen.findByRole('heading', { name: title })
+  await screen.findByLabelText('방문일')
+  await settle()
+}
+export const TYPED = { visitedOn: '2026-11-30', memo: '거실이 밝음', score: 4 }
+/** 임장 기록 작성란의 방문일, 메모, 점수를 처음 값과 다른 {@link TYPED}로 채운다. */
+export function typeLog() {
+  fill('방문일', TYPED.visitedOn)
+  fill('메모', TYPED.memo)
+  fill(SCORE, String(TYPED.score))
+}
+/** 작성 화면에서 "항목 편집"을 눌러 편집 화면이 보일 때까지 기다린다. */
+export async function openEditor() {
+  press(EDIT_ITEMS)
+  await screen.findByRole('heading', { name: EDITOR })
+  await settle()
+}
+/** 매물 상세의 임장 기록 카드 */
+export const logCards = () => Array.from(document.querySelectorAll<HTMLElement>('.visit-log'))
+/** 매물 상세의 index번째 임장 기록 카드에서 "수정"을 눌러 수정 화면을 연다. */
+export async function editLogCard(index = 0) {
+  await waitFor(() => expect(logCards().length).toBeGreaterThan(index))
+  fireEvent.click(within(logCards()[index]).getByRole('button', { name: EDIT_LOG }))
+  await logFormReady(EDIT_LOG_TITLE)
+}
+/** 기록 삭제 확인 창의 버튼 */
+export const logDialogButton = (name: string) =>
+  within(screen.getByRole('dialog', { name: DELETE_LOG })).getByRole('button', { name }) as HTMLButtonElement
+/** "기록 삭제"를 눌러 확인 창을 연다. */
+export async function openLogDialog() {
+  press(DELETE_LOG)
+  await screen.findByRole('dialog', { name: DELETE_LOG })
+}
+
 export const notFound: Reply = {
   status: 404,
   body: { type: 'https://example.com/problems/not-found', title: '찾을 수 없습니다', status: 404, detail: '주소를 확인해 주세요.', code: 'NOT_FOUND' },
@@ -192,6 +280,16 @@ export const complexNotInterest: Reply = {
     status: 409,
     detail: '임장 후보로 다시 추가하면 볼 수 있습니다.',
     code: 'COMPLEX_NOT_INTEREST',
+  },
+}
+export const checklistModified: Reply = {
+  status: 409,
+  body: {
+    type: 'https://example.com/problems/checklist-modified',
+    title: '다른 구성원이 먼저 수정했습니다',
+    status: 409,
+    detail: SERVER_DETAIL,
+    code: 'CHECKLIST_MODIFIED',
   },
 }
 export const invalidAt = (pointer: string): Reply => ({

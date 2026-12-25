@@ -18,4 +18,9 @@ public class Memberships {
     public boolean hasMembership(long userId) {
         return members.existsByUserId(userId);
     }
+
+    /** 그 가구의 구성원인지 본다. {@link #hasMembership}처럼 엔티티를 읽지 않아, 잠금 뒤에 부르면 앞선 제거가 보인다. */
+    public boolean isMember(long householdId, long userId) {
+        return members.existsByHouseholdIdAndUserId(householdId, userId);
+    }
 }

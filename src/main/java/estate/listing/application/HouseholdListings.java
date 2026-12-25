@@ -5,7 +5,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 가구 삭제 때 이 모듈의 자료를 삭제한다(research R7). 가구 모듈이 가구 행을 잠근 트랜잭션 안에서 부른다. */
+/**
+ * 가구 삭제 때 이 모듈의 자료를 삭제하고(research R7), 구성원이 나갈 때 기록의 작성자를 비운다. 가구 모듈이 가구 행을 잠근 트랜잭션 안에서
+ * 부른다.
+ */
 @Component
 public class HouseholdListings {
 
@@ -16,7 +19,7 @@ public class HouseholdListings {
     }
 
     /**
-     * 그 가구의 호가, 매물, 관심 단지를 삭제한다. 다른 가구의 행과 complex, trade는 바꾸지 않는다.
+     * 그 가구의 임장 기록과 체크 결과, 호가, 매물, 관심 단지, 체크리스트 항목을 삭제한다. 다른 가구의 행과 complex, trade는 바꾸지 않는다.
      * 010이 방문 알림 발송 기록을 연쇄에 추가할 때 "매물 번호 받기(잠금)"와 "삭제"로 나눈다(C4 컴포넌트의 삭제 연쇄).
      */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -24,10 +27,26 @@ public class HouseholdListings {
         // 커밋하지 않은 호가 삽입은 매물 행에 공유 잠금을 건다. 먼저 잠가 그 트랜잭션이 끝난 뒤에 호가를 삭제해야 외래 키 위반이 없다
         jdbc.sql("select id from listing where household_id = :householdId order by id for update")
                 .param("householdId", householdId).query(Long.class).list();
+        // 008: 사진 행 삭제를 여기(체크 결과 삭제 앞)에 더한다(007 research R9)
+        delete("delete from visit_log_check where visit_log_id in (select v.id from visit_log v"
+                + " join listing l on l.id = v.listing_id where l.household_id = :householdId)", householdId);
+        delete("delete from visit_log where listing_id in (select id from listing where household_id = :householdId)",
+                householdId);
         delete("delete from asking_price where listing_id in (select id from listing where household_id = :householdId)",
                 householdId);
         delete("delete from listing where household_id = :householdId", householdId);
         delete("delete from interest_complex where household_id = :householdId", householdId);
+        delete("delete from checklist_item where household_id = :householdId", householdId);
+    }
+
+    /** 그 가구 매물의 그 사람 기록에서 작성자만 비운다(007 research R9). updated_at은 바꾸지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void clearAuthor(long householdId, long userId) {
+        jdbc.sql("update visit_log set author_id = null where author_id = :userId"
+                + " and listing_id in (select id from listing where household_id = :householdId)")
+                .param("userId", userId)
+                .param("householdId", householdId)
+                .update();
     }
 
     private void delete(String sql, long householdId) {

@@ -9,17 +9,19 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** V4__interest_listings.sql의 제약(기본 키, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
+/** V4__interest_listings.sql과 V7__visit_logs.sql의 제약(기본 키, 유니크, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
 @IntegrationTest
 class ListingSchemaTest {
 
     private static final String APT = "99999-listing-schema";
+    private static final String AUTHOR_PREFIX = "listing-schema-author-";
 
     @Autowired
     JdbcClient jdbc;
@@ -30,12 +32,21 @@ class ListingSchemaTest {
     @AfterEach
     void cleanUp() {
         String ofComplex = " where complex_id in (select id from complex where apt_seq = :apt)";
+        String visitLogs = " from visit_log where listing_id in (select id from listing" + ofComplex + ")";
+        jdbc.sql("delete from visit_log_check where visit_log_id in (select id" + visitLogs + ")")
+                .param("apt", APT).update();
+        jdbc.sql("delete" + visitLogs).param("apt", APT).update();
+        jdbc.sql("delete from \"user\" where provider_subject like :prefix || '%'")
+                .param("prefix", AUTHOR_PREFIX).update();
         jdbc.sql("delete from asking_price where listing_id in (select id from listing" + ofComplex + ")")
                 .param("apt", APT).update();
         jdbc.sql("delete from listing" + ofComplex).param("apt", APT).update();
         jdbc.sql("delete from interest_complex" + ofComplex).param("apt", APT).update();
         jdbc.sql("delete from complex where apt_seq = :apt").param("apt", APT).update();
-        households.forEach(id -> jdbc.sql("delete from household where id = :id").param("id", id).update());
+        households.forEach(id -> {
+            jdbc.sql("delete from checklist_item where household_id = :id").param("id", id).update();
+            jdbc.sql("delete from household where id = :id").param("id", id).update();
+        });
         households.clear();
     }
 
@@ -186,6 +197,91 @@ class ListingSchemaTest {
         assertThat(delete("complex", complex)).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("007/FR-014: 체크리스트 항목 이름은 한 가구에서 겹치지 못하고 다른 가구에는 같은 이름이 들어간다")
+    void rejectsDuplicateChecklistLabel() {
+        long household = insertHousehold();
+        insertChecklistItem(household, "예시 항목", 1);
+        insertChecklistItem(household, "다른 예시 항목", 2);
+        insertChecklistItem(insertHousehold(), "예시 항목", 1);
+
+        assertThatThrownBy(() -> insertChecklistItem(household, "예시 항목", 3))
+                .satisfies(e -> assertConstraint(e, "checklist_item_household_label_key"));
+    }
+
+    @Test
+    @DisplayName("007/FR-004: 같은 매물, 작성자, 방문일의 기록은 하나만 들어가고 셋 가운데 하나라도 다르거나 작성자가 비었으면 들어간다")
+    void rejectsSecondVisitLogOfSameAuthorAndDate() {
+        long household = insertHousehold();
+        long complex = insertComplex();
+        long listing = insertListing(household, complex, "84.97", "검토 중", 0);
+        long author = insertAuthor("a");
+        insertVisitLog(listing, author, "2026-11-01", null);
+        insertVisitLog(listing, author, "2026-11-02", null);
+        insertVisitLog(listing, insertAuthor("b"), "2026-11-01", null);
+        insertVisitLog(insertListing(household, complex, "84.97", "검토 중", 0), author, "2026-11-01", null);
+        insertVisitLog(listing, null, "2026-11-01", null);
+        insertVisitLog(listing, null, "2026-11-01", null);
+
+        assertThatThrownBy(() -> insertVisitLog(listing, author, "2026-11-01", null))
+                .satisfies(e -> assertConstraint(e, "visit_log_listing_author_date_key"));
+    }
+
+    @Test
+    @DisplayName("007/FR-003: 기록의 점수는 1과 5와 빈 값이 들어가고 0과 6은 거절된다")
+    void rejectsScoreOutsideRange() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        insertVisitLog(listing, null, "2026-11-01", 1);
+        insertVisitLog(listing, null, "2026-11-01", 5);
+        insertVisitLog(listing, null, "2026-11-01", null);
+
+        assertThatThrownBy(() -> insertVisitLog(listing, null, "2026-11-01", 0))
+                .satisfies(e -> assertConstraint(e, "visit_log_score_range"));
+        assertThatThrownBy(() -> insertVisitLog(listing, null, "2026-11-01", 6))
+                .satisfies(e -> assertConstraint(e, "visit_log_score_range"));
+    }
+
+    @Test
+    @DisplayName("007/FR-017: 기록이 있는 매물은 외래 키로 삭제가 거절되고 기록을 지우면 삭제된다")
+    void keepsListingWithVisitLog() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        long visitLog = insertVisitLog(listing, insertAuthor("a"), "2026-11-01", null);
+
+        assertThatThrownBy(() -> delete("listing", listing))
+                .satisfies(e -> assertConstraint(e, "visit_log_listing_id_fkey"));
+
+        delete("visit_log", visitLog);
+        assertThat(delete("listing", listing)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("007/FR-010: 체크 결과가 있는 기록은 외래 키로 삭제가 거절되고 체크 결과를 지우면 삭제된다")
+    void keepsVisitLogWithCheck() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        long visitLog = insertVisitLog(listing, null, "2026-11-01", null);
+        jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked)"
+                + " values (:id, '예시 항목', 1, true)").param("id", visitLog).update();
+
+        assertThatThrownBy(() -> delete("visit_log", visitLog))
+                .satisfies(e -> assertConstraint(e, "visit_log_check_visit_log_id_fkey"));
+
+        jdbc.sql("delete from visit_log_check where visit_log_id = :id").param("id", visitLog).update();
+        assertThat(delete("visit_log", visitLog)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("007/FR-021: 체크리스트 항목이 있는 가구는 외래 키로 삭제가 거절되고 항목을 지우면 삭제된다")
+    void keepsHouseholdWithChecklistItem() {
+        long household = insertHousehold();
+        insertChecklistItem(household, "예시 항목", 1);
+
+        assertThatThrownBy(() -> delete("household", household))
+                .satisfies(e -> assertConstraint(e, "checklist_item_household_id_fkey"));
+
+        jdbc.sql("delete from checklist_item where household_id = :id").param("id", household).update();
+        assertThat(delete("household", household)).isEqualTo(1);
+    }
+
     private long insertHousehold() {
         long id = jdbc.sql("select nextval('household_id_seq')").query(Long.class).single();
         jdbc.sql("insert into household (id) values (:id)").param("id", id).update();
@@ -219,6 +315,26 @@ class ListingSchemaTest {
         jdbc.sql("insert into asking_price (id, listing_id, amount, source, checked_on)"
                         + " values (nextval('asking_price_id_seq'), :l, :amount, :source, date '2026-11-01')")
                 .param("l", listing).param("amount", amount).param("source", source).update();
+    }
+
+    private void insertChecklistItem(long household, String label, int sortOrder) {
+        jdbc.sql("insert into checklist_item (id, household_id, label, sort_order)"
+                        + " values (nextval('checklist_item_id_seq'), :h, :label, :sort)")
+                .param("h", household).param("label", label).param("sort", sortOrder).update();
+    }
+
+    private long insertAuthor(String name) {
+        return jdbc.sql("insert into \"user\" (id, provider, provider_subject, login_email, email_verified)"
+                        + " values (nextval('user_id_seq'), 'google', :subject, '\\x01', true) returning id")
+                .param("subject", AUTHOR_PREFIX + name).query(Long.class).single();
+    }
+
+    private long insertVisitLog(long listing, Long author, String visitedOn, Integer score) {
+        return jdbc.sql("insert into visit_log (id, listing_id, author_id, visited_on, score, created_at, updated_at)"
+                        + " values (nextval('visit_log_id_seq'), :l, :author, cast(:visitedOn as date), :score, now(), now())"
+                        + " returning id")
+                .param("l", listing).param("author", author).param("visitedOn", visitedOn).param("score", score)
+                .query(Long.class).single();
     }
 
     private int delete(String table, long id) {
