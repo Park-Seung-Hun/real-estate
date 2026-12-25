@@ -39,7 +39,7 @@ paths:
     get:
       summary: 관심 단지 목록
       description: >
-        이 가구의 관심 단지를 단지 이름 가나다순(order by name, id)으로 반환합니다. 항목마다 매물 수(상태와 관계없이)와
+        이 가구의 관심 단지를 단지 이름 가나다순(order by name collate "ucs_basic", id. 코드 포인트 순서)으로 반환합니다. 항목마다 매물 수(상태와 관계없이)와
         면적과 관계없이 계약일이 가장 늦은 거래 한 건(건수 0 제외, 해제 포함, 없으면 null)을 담습니다.
       security:
         - sessionCookie: []
@@ -105,7 +105,7 @@ paths:
     get:
       summary: 단지 추가 시트의 단지 목록
       description: >
-        수집한 단지 가운데 이 가구의 관심 단지가 아닌 단지를 단지 이름 가나다순(order by name, id)으로 모두 반환합니다(페이지를 나누지 않음).
+        수집한 단지 가운데 이 가구의 관심 단지가 아닌 단지를 단지 이름 가나다순(order by name collate "ucs_basic", id. 코드 포인트 순서)으로 모두 반환합니다(페이지를 나누지 않음).
         항목마다 이 가구의 매물이 남은 수를 담습니다(남은 매물이 없으면 0). 이름 좁히기는 화면이 합니다.
       security:
         - sessionCookie: []
@@ -538,7 +538,7 @@ components:
     VisitAt:
       type: [string, "null"]
       pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"
-      description: 한국 시간 방문 일시(분 단위)입니다. 지난 시각도 받습니다. null이면 방문 일시가 없습니다.
+      description: 한국 시간 방문 일시(분 단위)입니다. 지난 시각도 받습니다. 연도 0000은 400입니다. null이면 방문 일시가 없습니다.
       examples: ["2026-12-06T14:30"]
     CreateListing:
       type: object
@@ -585,7 +585,7 @@ components:
         checkedOn:
           type: string
           format: date
-          description: 한국 시간 오늘이나 그 이전입니다.
+          description: 한국 시간 오늘이나 그 이전입니다. 연도 0000은 400입니다.
           examples: ["2026-12-01"]
     UpdateListing:
       type: object

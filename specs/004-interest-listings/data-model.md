@@ -68,7 +68,7 @@ erDiagram
 
 | 테이블 | 읽는 모듈과 조회 | 읽는 열과 조건 |
 |---|---|---|
-| `complex` | 단지 조회 `ComplexQueries` | 단지 하나: `id`, `name`, `umd_nm`, `jibun`(주소 처음 값은 `umd_nm`과 `jibun`을 공백으로 이음, `jibun`이 없으면 `umd_nm`만). 단지 목록: `id`, `name`을 `order by name, id` |
+| `complex` | 단지 조회 `ComplexQueries` | 단지 하나: `id`, `name`, `umd_nm`, `jibun`(주소 처음 값은 `umd_nm`과 `jibun`을 공백으로 이음, `jibun`이 없으면 `umd_nm`만). 단지 목록: `id`, `name`을 `order by name collate "ucs_basic", id`(코드 포인트 순서, [research R2](research.md)) |
 | `trade` | 실거래 추이 조회 `TradeQueries` | 면적 구분: `distinct round(exclusive_area, 2)`, 조건 `same_key_count > 0`(5년 조건 없음). 실거래 목록의 면적 조건은 `round(exclusive_area, 2) = :area`. 실거래 목록 한 페이지: `id`, `deal_date`, `floor`, `exclusive_area`, `amount`, `canceled`, `same_key_count`, 커서 조건과 정렬은 [research R4](research.md#r4-실거래-목록과-이어-불러오기). 단지별 최근 한 건: `distinct on (complex_id)`, 조건 `same_key_count > 0` |
 
 - `trade`에 인덱스를 추가하지 않습니다([research R4](research.md#r4-실거래-목록과-이어-불러오기)). 003의 유니크 제약 `trade_identity_key`가 `complex_id`로 시작해 단지별 조회는 그 인덱스를 사용할 수 있습니다.

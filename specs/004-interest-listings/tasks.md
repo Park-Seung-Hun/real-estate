@@ -49,7 +49,7 @@
 - [X] T009 `@Access`의 `value`를 `Permission[]`로 바꾸고 권한 확인기가 모든 키를 확인하게 한다 `src/main/java/estate/household/authz/Access.java`, `AccessInterceptor.java`(research R3). 001, 002의 표시는 수정하지 않는다. T008과 001, 002 테스트가 통과한다
 - [X] T010 [P] 가구 행 `FOR KEY SHARE` 잠금을 `src/main/java/estate/household/domain/HouseholdLocks.java`에 추가한다(research R6): `select id from household where id = :id for key share`, 빈 결과면 거짓. 매물과 기록 모듈이 호출하는 공개 메서드이고, 호출하는 쪽이 거짓이면 403 `NO_HOUSEHOLD`를 던진다. 같은 작업에서 `src/main/java/estate/household/application/PathIds.java`(패키지 전용)를 `src/main/java/estate/common/web/PathIds.java`로 옮겨 공개로 바꾸고 `HouseholdService`, `InvitationService`의 사용처를 수정한다(research R2)
 - [X] T011 [P] 매물과 기록 모듈의 도메인과 저장소 `src/main/java/estate/listing/domain/`(research R1, data-model.md): 엔티티 `InterestComplex`(기본 키 `(household_id, complex_id)`), `Listing`(`id`는 `nextval('listing_id_seq')`로 먼저 받아 넣음, `dong`, `ho`, `address`는 바이트, `version`), `AskingPrice`(`@GeneratedValue(strategy = SEQUENCE)`, `allocationSize = 1`로 `asking_price_id_seq`), 상태 값(`검토 중`, `보류`, `포기`, `계약`)과 호가 출처 값(`네이버 부동산`, `호갱노노`, `KB부동산`, `직방`, `중개사무소`, `기타`). 잠금과 집계 SQL은 `JdbcClient`(결정 기록 0016)
-- [X] T012 [P] 단지 모듈의 공개 조회 `src/main/java/estate/complex/ComplexQueries.java`와 테스트 `src/test/java/estate/complex/ComplexQueriesTest.java`(research R1, data-model.md 읽기만 하는 테이블): 단지 하나(번호, 이름, 주소 처음 값 "`umd_nm`과 `jibun`을 공백으로 이음, `jibun`이 없으면 `umd_nm`만", 없으면 빈 결과), 단지 목록(번호, 이름, `order by name, id`). 003의 `ComplexRegistry`는 바꾸지 않는다
+- [X] T012 [P] 단지 모듈의 공개 조회 `src/main/java/estate/complex/ComplexQueries.java`와 테스트 `src/test/java/estate/complex/ComplexQueriesTest.java`(research R1, data-model.md 읽기만 하는 테이블): 단지 하나(번호, 이름, 주소 처음 값 "`umd_nm`과 `jibun`을 공백으로 이음, `jibun`이 없으면 `umd_nm`만", 없으면 빈 결과), 단지 목록(번호, 이름, `order by name, id`). 003의 `ComplexRegistry`는 바꾸지 않는다 (정렬 규칙은 T069가 `COLLATE "ucs_basic"`으로 바꿈)
 - [X] T013 [P] 화면 API 호출과 형식 `web/src/api/client.ts`(contracts/openapi.yaml): 관심 단지 목록, 관심 단지 추가와 빼기, 단지 추가 시트 목록, 단지 상세, 실거래 한 페이지(`area`, `limit`, `cursor`), 매물 등록, 조회, 수정, 상태 변경, 삭제 호출과 응답 형식. `isComplexNotInterest`(409 `COMPLEX_NOT_INTEREST`), `isListingModified`(409 `LISTING_MODIFIED`), `isNotFound`(404). 오류는 `code`만 읽는다
 - [X] T014 가족 초대 화면 옮기기 `web/src/App.tsx`, `web/src/pages/HomePage.tsx`를 `web/src/pages/FamilyPage.tsx`로, `web/tests/unit/api-mock.ts`(research R11, spec FR-001, FR-002): 가구 있음의 `/`는 관심 단지 목록 자리(US1이 채움, 이 작업에서는 제목 "관심 단지"와 "가족 초대", "로그아웃" 버튼만), `/household`는 002 임시 첫 화면 내용 그대로의 가족 초대 화면(로그아웃 버튼만 빠짐, `<`로 `/`). 가구 삭제와 나가기 확인의 취소는 `/household`로, 초대 발급과 구성원 제거의 재인증 돌아갈 경로는 `/household`로. 가구 상태는 002대로 `GET /api/v1/household`로만 정한다. 흉내 서버에 `GET /api/v1/household/interest-complexes` 기본 응답(빈 목록) 추가
 - [X] T015 첫 화면이 바뀌어 깨지는 002 화면 테스트를 수정한다 `web/tests/unit/`의 `app-state.test.tsx`, `app-state-races.test.tsx`, `household-create.test.tsx`, `invite.test.tsx`, `invite-token-security.test.tsx`, `members.test.tsx`, `display-name.test.tsx`, `household-delete.test.tsx`, `withdraw.test.tsx`(`/`에서 "함께 보는 사람"을 기다리는 검사, research R11): 가족 초대 화면의 내용은 `/household`에서 열고, 들어가기와 가구 만들기 뒤 첫 화면은 관심 단지 목록 제목 "관심 단지"로 기대값을 바꾼다. 동작 기대(002의 늦은 응답 규칙, 문구, 재인증)는 바꾸지 않고 화면 위치만 바꾼다. `web/tests/e2e/household.spec.ts`의 첫 화면 기대값도 같다. 웹 단위 테스트 전체가 통과한다
@@ -74,7 +74,7 @@
 
 - [X] T019 [US1] 매물과 기록 모듈의 공개 조회 `src/main/java/estate/listing/application/ListingQueries.java`(research R2): 가구의 관심 단지 번호 목록과 단지별 매물 수(상태와 관계없이), 관심 단지가 아니면서 매물이 남은 단지별 수. 조건에 늘 가구 번호를 넣는다
 - [X] T020 [P] [US1] 거래 모듈의 공개 조회 `src/main/java/estate/trade/query/TradeQueries.java`의 단지별 최근 한 건과 테스트 `src/test/java/estate/trade/query/LatestTradeTest.java`(research R4): `distinct on (complex_id) ... where complex_id in (:ids) and same_key_count > 0 order by complex_id, deal_date desc, id desc`. 5년 조건 없음. 해제 거래가 가장 늦으면 그 거래, 건수 0 거래는 빠짐, 거래 없는 단지는 결과에 없음
-- [X] T021 [US1] 화면 API `src/main/java/estate/screen/InterestComplexScreenController.java`(`GET /api/v1/household/interest-complexes`, `@Access({HOUSEHOLD_READ, COMPLEX_READ})`)와 `ComplexScreenController.java`의 `GET /api/v1/complexes`(`@Access({COMPLEX_READ, HOUSEHOLD_READ})`)(research R2, contracts): 단지 이름은 `ComplexQueries`, 매물 수와 관심 단지는 `ListingQueries`, 최근 실거래는 `TradeQueries`에서 받아 합친다. 관심 단지 목록은 이름 가나다순(`order by name, id`와 같은 순서), 시트는 관심 단지를 뺀 단지 전부. T008의 `PENDING_004`에서 두 연산을 삭제한다
+- [X] T021 [US1] 화면 API `src/main/java/estate/screen/InterestComplexScreenController.java`(`GET /api/v1/household/interest-complexes`, `@Access({HOUSEHOLD_READ, COMPLEX_READ})`)와 `ComplexScreenController.java`의 `GET /api/v1/complexes`(`@Access({COMPLEX_READ, HOUSEHOLD_READ})`)(research R2, contracts): 단지 이름은 `ComplexQueries`, 매물 수와 관심 단지는 `ListingQueries`, 최근 실거래는 `TradeQueries`에서 받아 합친다. 관심 단지 목록은 이름 가나다순(`order by name, id`와 같은 순서), 시트는 관심 단지를 뺀 단지 전부. T008의 `PENDING_004`에서 두 연산을 삭제한다 (정렬 규칙은 T069가 `COLLATE "ucs_basic"`으로 바꿈)
 - [X] T022 [US1] 관심 단지 목록 화면과 단지 추가 시트 `web/src/pages/InterestListPage.tsx`(research R11 표의 문구): 항목 "매물 N건", "최근 거래 YYYY-MM-DD", "84.97m2 92,000"(해제면 " (해제)"), "거래 없음", 빈 목록 안내, 버튼 "단지 추가", "가족 초대", "로그아웃". 시트는 제목 "단지 추가", 자리표시 "단지 이름", 이름 일부 포함으로 화면 안에서 좁힘, "예전 관심 단지, 매물 N건", 비었으면 "불러온 단지가 없습니다. 실거래 수집이 끝난 뒤 다시 열어 주세요.", 좁힌 결과가 없으면 "찾는 단지가 없습니다.", 버튼 "닫기". 단지를 누르면 `/complexes/:complexId`. 금액은 천 단위 쉼표, 면적은 소수 둘째 자리(FR-027). T018이 통과한다
 
 ### 시나리오 테스트
@@ -188,6 +188,15 @@
 - [X] T062 `src/test/java/estate/household/security/AccessAnnotationSecurityTest.java`의 임시 목록 `PENDING_004`가 비었는지 확인하고 삭제한다(T008). 계약의 모든 연산에 핸들러가 있음 항목이 목록 없이 통과한다. 4회차(US4)에서 당겨 삭제했다: 목록이 비면 AssertJ의 `doesNotContainAnyElementsOf`가 예외를 던져 전체 테스트가 실패한다
 - [ ] T063 사용자가 실제 구글 두 계정으로 quickstart "화면에서 확인하기" 1~35를 확인한다(사용자 작업). 결과를 원장에 적는다
 - [ ] T064 `docs/backlog.md`의 004 상태를 완료로 바꾼다(머지 직전, 사용자 허락 뒤)
+
+### 머지 전 수정 (2026-12-04 화면 확인과 최종 리뷰가 남긴 것)
+
+- [X] T066 [P] 가나다순 사례를 `src/test/java/estate/screen/InterestComplexListTest.java`에 추가: 글자 수가 다른 한글 이름(두 글자와 세 글자 이상)을 섞어도 관심 단지 목록(004/FR-003)과 단지 추가 시트(004/FR-004)가 코드 포인트 순서로 나온다 (HTTP, 기존 파일)
+- [X] T067 [P] 연도 0000 거절을 `src/test/java/estate/listing/security/ListingBodySecurityTest.java`에 추가: 등록의 `checkedOn`과 `visitAt`, 수정의 `visitAt`이 연도 0000이면 400과 그 필드의 pointer, 연도 0001은 저장되고 다시 읽은 값이 같다(004/FR-014, research R8) (HTTP, 기존 파일)
+- [X] T068 [P] 구성원 목록 다시 읽기를 `web/tests/unit/members.test.tsx`와 `web/tests/unit/household-delete.test.tsx`에 추가: 관심 단지 목록에서 가족 초대로 들어가면 그 사이 들어온 구성원이 보이고, 가구 삭제 확인의 구성원 수가 다시 읽은 값이며, 주소를 직접 연 첫 조회는 한 번만 읽는다(004/FR-029) (웹 화면, 기존 파일)
+- [X] T069 가나다순 정렬 규칙 `src/main/java/estate/complex/ComplexQueries.java`와 관심 단지 목록의 정렬(research R2): `COLLATE "ucs_basic"`
+- [X] T070 연도 0000 거절 `src/main/java/estate/listing/application/ListingBodies.java`(research R8)
+- [X] T071 구성원 목록 다시 읽기 `web/src/App.tsx`(research R11, FR-029)
 
 ---
 
