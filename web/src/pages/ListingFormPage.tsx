@@ -56,10 +56,12 @@ const seoulToday = () =>
     .format(new Date())
     .replace(/^(\d+)\/(\d+)\/(\d+)$/, '$3-$1-$2')
 
-const length = (text: string) => [...text.trim()].length
+// 서버의 Strings.strip과 같은 글자를 지운다(자바스크립트 공백에는 U+001C~U+001F가 없다).
+const strip = (text: string) => text.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g, '')
+const length = (text: string) => [...strip(text)].length
 const validAddress = (text: string) => length(text) >= 1 && length(text) <= 100
 // 지도를 요청할 주소. 저장할 수 없는 주소면 null이다.
-const mapped = (text: string) => (validAddress(text) ? text.trim() : null)
+const mapped = (text: string) => (validAddress(text) ? strip(text) : null)
 
 // 부동소수점 오차가 없게 1/10000 단위의 정수로 판정한다. 둘째 자리 반올림 값이 1.00~999.99인 범위는 0.9950 이상 999.9950 미만이다.
 const validArea = (text: string) => {
@@ -252,10 +254,10 @@ export function ListingFormPage({
     setErrors(invalid)
     if (Object.keys(invalid).length > 0) return
     const input = {
-      dong: current.dong.trim(),
-      ho: current.ho.trim() || null,
+      dong: strip(current.dong),
+      ho: strip(current.ho) || null,
       exclusiveArea: Number(areaText(current)),
-      address: current.address.trim(),
+      address: strip(current.address),
       visitAt: current.visitAt || null,
     }
     if (listingId !== undefined) {

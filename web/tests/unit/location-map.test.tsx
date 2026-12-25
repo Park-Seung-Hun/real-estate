@@ -263,6 +263,8 @@ const NEXT = '예시로 12'
 const NEXT_LINE = `찾은 주소: 가상시 가상구 ${NEXT}`
 /** 코드 포인트는 하나이고 UTF-16으로는 둘인 글자 */
 const WIDE = '\u{20BB7}'
+/** 서버는 앞뒤 공백으로 보고 지우지만 자바스크립트의 trim()은 남기는 문자 */
+const SEPARATORS = '\u001c\u001d\u001e\u001f'
 
 /** 입력한 주소의 위치 요청이 보낸 주소(보낸 순서) */
 const located = () => callsOf(api, 'POST', LOCATE_PATH).map(addressOf)
@@ -418,6 +420,39 @@ describe('매물 등록 화면의 지도(005/US2-1, 005/US2-2, 005/US2-3, 005/FR
     blurAddress()
     await findMap()
     expect(located()).toEqual([ADDRESS, WIDE.repeat(100)])
+  })
+
+  it('005/US2-3, 005/FR-002: 서버가 공백으로 보는 제어 문자뿐인 주소는 벗어나도 요청 없이 지도 자리가 비고, 저장을 누르면 주소 입력 안내가 보인다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    for (const empty of [...SEPARATORS, SEPARATORS]) {
+      fill('주소', empty)
+      blurAddress()
+      await settle()
+      expect(cellTexts()).toEqual([[], []])
+    }
+
+    press(SUBMIT)
+    await screen.findByText(ADDRESS_MESSAGE)
+    await settle()
+    expect(cellTexts()).toEqual([[], []])
+    expect(located()).toEqual([ADDRESS])
+    expect(callsOf(api, 'POST', CREATE_PATH)).toEqual([])
+  })
+
+  it('005/US2-3, 005/FR-002: 100자 주소의 앞뒤에 서버가 공백으로 보는 제어 문자가 붙으면 그 문자를 뺀 100자로 한 번 요청하고 저장한다', async () => {
+    server()
+    openAt(NEW_PAGE)
+    await findMap()
+    fillRequired()
+    fill('주소', `${SEPARATORS}${WIDE.repeat(100)}${SEPARATORS}`)
+    blurAddress()
+    await settle()
+    expect(located()).toEqual([ADDRESS, WIDE.repeat(100)])
+
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, WIDE.repeat(100))
   })
 })
 
