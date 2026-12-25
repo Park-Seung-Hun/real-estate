@@ -390,7 +390,7 @@ describe('매물 등록 화면의 지도(005/US2-1, 005/US2-2, 005/US2-3, 005/FR
       fill('주소', empty)
       blurAddress()
       await settle()
-      expect(cellTexts()).toEqual([[], []])
+      expect(cellTexts(), JSON.stringify(empty)).toEqual([[], []])
     }
 
     press(SUBMIT)
