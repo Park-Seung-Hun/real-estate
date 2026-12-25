@@ -577,7 +577,7 @@ class ListingBodySecurityTest {
     }
 
     @Test
-    @DisplayName("006/FR-003 006/FR-015: 호가 추가 본문의 세 필드가 하나씩 없거나 틀린 값(0, 목록 밖 출처, 내일)이면 400이고 등록과 같은 pointer와 문구이며, 셋 다 틀리면 #/askingPrice 하나만이고, 알 수 없는 필드(version, complexId, amount), 깨진 JSON, 배열, 빈 본문은 400 #이며 호가 행이 그대로이고, 오늘 날짜의 올바른 본문은 201")
+    @DisplayName("006/FR-003 006/FR-015: 호가 추가 본문의 세 필드가 하나씩 없거나 틀린 값(0, 목록 밖 출처, 내일)이면 400이고 등록과 같은 pointer와 문구이며, 셋 다 틀리면 #/askingPrice 하나만이고, 출처와 날짜가 함께 틀리면 #/priceSource이며, 알 수 없는 필드(version, complexId, amount), 깨진 JSON, 배열, 빈 본문은 400 #이며 호가 행이 그대로이고, 오늘 날짜의 올바른 본문은 201")
     void rejectsAskingPriceBody() throws Exception {
         long id = registered();
         String before = snapshot(id);
@@ -596,6 +596,7 @@ class ListingBodySecurityTest {
                 reject(valid, "checkedOn", ABSENT),
                 reject(valid, "checkedOn", tomorrow),
                 multi(valid, "#/askingPrice", Map.of("askingPrice", "0", "priceSource", q("부동산앱"), "checkedOn", tomorrow)),
+                multi(valid, "#/priceSource", Map.of("priceSource", q("부동산앱"), "checkedOn", tomorrow)),
                 new Reject("version", open + ", \"version\": 0}", "#", UNKNOWN_FIELD),
                 new Reject("complexId", open + ", \"complexId\": " + complex + "}", "#", UNKNOWN_FIELD),
                 new Reject("amount", open + ", \"amount\": 95000}", "#", UNKNOWN_FIELD),
