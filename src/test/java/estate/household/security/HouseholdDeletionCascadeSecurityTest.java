@@ -28,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.support.Complexes;
 import estate.support.Households;
@@ -43,6 +44,7 @@ import estate.support.VisitLogs;
  * 다른 구성원의 멤버십은 그대로 둔다(US3-2, US3-6, FR-017, FR-018, data-model.md 삭제와 보존).
  * 가구 A에는 member를 들인 수락 초대(API)와, 구성원이 둘이면서 대기 중인 초대(API로 만들 수 없어 SQL)가 있고, 가구 B에는 대기 초대(API)가 있다.
  * 007 B6(가구 삭제 몫): 가구 삭제는 그 가구의 임장 기록, 체크 결과, 체크리스트 항목도 삭제하고 다른 가구의 것은 그대로 둔다(007 FR-021, US4-9). 기록은 SQL로 넣는다.
+ * 007 B6(구성원 몫): 제거와 나가기는 그 사람이 이 가구에 작성한 기록의 작성자만 비우고 기록은 남긴다(007 FR-019, US4-6).
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -215,6 +217,62 @@ class HouseholdDeletionCascadeSecurityTest {
                 .isEqualTo(rowsOf(before.visitLogChecks(), "visit_log_id", logB));
         assertThat(after.checklistItems()).as("가구 B의 항목만 그대로 남는다")
                 .isEqualTo(rowsOf(before.checklistItems(), "household_id", world.householdB()));
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/US4-6: owner가 member를 제거하면 그 member가 이 가구에 작성한 기록에서 작성자만 비고 updated_at을 포함한 나머지 열과 체크 결과, 다른 구성원의 기록, 그 사람이 다른 가구에 작성한 기록이 그대로다")
+    void removeClearsOnlyThatAuthor() throws Exception {
+        expectOnlyAuthorCleared(https(delete("/api/v1/household/members/" + world.memberA().userId())).header(HttpHeaders.ORIGIN, ORIGIN)
+                .cookie(world.ownerA().cookie()));
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/US4-6: member가 가구를 나가면 그 member가 이 가구에 작성한 기록에서 작성자만 비고 updated_at을 포함한 나머지 열과 체크 결과, 다른 구성원의 기록, 그 사람이 다른 가구에 작성한 기록이 그대로다")
+    void leaveClearsOnlyThatAuthor() throws Exception {
+        expectOnlyAuthorCleared(https(delete("/api/v1/household/membership")).header(HttpHeaders.ORIGIN, ORIGIN)
+                .cookie(world.memberA().cookie()));
+    }
+
+    /** memberA가 가구 A를 떠나는 요청(204) 전후로 모든 기록과 체크 결과의 행 전체를 비교한다. 가구 A에 memberA가 작성한 기록 둘의 author_id만 달라진다. */
+    private void expectOnlyAuthorCleared(MockHttpServletRequestBuilder departure) throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 1-1");
+        long secondListing = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 2-2");
+        long listingB = ListingWrite.register(mvc, world.ownerB().cookie(), complex, "예시동 3-3");
+        VisitLogs visitLogs = new VisitLogs(jdbc);
+        LinkedHashMap<String, Boolean> checks = new LinkedHashMap<>();
+        checks.put("채광", true);
+        checks.put("소음", false);
+        LocalDate visitedOn = LocalDate.of(2026, 10, 18);
+        Instant at = Instant.parse("2026-10-19T00:30:00.123456Z");
+        long member = world.memberA().userId();
+        List<Long> cleared = List.of(
+                visitLogs.insert(listing, member, visitedOn, 4, "가짜 메모 하나", checks, at),
+                visitLogs.insert(secondListing, member, visitedOn, null, null, checks, at));
+        visitLogs.insert(listing, world.ownerA().userId(), visitedOn, 2, "가짜 메모 둘", checks, at);
+        long logInB = visitLogs.insert(listingB, member, visitedOn, 3, "가짜 메모 셋", checks, at);
+        visitLogs.insert(listingB, world.ownerB().userId(), visitedOn, 5, "가짜 메모 넷", checks, at);
+        // 작성자를 비우며 updated_at을 바꾸거나 created_at으로 되돌리는 구현이 드러나게 두 시각을 다르게 둔다
+        jdbc.sql("update visit_log set updated_at = created_at + interval '1 day'").update();
+
+        Snapshot before = snapshot();
+        assertThat(before.visitLogs()).hasSize(5);
+        assertThat(rowsOf(before.visitLogs(), "author_id", member)).as("대상의 기록에 작성자가 있었다").extracting(row -> row.get("id"))
+                .containsExactly(cleared.get(0), cleared.get(1), logInB);
+        assertThat(before.visitLogChecks()).as("기록마다 체크 결과 둘").hasSize(10);
+
+        mvc.perform(departure).andExpect(status().isNoContent());
+
+        List<Map<String, Object>> expected = before.visitLogs().stream().map(row -> {
+            Map<String, Object> copy = new LinkedHashMap<>(row);
+            if (cleared.contains(row.get("id"))) {
+                copy.put("author_id", null);
+            }
+            return copy;
+        }).toList();
+        Snapshot after = snapshot();
+        assertThat(after.visitLogs()).as("이 가구에 작성한 기록의 작성자만 빈다").isEqualTo(expected);
+        assertThat(after.visitLogChecks()).as("체크 결과가 그대로").isEqualTo(before.visitLogChecks());
     }
 
     private static List<Map<String, Object>> rowsOf(List<Map<String, Object>> rows, String column, long id) {

@@ -30,9 +30,9 @@ class ComplexScreenController {
     record Candidates(List<Candidate> complexes) {
     }
 
-    /** listings는 관심 단지가 아니면 null이다. */
+    /** listings는 관심 단지가 아니면 null이고, 남은 매물 수와 기록 수는 관심 단지이면 0이다. */
     record Detail(long complexId, String name, String address, List<BigDecimal> areas, boolean interest,
-            List<ListingQueries.ListingSummary> listings, int remainingListingCount) {
+            List<ListingQueries.ListingSummary> listings, int remainingListingCount, int remainingVisitLogCount) {
     }
 
     private final ComplexQueries complexes;
@@ -63,8 +63,10 @@ class ComplexScreenController {
         boolean interest = listings.interestListingCounts(membership.householdId()).containsKey(complex.id());
         int remaining = interest ? 0
                 : listings.remainingListingCounts(membership.householdId()).getOrDefault(complex.id(), 0);
+        int remainingVisitLogs = interest ? 0 : listings.visitLogCount(membership.householdId(), complex.id());
         return new Detail(complex.id(), complex.name(), complex.address(), trades.areas(complex.id()), interest,
-                interest ? listings.summaries(membership.householdId(), complex.id()) : null, remaining);
+                interest ? listings.summaries(membership.householdId(), complex.id()) : null, remaining,
+                remainingVisitLogs);
     }
 
     @GetMapping("/api/v1/complexes/{complexId}/trades")

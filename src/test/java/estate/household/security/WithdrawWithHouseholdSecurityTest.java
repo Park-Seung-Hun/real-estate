@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,17 +37,21 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
 import estate.household.domain.HouseholdRole;
+import estate.support.Complexes;
 import estate.support.HouseholdLock;
 import estate.support.Households;
 import estate.support.Households.Person;
+import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * T066 B10: 가구가 있는 사람의 탈퇴 409(US4-7, US4-8, FR-021, SC-008, research R13).
  * 인증이 오래된 경우는 초 단위로 자른 시각에 Clock을 멈춘 채 로그인하고 Clock을 옮긴다(HouseholdReauthSecurityTest와 같은 방식).
  * 권한 확인기 뒤의 경쟁은 다른 연결이 커밋하지 않은 멤버십을 쥔 채 탈퇴를 보내 사용자 행 잠금을 기다리게 한 뒤 커밋한다(재인증 판정은 잠금 앞이라 5분 안의 세션으로 한다).
+ * 007 B6(구성원 몫): 임장 기록을 남긴 사람도 가구를 나가거나 삭제한 뒤 탈퇴한다(007 SC-007, US4-8).
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -193,6 +198,47 @@ class WithdrawWithHouseholdSecurityTest {
         assertThat(sessionIds(owner)).isEmpty();
         assertThat(snapshot(member)).isEqualTo(memberBefore);
         assertThat(memberBefore.sessions()).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("007/SC-007 007/US4-8: 기록을 남기고 가구를 나간 member의 탈퇴는 001대로 204이고 사용자 행과 세션 행이 삭제되며, 그 기록은 작성자만 빈 채 나머지 열과 체크 결과가 그대로 가구에 남는다")
+    void memberWithVisitLogWhoLeftWithdraws() throws Exception {
+        households.createHousehold(owner);
+        Person member = households.addMember(owner);
+        long listing = listingWithLog(member);
+        List<String> rows = new VisitLogs(jdbc).rows(listing);
+        assertThat(rows.getFirst()).as("나가기 전에는 작성자가 있다").contains("|" + listing + "|" + member.userId() + "|");
+        leave(member).andExpect(status().isNoContent());
+
+        withdraw(member).andExpect(status().isNoContent());
+
+        assertThat(userRow(member)).isNull();
+        assertThat(sessionIds(member)).isEmpty();
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("작성자만 빈 기록이 남는다").isEqualTo(VisitLogs.withoutAuthor(rows));
+    }
+
+    @Test
+    @DisplayName("007/FR-021: 자기 기록이 있는 가구를 삭제한 owner의 탈퇴는 001대로 204이고 사용자 행과 세션 행이 삭제되며 그 기록과 체크 결과는 가구를 삭제할 때 없어졌다")
+    void ownerWithVisitLogWhoDeletedWithdraws() throws Exception {
+        households.createHousehold(owner);
+        long listing = listingWithLog(owner);
+        mvc.perform(https(delete("/api/v1/household")).header(HttpHeaders.ORIGIN, ORIGIN).cookie(owner.cookie()))
+                .andExpect(status().isNoContent());
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("가구 삭제로 기록이 없어졌다").isEmpty();
+
+        withdraw(owner).andExpect(status().isNoContent());
+
+        assertThat(userRow(owner)).isNull();
+        assertThat(sessionIds(owner)).isEmpty();
+    }
+
+    /** owner의 가구에 매물 하나와 author의 기록 하나(체크 결과 열)를 API로 만들고 매물 번호를 준다. */
+    private long listingWithLog(Person author) throws Exception {
+        long complex = new Complexes(jdbc).complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, owner.cookie(), complex, "예시동 1-1");
+        VisitLogs.create(mvc, author.cookie(), listing, VisitLogs.body(LocalDate.of(2026, 10, 18), List.of(), "가짜 메모", 4));
+        assertThat(new VisitLogs(jdbc).rows(listing)).hasSize(11);
+        return listing;
     }
 
     /** 사용자 행 전체, 멤버십(가구 번호|역할, 없으면 null), 세션 번호. 세션은 요청마다 마지막 접근 시각이 바뀌어 번호만 본다. */

@@ -93,6 +93,11 @@ public final class VisitLogs {
         return rows;
     }
 
+    /** {@link #rows}에서 기록 행의 작성자(셋째 열)만 비운(-) 것. 그 매물의 기록이 모두 나간 사람의 것일 때의 기대값이다. */
+    public static List<String> withoutAuthor(List<String> rows) {
+        return rows.stream().map(row -> row.replaceFirst("^(\\d+\\|\\d+\\|)\\d+\\|", "$1-|")).toList();
+    }
+
     /** 이 가구의 항목 행 전체를 sort_order 순서의 글자로. */
     public List<String> itemRows(long householdId) {
         return jdbc.sql("select concat_ws('|', id, household_id, label, sort_order) from checklist_item where household_id = :h"

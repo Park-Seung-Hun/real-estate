@@ -61,6 +61,6 @@ class ListingController {
     @Access(Permission.LISTING_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@PathVariable String listingId, HouseholdMembership membership) {
-        listings.delete(membership.householdId(), PathIds.parse(listingId));
+        listings.delete(membership.householdId(), membership.userId(), PathIds.parse(listingId));
     }
 }

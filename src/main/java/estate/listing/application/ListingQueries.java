@@ -67,6 +67,19 @@ public class ListingQueries {
                 group by l.complex_id""");
     }
 
+    /** 가구가 그 단지의 매물에 남긴 임장 기록 수. 작성자가 비워진 기록도 센다. */
+    public int visitLogCount(long householdId, long complexId) {
+        return jdbc.sql("""
+                select count(*)
+                from visit_log v
+                join listing l on l.id = v.listing_id
+                where l.household_id = :householdId and l.complex_id = :complexId""")
+                .param("householdId", householdId)
+                .param("complexId", complexId)
+                .query(Integer.class)
+                .single();
+    }
+
     private Map<Long, Integer> counts(long householdId, String sql) {
         return jdbc.sql(sql)
                 .param("householdId", householdId)

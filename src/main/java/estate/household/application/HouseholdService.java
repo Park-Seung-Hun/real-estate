@@ -91,7 +91,7 @@ public class HouseholdService {
         }
         reauthJudge.require(lastGoogleAuthAt);
         lock(householdId);
-        // 007: 그 사람의 임장 기록 author_id 비우기를 여기(잠금 뒤, 멤버십 삭제 전)에 더한다(research R10)
+        listings.clearAuthor(householdId, target);
         if (members.deleteMembership(householdId, target) == 0) {
             throw new ProblemException(ProblemCode.NOT_FOUND);
         }
@@ -101,7 +101,7 @@ public class HouseholdService {
     @Transactional
     public void leave(long householdId, long userId) {
         lock(householdId);
-        // 007: 그 사람의 임장 기록 author_id 비우기를 여기(잠금 뒤, 멤버십 삭제 전)에 더한다(research R10)
+        listings.clearAuthor(householdId, userId);
         if (members.deleteMembership(householdId, userId) == 0) {
             throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
         }

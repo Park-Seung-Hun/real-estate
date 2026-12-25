@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -32,15 +33,18 @@ import estate.support.Complexes.Standard;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * T034 US2 단지 상세, 실거래 목록, 관심 단지 추가와 빼기(FR-005~FR-011, contracts/openapi.yaml).
  * 커서 경계와 질의 값 400은 TradeCursorSecurityTest, 잠금 순서와 404 응답 순서는 listing/security의 다른 테스트가 본다.
  * 매물이 있는 관심 단지의 상세는 부르지 않는다(매물 요약은 US3 몫).
  * 006 T032 US3 실거래 추이(006 contracts/openapi.yaml). 유효한 거래의 규칙과 기간 경계는 ValidTradeTest가 본다.
+ * 007 T055 남은 기록 수(007 contracts/openapi.yaml). 이 사례는 관심 단지의 상세도 부르므로 매물을 API로 등록한다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -282,6 +286,56 @@ class ComplexDetailTest {
 
         assertThat(trendItems(notInterest)).containsExactly(today.minusDays(30) + " 67000 1");
         assertThat(notInterest).isEqualTo(trend(world.ownerA(), complex, "59.98"));
+    }
+
+    @Test
+    @DisplayName("007/FR-018 007/US4-4: 매물 둘에 두 구성원의 기록과 작성자가 비워진 기록이 있는 관심 단지는 남은 기록 수가 0이고, 빼면 두 구성원에게 남은 매물 수 2와 기록 수 3이며(다른 단지와 다른 가구의 기록은 세지 않음), 다시 추가하면 0이고 기록 목록이 그대로다")
+    void removedComplexCountsRemainingVisitLogs() throws Exception {
+        long complex = complexes.complex("예시마을 4단지");
+        long otherComplex = complexes.complex("예시마을 5단지");
+        LocalDate visitedOn = LocalDate.of(2026, 10, 18);
+        String log = VisitLogs.body(visitedOn, List.of(), "가짜 메모", 4);
+        long first = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 1-1");
+        long second = ListingWrite.register(mvc, world.memberA().cookie(), complex, "예시동 2-2");
+        VisitLogs.create(mvc, world.ownerA().cookie(), first, log);
+        VisitLogs.create(mvc, world.memberA().cookie(), first, log);
+        new VisitLogs(jdbc).insert(second, null, visitedOn, 2, "나간 사람의 가짜 메모", new LinkedHashMap<>(), Instant.parse("2026-10-19T00:30:00Z"));
+        VisitLogs.create(mvc, world.ownerA().cookie(), ListingWrite.register(mvc, world.ownerA().cookie(), otherComplex, "예시동 3-3"), log);
+        VisitLogs.create(mvc, world.ownerB().cookie(), ListingWrite.register(mvc, world.ownerB().cookie(), complex, "예시동 4-4"), log);
+        JsonNode firstLogs = VisitLogs.list(mvc, world.memberA().cookie(), first);
+        JsonNode secondLogs = VisitLogs.list(mvc, world.memberA().cookie(), second);
+        assertThat(firstLogs.size()).isEqualTo(2);
+        assertThat(secondLogs.size()).isEqualTo(1);
+        assertRemaining(detail(world.ownerA(), complex), true, 0, 0);
+
+        assertThat(remove(world.ownerA(), complex)).isEqualTo(204);
+
+        assertRemaining(detail(world.ownerA(), complex), false, 2, 3);
+        assertRemaining(detail(world.memberA(), complex), false, 2, 3);
+
+        assertThat(add(world.memberA(), complex)).isEqualTo(204);
+
+        assertRemaining(detail(world.ownerA(), complex), true, 0, 0);
+        assertThat(VisitLogs.list(mvc, world.memberA().cookie(), first)).as("다시 추가하면 기록이 그대로").isEqualTo(firstLogs);
+        assertThat(VisitLogs.list(mvc, world.memberA().cookie(), second)).isEqualTo(secondLogs);
+    }
+
+    @Test
+    @DisplayName("007/FR-018 007/US4-4: 기록이 없는 매물 하나가 있는 단지를 빼면 남은 매물 수는 1이고 남은 기록 수는 0이다")
+    void removedComplexWithoutVisitLogs() throws Exception {
+        long complex = complexes.complex("예시마을 4단지");
+        ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 1-1");
+
+        assertThat(remove(world.ownerA(), complex)).isEqualTo(204);
+
+        assertRemaining(detail(world.ownerA(), complex), false, 1, 0);
+    }
+
+    private static void assertRemaining(JsonNode body, boolean interest, int listingCount, int visitLogCount) {
+        assertThat(body.path("interest").booleanValue()).isEqualTo(interest);
+        assertThat(body.path("remainingListingCount").intValue()).isEqualTo(listingCount);
+        assertThat(body.path("remainingVisitLogCount").isIntegralNumber()).as("remainingVisitLogCount가 정수").isTrue();
+        assertThat(body.path("remainingVisitLogCount").intValue()).isEqualTo(visitLogCount);
     }
 
     private static void assertNotInterest(JsonNode body) {

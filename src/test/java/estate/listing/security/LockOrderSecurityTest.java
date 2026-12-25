@@ -73,6 +73,8 @@ import estate.support.VisitLogs.Item;
  * 007 B5(수정과 삭제 몫): 구성원 제거, 가구 삭제와 기록 수정, 삭제가 가구 행에서, 같은 기록의 삭제와 수정, 같은 날로 바꾸는 수정 둘이 매물 행에서 줄 서는 순서.
  * 007 B5(체크리스트 몫): 같은 버전의 체크리스트 저장 둘, 체크리스트 저장과 기록 작성, 구성원 제거, 나가기, 가구 삭제와 체크리스트 저장이
  * 가구 행에서 줄 서는 순서(007 research R7).
+ * 007 B5(매물 삭제, 제거, 나가기 몫): 기록 작성과 매물 삭제가 매물 행에서, 기록 작성과 제거, 나가기, 매물 삭제와 제거, 나가기, 가구 삭제가
+ * 가구 행에서 줄 서는 순서(007 research R6).
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -913,6 +915,208 @@ class LockOrderSecurityTest {
         expectNoHousehold(save.get(10, TimeUnit.SECONDS));
         assertThat(new VisitLogs(jdbc).itemRows(w.householdA())).as("항목이 없다").isEmpty();
         assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("007/FR-020 007/SC-003 007/US4-3: 매물 행 잠금 뒤에 다른 구성원의 기록 작성, 매물 삭제가 줄 서면 작성이 201, 삭제가 409 LISTING_HAS_OTHERS_VISIT_LOG이고 매물, 호가, 기록이 남는다(매물 삭제의 매물 행 for update를 지우면 기록이 없다고 읽고 지나가 외래 키 위반이 되어 409가 아니게 실패)")
+    void listingDeletionAfterCreateIsRejected() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> creation;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            creation = submit(() -> mvc.perform(createLog(w.memberA(), listing, 0, "가짜메모")).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(deleteListing(w.ownerA(), listing)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(creation.isDone()).as("매물 행 잠금이 있는 동안 작성이 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(creation.get(10, TimeUnit.SECONDS), 201);
+        expectExactProblem(deletion.get(10, TimeUnit.SECONDS), 409, DeleteCascadeSecurityTest.LISTING_HAS_OTHERS_VISIT_LOG);
+        assertThat(listingRows(w.householdA())).as("매물 행이 남는다").containsExactly(listing);
+        assertThat(priceCount(listing)).as("호가 행이 남는다").isEqualTo(1);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("작성한 기록과 체크 결과 열이 남는다").hasSize(11);
+    }
+
+    @Test
+    @DisplayName("007/FR-020 007/US4-3: 매물 행 잠금 뒤에 자기 기록만 있는 매물의 삭제, 다른 구성원의 기록 작성이 줄 서면 삭제가 204, 작성이 404 NOT_FOUND이고 매물, 호가, 기록이 없다(작성의 매물 행 for update를 지우면 삽입이 외래 키 위반으로 404가 아니게 되어 실패)")
+    void createAfterListingDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        savedLog(w.ownerA(), listing, -1);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("삭제하는 사람의 기록이 있다").hasSize(11);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> creation;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            deletion = submit(() -> mvc.perform(deleteListing(w.ownerA(), listing)).andReturn());
+            lock.awaitWaiting(1);
+            creation = submit(() -> mvc.perform(createLog(w.memberA(), listing, 0, "가짜메모")).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("매물 행 잠금이 있는 동안 삭제가 끝나면 안 된다").isFalse();
+            assertThat(creation.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectExactProblem(creation.get(10, TimeUnit.SECONDS), 404, ResponseOrderSecurityTest.NOT_FOUND);
+        assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
+        assertThat(priceCount(listing)).as("호가 행이 없다").isZero();
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("기록과 체크 결과가 없다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/FR-020 007/US4-10: 가구 행 잠금 뒤에 구성원의 기록 작성, 그 구성원의 제거가 줄 서면 작성이 201, 제거가 204이고 그 기록이 작성자가 비워진 채 남는다(제거가 작성자 비우기를 가구 행 for update보다 먼저 하면 아직 없는 기록을 놓쳐 작성자가 남아 실패)")
+    void memberRemovalAfterCreateClearsAuthor() throws Exception {
+        World w = households.world();
+        expectAuthorClearedAfterCreate(w, write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/FR-020: 가구 행 잠금 뒤에 구성원의 기록 작성, 그 사람의 나가기가 줄 서면 작성이 201, 나가기가 204이고 그 기록이 작성자가 비워진 채 남는다(나가기가 작성자 비우기를 가구 행 for update보다 먼저 하면 아직 없는 기록을 놓쳐 작성자가 남아 실패)")
+    void leavingAfterCreateClearsAuthor() throws Exception {
+        World w = households.world();
+        expectAuthorClearedAfterCreate(w, write(delete("/api/v1/household/membership"), w.memberA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 자기 기록만 있는 매물의 삭제, 그 사람의 나가기가 줄 서면 삭제와 나가기가 모두 204이고 매물, 호가, 기록이 없다(매물 삭제의 가구 행 공유 잠금을 지우면 삭제가 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void leavingAfterListingDeletion() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        savedLog(w.memberA(), listing, -1);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("삭제하는 사람의 기록이 있다").hasSize(11);
+
+        Future<MvcResult> deletion;
+        Future<MvcResult> leaving;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            deletion = submit(() -> mvc.perform(deleteListing(w.memberA(), listing)).andReturn());
+            lock.awaitWaiting(1);
+            leaving = submit(() -> mvc.perform(write(delete("/api/v1/household/membership"), w.memberA())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(deletion.isDone()).as("가구 행 잠금이 있는 동안 매물 삭제가 끝나면 안 된다").isFalse();
+            assertThat(leaving.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(deletion.get(10, TimeUnit.SECONDS), 204);
+        expectStatus(leaving.get(10, TimeUnit.SECONDS), 204);
+        assertThat(listingRows(w.householdA())).as("매물 행이 없다").isEmpty();
+        assertThat(priceCount(listing)).as("호가 행이 없다").isZero();
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("기록과 체크 결과가 없다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/FR-020: 가구 행 잠금 뒤에 나가기, 그 사람의 매물 삭제 둘(자기 기록만 있는 매물, 기록이 없는 매물)이 줄 서면 나가기가 204, 두 삭제가 모두 403 NO_HOUSEHOLD이고 매물과 호가가 그대로이며 기록은 작성자만 빈다(매물 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서, 구성원 다시 확인을 지우면 기록이 없는 매물의 삭제가 204가 되어 실패)")
+    void listingDeletionAfterLeavingIsForbidden() throws Exception {
+        World w = households.world();
+        expectListingDeletionForbiddenAfter(w, write(delete("/api/v1/household/membership"), w.memberA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-019 007/FR-020: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 매물 삭제 둘(자기 기록만 있는 매물, 기록이 없는 매물)이 줄 서면 제거가 204, 두 삭제가 모두 403 NO_HOUSEHOLD이고 매물과 호가가 그대로이며 기록은 작성자만 빈다(매물 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서, 구성원 다시 확인을 지우면 기록이 없는 매물의 삭제가 204가 되어 실패)")
+    void listingDeletionAfterMemberRemovalIsForbidden() throws Exception {
+        World w = households.world();
+        expectListingDeletionForbiddenAfter(w, write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA()));
+    }
+
+    @Test
+    @DisplayName("007/FR-020: 가구 행 잠금 뒤에 가구 삭제, 매물 삭제가 줄 서면 가구 삭제가 204, 매물 삭제가 403 NO_HOUSEHOLD이고 매물과 가구 행이 없다(매물 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서 실패)")
+    void listingDeletionAfterHouseholdDeletionIsForbidden() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> householdDeletion;
+        Future<MvcResult> deletion;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            householdDeletion = submit(() -> mvc.perform(write(delete("/api/v1/household"), w.ownerA())).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(deleteListing(w.memberA(), listing)).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(householdDeletion.isDone()).as("가구 행 잠금이 있는 동안 가구 삭제가 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(householdDeletion.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
+        assertThat(listingRows(w.householdA())).isEmpty();
+        assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    /** memberA의 기록 작성 뒤에 그 사람이 가구를 떠나는 요청이 가구 행에서 줄 서면 작성 201, 떠나기 204이고 그 기록의 작성자가 비어 있다. */
+    private void expectAuthorClearedAfterCreate(World w, MockHttpServletRequestBuilder departure) throws Exception {
+        long listing = listingWithInterest(w);
+
+        Future<MvcResult> creation;
+        Future<MvcResult> departed;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            creation = submit(() -> mvc.perform(createLog(w.memberA(), listing, 0, "가짜메모")).andReturn());
+            lock.awaitWaiting(1);
+            departed = submit(() -> mvc.perform(departure).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(creation.isDone()).as("가구 행 잠금이 있는 동안 작성이 끝나면 안 된다").isFalse();
+            assertThat(departed.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(creation.get(10, TimeUnit.SECONDS), 201);
+        expectStatus(departed.get(10, TimeUnit.SECONDS), 204);
+        List<String> rows = new VisitLogs(jdbc).rows(listing);
+        assertThat(rows).as("작성한 기록과 체크 결과 열이 남는다").hasSize(11);
+        assertThat(rows.getFirst()).as("기록의 작성자가 비어 있다").contains("|" + listing + "|-|");
+    }
+
+    /**
+     * memberA가 가구를 떠나는 요청 뒤에 그 사람의 매물 삭제 둘(자기 기록만 있는 매물, 기록이 없는 매물)이 가구 행에서 줄 서면
+     * 떠나기 204, 삭제는 모두 403이고 두 매물과 호가가 그대로이며 기록은 작성자만 빈다.
+     */
+    private void expectListingDeletionForbiddenAfter(World w, MockHttpServletRequestBuilder departure) throws Exception {
+        long listing = listingWithInterest(w);
+        long withoutLog = ListingWrite.register(mvc, w.ownerA().cookie(), complexOf(listing), "가짜주소 2-2");
+        savedLog(w.memberA(), listing, -1);
+        VisitLogs logs = new VisitLogs(jdbc);
+        List<String> listings = ListingWrite.rows(jdbc);
+        List<String> rows = logs.rows(listing);
+        assertThat(rows).as("기록 하나와 체크 결과 열").hasSize(11);
+        assertThat(rows.getFirst()).as("떠나기 전에는 작성자가 있다").contains("|" + listing + "|" + w.memberA().userId() + "|");
+        assertThat(logs.rows(withoutLog)).isEmpty();
+
+        Future<MvcResult> departed;
+        Future<MvcResult> deletion;
+        Future<MvcResult> deletionWithoutLog;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            departed = submit(() -> mvc.perform(departure).andReturn());
+            lock.awaitWaiting(1);
+            deletion = submit(() -> mvc.perform(deleteListing(w.memberA(), listing)).andReturn());
+            lock.awaitWaiting(2);
+            deletionWithoutLog = submit(() -> mvc.perform(deleteListing(w.memberA(), withoutLog)).andReturn());
+            lock.awaitWaiting(3);
+            assertThat(departed.isDone()).as("가구 행 잠금이 있는 동안 떠나기가 끝나면 안 된다").isFalse();
+            assertThat(deletion.isDone()).isFalse();
+            assertThat(deletionWithoutLog.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(departed.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
+        expectNoHousehold(deletionWithoutLog.get(10, TimeUnit.SECONDS));
+        assertThat(ListingWrite.rows(jdbc)).as("두 매물과 호가가 그대로").isEqualTo(listings);
+        assertThat(logs.rows(listing)).as("기록은 작성자만 빈다").isEqualTo(VisitLogs.withoutAuthor(rows));
+    }
+
+    private static MockHttpServletRequestBuilder deleteListing(Person person, long listingId) {
+        return ListingWrite.DELETE.mock(String.valueOf(listingId), null).cookie(person.cookie());
     }
 
     /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 체크리스트 저장 둘(올바른 본문, 틀린 본문)이 가구 행에서 줄 서면 떠나기 204, 저장은 모두 403이고 항목이 그대로다. */

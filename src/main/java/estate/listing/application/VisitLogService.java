@@ -13,8 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import estate.common.web.ProblemCode;
 import estate.common.web.ProblemException;
-import estate.household.application.Memberships;
-import estate.household.domain.HouseholdLocks;
 import estate.listing.domain.Listing;
 import estate.listing.domain.ListingRepository;
 import estate.listing.domain.VisitLog;
@@ -34,8 +32,6 @@ public class VisitLogService {
     private record Own(long complexId, VisitLog log) {
     }
 
-    private final HouseholdLocks locks;
-    private final Memberships memberships;
     private final ListingService listingService;
     private final ListingBodies bodies;
     private final InterestComplexService interests;
@@ -44,11 +40,8 @@ public class VisitLogService {
     private final VisitLogRepository logs;
     private final Clock clock;
 
-    VisitLogService(HouseholdLocks locks, Memberships memberships, ListingService listingService, ListingBodies bodies,
-            InterestComplexService interests, ChecklistService checklists, ListingRepository listings,
-            VisitLogRepository logs, Clock clock) {
-        this.locks = locks;
-        this.memberships = memberships;
+    VisitLogService(ListingService listingService, ListingBodies bodies, InterestComplexService interests,
+            ChecklistService checklists, ListingRepository listings, VisitLogRepository logs, Clock clock) {
         this.listingService = listingService;
         this.bodies = bodies;
         this.interests = interests;
@@ -75,7 +68,7 @@ public class VisitLogService {
     /** 가구 행 잠금, 구성원 확인, 매물 행 잠금, 본문 검증, 같은 방문일 순서다. 기록과 관심 단지는 함께 저장되거나 함께 남지 않는다. */
     @Transactional
     public long create(long householdId, long userId, long listingId, String body) {
-        shareHousehold(householdId, userId);
+        listingService.shareHousehold(householdId, userId);
         long complexId = listingService.lock(householdId, listingId);
         ListingBodies.CreateVisitLog request = bodies.createVisitLog(body);
         // 같은 매물의 작성은 매물 행에서 줄을 서므로 조회 한 번이면 된다
@@ -115,16 +108,9 @@ public class VisitLogService {
         logs.delete(own.log());
     }
 
-    // 권한 확인기가 읽은 뒤 가구가 삭제되었거나 구성원이 아니게 되었으면 403 NO_HOUSEHOLD
-    private void shareHousehold(long householdId, long userId) {
-        if (!locks.share(householdId) || !memberships.isMember(householdId, userId)) {
-            throw new ProblemException(ProblemCode.NO_HOUSEHOLD);
-        }
-    }
-
     /** 가구 행 잠금, 구성원 확인, 매물 행 잠금 뒤에 기록을 읽는다. 내가 작성한 기록이 아니면 403이다. */
     private Own lockOwn(long householdId, long userId, long visitLogId) {
-        shareHousehold(householdId, userId);
+        listingService.shareHousehold(householdId, userId);
         long complexId = logs.lockListing(householdId, visitLogId)
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
         // 잠금을 기다리는 동안 삭제되었을 수 있어 잠근 뒤에 처음 읽는다
