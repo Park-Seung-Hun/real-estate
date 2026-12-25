@@ -29,6 +29,11 @@ spring:
             client-secret: ${GOOGLE_CLIENT_SECRET}
             scope: openid, email, profile
 
+server:
+  tomcat:
+    # 본문을 읽기 전에 거절한 업로드에도 응답이 가게 한다. estate.photos.max-upload-size보다 커야 하고, 작으면 연결이 끊긴다
+    max-swallow-size: 10MB
+
 estate:
   oidc:
     allowed-issuers:
@@ -59,3 +64,17 @@ estate:
     daily-limit-per-user: ${ESTATE_GEOCODER_DAILY_LIMIT:100}
     connect-timeout: 2s
     read-timeout: 3s
+  photos:
+    # 저장소 값 다섯 가운데 하나라도 비면 앱이 시작하지 않는다
+    endpoint: ${ESTATE_PHOTO_S3_ENDPOINT:}
+    region: ${ESTATE_PHOTO_S3_REGION:}
+    bucket: ${ESTATE_PHOTO_S3_BUCKET:}
+    access-key: ${ESTATE_PHOTO_S3_ACCESS_KEY:}
+    secret-key: ${ESTATE_PHOTO_S3_SECRET_KEY:}
+    # 저장소 호출 하나의 전체 시간 상한(재시도 포함)
+    timeout: 10s
+    max-upload-size: 5MB
+    # 남은 파일 정리 시각. `-`이면 정리하지 않는다
+    cleanup-cron: "0 0 4 * * *"
+    # 한 번에 지울 대상이 이 수를 넘으면 하나도 지우지 않는다
+    cleanup-max-delete: 100

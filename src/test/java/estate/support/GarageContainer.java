@@ -9,8 +9,8 @@ import org.testcontainers.utility.MountableFile;
 
 /**
  * 테스트용 Garage(S3 호환 저장소) 컨테이너. compose/garage.toml과 같은 설정으로 뜨고,
- * 시작 뒤 레이아웃, 버킷 둘, 고정 키, 원본 응답 버킷 권한까지 준비한다.
- * 키는 원본 응답 버킷에만 읽기와 쓰기 권한이 있다(spec FR-023).
+ * 시작 뒤 레이아웃, 버킷 둘, 고정 키 둘, 키마다 버킷 하나의 권한까지 준비한다.
+ * collector 키는 원본 응답 버킷에만(003 spec FR-023), 사진 키는 사진 버킷에만 읽기와 쓰기 권한이 있다.
  */
 public class GarageContainer extends GenericContainer<GarageContainer> {
 
@@ -20,6 +20,8 @@ public class GarageContainer extends GenericContainer<GarageContainer> {
     // 가짜 값. Garage 키 ID는 GK와 hex 24자, 비밀 키는 hex 64자 형식이다
     public static final String ACCESS_KEY = "GK0000000000000000000000aa";
     public static final String SECRET_KEY = "00000000000000000000000000000000000000000000000000000000000000bb";
+    public static final String PHOTO_ACCESS_KEY = "GK0000000000000000000000cc";
+    public static final String PHOTO_SECRET_KEY = "00000000000000000000000000000000000000000000000000000000000000dd";
 
     private static final int S3_PORT = 3900;
 
@@ -60,6 +62,8 @@ public class GarageContainer extends GenericContainer<GarageContainer> {
         }
         garage("key", "import", "--yes", "-n", "test-collector", ACCESS_KEY, SECRET_KEY);
         garage("bucket", "allow", RAW_BUCKET, "--key", ACCESS_KEY, "--read", "--write");
+        garage("key", "import", "--yes", "-n", "test-photos", PHOTO_ACCESS_KEY, PHOTO_SECRET_KEY);
+        garage("bucket", "allow", PHOTO_BUCKET, "--key", PHOTO_ACCESS_KEY, "--read", "--write");
     }
 
     // 레이아웃을 적용한 직후에는 버킷 생성이 잠깐 실패할 수 있다
