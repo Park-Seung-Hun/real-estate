@@ -211,7 +211,7 @@ export const isChecklistModified = (error: unknown) => errorCode(error) === 'CHE
 
 export const isListingHasOthersVisitLog = (error: unknown) => errorCode(error) === 'LISTING_HAS_OTHERS_VISIT_LOG'
 
-export const isComplexNotInterest =(error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
+export const isComplexNotInterest = (error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
 
 export const isListingModified = (error: unknown) => errorCode(error) === 'LISTING_MODIFIED'
 
