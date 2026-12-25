@@ -40,8 +40,8 @@ const TRADES = '최근 실거래'
 const LISTINGS = '등록한 매물'
 const NO_TRADES = '이 면적의 거래가 없습니다.'
 const NO_LISTINGS = '등록한 매물이 없습니다.'
-const REMOVED_NOTICE = '등록한 매물은 남고, 다시 추가하면 보입니다.'
-const REMAINING = /매물 \d+건이 남아 있습니다/
+const REMOVED_NOTICE = '매물과 임장 기록은 남고, 다시 추가하면 보입니다.'
+const REMAINING = /매물 \d+건(이|과 임장 기록 \d+개가) 남아 있습니다/
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const TREND = '실거래 추이'
 const NO_TREND = '추이에 표시할 거래가 없습니다.'
@@ -94,8 +94,8 @@ const trendOf = (...items: ReturnType<typeof deal>[]): Reply => ({
   body: { from: '2021-12-25', to: '2026-12-25', items },
 })
 
-type Detail = { areas: number[]; interest: boolean; remaining: number }
-const detailOf = ({ areas, interest, remaining }: Detail): Reply => ({
+type Detail = { areas: number[]; interest: boolean; remaining: number; remainingLogs: number }
+const detailOf = ({ areas, interest, remaining, remainingLogs }: Detail): Reply => ({
   status: 200,
   body: {
     complexId: ID,
@@ -105,6 +105,7 @@ const detailOf = ({ areas, interest, remaining }: Detail): Reply => ({
     interest,
     listings: interest ? [] : null,
     remainingListingCount: interest ? 0 : remaining,
+    remainingVisitLogCount: interest ? 0 : remainingLogs,
   },
 })
 
@@ -144,7 +145,7 @@ type Options = Partial<Detail> & { detail?: Outcome; trades?: TradesRoute; trend
 
 /** 관심 단지 여부를 갖는 서버 흉내. 추가와 빼기는 요청을 받은 순간 상태를 바꾼다. trend가 없으면 추이는 mockApi의 기본 응답(빈 추이)이다. */
 function server({ detail, trades = standardTrades, trend, list, ...initial }: Options = {}) {
-  const state: Detail = { areas: [59.9, 84.97, 114], interest: false, remaining: 0, ...initial }
+  const state: Detail = { areas: [59.9, 84.97, 114], interest: false, remaining: 0, remainingLogs: 0, ...initial }
   api = mockApi((call) => {
     if (call.method === 'GET' && call.path === '/api/v1/me') return me
     if (call.method === 'GET' && call.path === '/api/v1/household') return members
@@ -634,6 +635,30 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     await openDetail()
     screen.getByText('등록한 매물 2건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
     expectNotInterestView()
+  })
+
+  /** 안내가 보이는 상태에서 다시 추가하면 관심 단지의 모습이 되고 두 안내가 모두 없다(expectInterestView의 REMAINING). */
+  async function expectNoticeGoneAfterAdd() {
+    press(ADD)
+    await screen.findByRole('button', { name: REMOVE })
+    await settle()
+    expectInterestView()
+  }
+
+  it('007/US4-4 007/FR-018: 남은 임장 기록이 있으면 매물 수와 기록 수를 함께 담은 안내가 보이고, 다시 추가해 관심 단지가 되면 없다', async () => {
+    server({ remaining: 2, remainingLogs: 3 })
+    await openDetail()
+    screen.getByText('등록한 매물 2건과 임장 기록 3개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
+    expect(screen.getAllByText(REMAINING)).toHaveLength(1)
+    await expectNoticeGoneAfterAdd()
+  })
+
+  it('007/US4-4 007/FR-018: 남은 임장 기록이 0개면 매물 수만 담은 안내가 보이고 임장 기록이라는 글자가 없으며, 다시 추가해 관심 단지가 되면 없다', async () => {
+    server({ remaining: 2, remainingLogs: 0 })
+    await openDetail()
+    screen.getByText('등록한 매물 2건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
+    expect(document.body.textContent).not.toContain('임장 기록')
+    await expectNoticeGoneAfterAdd()
   })
 
   it('FR-009: 관심 단지이면 빼기, 등록한 매물 절, 매물 없음 문구, 매물 등록 버튼이 보인다', async () => {

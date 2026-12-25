@@ -14,7 +14,8 @@ export const CUSTOM = '직접 입력'
 export const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
 export const DELETED = '이미 삭제된 매물입니다.'
 export const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
-export const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
+export const DELETE_WARNING = '매물과 호가 기록, 내 임장 기록이 삭제되고 되돌릴 수 없습니다.'
+export const OTHERS_LOG = '다른 구성원의 기록이 있어 지울 수 없습니다'
 export const RETRY = '잠시 후 다시 시도해 주세요.'
 export const ADD_PRICE = '호가 추가'
 export const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
@@ -114,6 +115,7 @@ export const complexBody = {
   interest: true,
   listings: [],
   remainingListingCount: 0,
+  remainingVisitLogCount: 0,
 }
 
 // 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값

@@ -45,6 +45,7 @@ import {
   NAME,
   notFound,
   openAt,
+  OTHERS_LOG,
   PAGE,
   PRICE_LINE,
   RELOAD,
@@ -75,6 +76,17 @@ const unchanged = {
   version: 3,
 }
 const listingModified: Reply = { status: 409, body: { status: 409, code: 'LISTING_MODIFIED' } }
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 예시
+const hasOthersVisitLog: Reply = {
+  status: 409,
+  body: {
+    type: 'https://example.com/problems/listing-has-others-visit-log',
+    title: '다른 구성원의 기록이 있는 매물입니다',
+    status: 409,
+    detail: '다른 구성원의 기록이 있어 지울 수 없습니다',
+    code: 'LISTING_HAS_OTHERS_VISIT_LOG',
+  },
+}
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
 
@@ -132,6 +144,7 @@ function server(over: Partial<typeof initial> = {}, route?: (call: ApiCall) => O
           interest: true,
           listings: [{ listingId, dong, ho, exclusiveArea, status }],
           remainingListingCount: 0,
+          remainingVisitLogCount: 0,
         },
       }
     }
@@ -515,8 +528,30 @@ describe('매물 삭제(004/US4-7, 004/FR-020)', () => {
     fireEvent.click(dialogButton('삭제'))
     await screen.findByText(RETRY)
     await settle()
+    expect(screen.queryByText(OTHERS_LOG)).toBeNull()
     expect(window.location.pathname).toBe(EDIT_PAGE)
     expect(field('호').value).toBe('1203호')
     expect(deletes()).toHaveLength(1)
+  })
+
+  it('007/US4-1 007/FR-017: 다른 구성원의 기록이 있어 삭제가 409면 창이 닫히고 그 안내만 보이며, 수정 화면과 입력한 값이 그대로이고 매물 삭제를 다시 누를 수 있다', async () => {
+    server({}, (call) => (call.method === 'DELETE' ? hasOthersVisitLog : undefined))
+    await openEdit()
+    fill('호', '502호')
+    openDialog()
+    expect(screen.queryByText(OTHERS_LOG)).toBeNull()
+    fireEvent.click(dialogButton('삭제'))
+    await screen.findByText(OTHERS_LOG)
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(RETRY)).toBeNull()
+    // 상태를 바꾸라는 안내가 없다. 수정 화면에는 상태 입력란도 없어 글자 자체가 없어야 한다
+    expect(document.body.textContent).not.toContain('상태')
+    expect(window.location.pathname).toBe(EDIT_PAGE)
+    expect(field('호').value).toBe('502호')
+    expect(deletes()).toHaveLength(1)
+
+    expect(button(DELETE).disabled).toBe(false)
+    openDialog().getByText(DELETE_WARNING)
   })
 })

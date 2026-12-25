@@ -16,7 +16,7 @@ import { TradeTrend } from './TradeTrend'
 type Handlers = { snapshot: () => () => boolean; onNoHousehold: () => void; onUnauthenticated: () => void }
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
-const REMOVED = '등록한 매물은 남고, 다시 추가하면 보입니다.'
+const REMOVED = '매물과 임장 기록은 남고, 다시 추가하면 보입니다.'
 const TOAST_MS = 4000
 const PAGE_SIZE = 20
 
@@ -163,7 +163,11 @@ export function ComplexDetailPage({
       {detail && (
         <>
           {!detail.interest && detail.remainingListingCount > 0 && (
-            <p>{`등록한 매물 ${detail.remainingListingCount}건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.`}</p>
+            <p>
+              {`등록한 매물 ${detail.remainingListingCount}건` +
+                (detail.remainingVisitLogCount > 0 ? `과 임장 기록 ${detail.remainingVisitLogCount}개가` : '이') +
+                ' 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.'}
+            </p>
           )}
           {detail.areas.length > 0 && area !== null && (
             <>

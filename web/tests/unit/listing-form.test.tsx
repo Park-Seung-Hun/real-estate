@@ -170,6 +170,7 @@ function server({ interest = true, areas = [59.98, 84.9], listings = [], post = 
           interest,
           listings: interest ? listings : null,
           remainingListingCount: 0,
+          remainingVisitLogCount: 0,
         },
       }
     }
@@ -931,11 +932,11 @@ describe('단지 상세의 매물 목록(US2-8)', () => {
 })
 
 describe('가구 삭제 확인 문구(FR-022)', () => {
-  it('삭제 자료 안내에 관심 단지, 매물과 호가 기록이 들어 있다', async () => {
+  it('007/FR-021: 삭제 자료 안내에 관심 단지, 매물과 호가 기록, 임장 기록, 체크리스트 항목이 들어 있다', async () => {
     server()
     openPage('/household/delete')
     await screen.findByText(
-      '가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록이 삭제되며 되돌릴 수 없습니다.',
+      '가구를 삭제하면 가구, 구성원 2명의 연결, 보낸 초대, 관심 단지, 매물과 호가 기록, 임장 기록, 체크리스트 항목이 삭제되며 되돌릴 수 없습니다.',
     )
   })
 })

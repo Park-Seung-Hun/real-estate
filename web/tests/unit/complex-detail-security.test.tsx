@@ -84,6 +84,7 @@ const detailOf = (interest: boolean): Reply => ({
     interest,
     listings: interest ? [] : null,
     remainingListingCount: 0,
+    remainingVisitLogCount: 0,
   },
 })
 const trade = (tradeId: number, dealDate: string, floor: number, exclusiveArea: number, amount: number) => ({

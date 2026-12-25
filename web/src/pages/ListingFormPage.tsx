@@ -7,6 +7,7 @@ import {
   deleteListing,
   getComplex,
   getListing,
+  isListingHasOthersVisitLog,
   isListingModified,
   locateAddress,
   updateListing,
@@ -21,6 +22,7 @@ import type { Handlers } from './useListingErrors'
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
+const OTHERS_LOG = '다른 구성원의 기록이 있어 지울 수 없습니다'
 const CUSTOM = 'custom'
 
 // 서버의 detail과 같은 문구(research R8). 화면은 서버에서 pointer만 읽는다.
@@ -273,9 +275,9 @@ export function ListingFormPage({
     send(
       () => deleteListing(id),
       () => navigate(`/complexes/${complexId}`, { replace: true }),
-      () => {
+      (error) => {
         setConfirming(false)
-        setFailure(RETRY)
+        setFailure(isListingHasOthersVisitLog(error) ? OTHERS_LOG : RETRY)
       },
     )
   }
@@ -364,7 +366,7 @@ export function ListingFormPage({
         {editing && confirming && (
           <div className="sheet-backdrop">
             <div className="sheet" role="dialog" aria-modal="true" aria-label="매물 삭제">
-              <p>매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.</p>
+              <p>매물과 호가 기록, 내 임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
               <button className="button" type="button" disabled={saving} onClick={() => remove(listingId)}>
                 삭제
               </button>
