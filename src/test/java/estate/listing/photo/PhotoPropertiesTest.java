@@ -60,11 +60,12 @@ class PhotoPropertiesTest {
     }
 
     @Test
-    @DisplayName("008/FR-023: 정리가 한 번에 삭제할 수 있는 수는 1이면 되고 0이면 설정 이름을 알리는 예외다")
+    @DisplayName("008/FR-023: 정리가 한 번에 삭제할 수 있는 수는 1이면 되고 0이나 음수면 설정 이름을 알리는 예외다")
     void rejectsCleanupMaxDeleteBelowOne() {
         assertThat(withLimits(TIMEOUT, MAX_UPLOAD_SIZE, 1).cleanupMaxDelete()).isEqualTo(1);
 
         assertRejected(TIMEOUT, MAX_UPLOAD_SIZE, 0, "estate.photos.cleanup-max-delete");
+        assertRejected(TIMEOUT, MAX_UPLOAD_SIZE, -1, "estate.photos.cleanup-max-delete");
     }
 
     @Test
