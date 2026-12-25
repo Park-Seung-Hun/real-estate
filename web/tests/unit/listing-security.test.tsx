@@ -1074,8 +1074,8 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
   it('007/FR-022: 로그아웃 뒤 늦게 온 기록 수정의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(saveEdit, unauthenticated))
   it('007/FR-022: 로그아웃 뒤 늦게 온 기록 삭제의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deleteLog, unauthenticated))
 
-  it('007/FR-012: 수정 화면의 매물 조회의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editRead), 10_000)
-  it('007/FR-012: 수정 화면의 기록 목록의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editLogs), 10_000)
+  it('007/FR-009: 수정 화면의 매물 조회의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editRead), 10_000)
+  it('007/FR-009: 수정 화면의 기록 목록의 404면 매물 삭제 안내를 보이고 2초 뒤 단지 상세로 replace 한다', () => expectGoneAfter404(editLogs), 10_000)
 
   it('007/FR-018 007/US2-9: 수정 화면의 매물 조회의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(editRead))
   it('007/FR-018 007/US2-9: 수정 화면의 기록 목록의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(editLogs))
