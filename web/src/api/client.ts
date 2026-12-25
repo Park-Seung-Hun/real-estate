@@ -168,6 +168,16 @@ export type UpdateListing = {
   version: number
 }
 
+// 005의 형식(specs/005-map-location/contracts/openapi.yaml). FOUND가 아니면 나머지 값은 null이다.
+export type MapLocation = {
+  result: 'FOUND' | 'NOT_FOUND' | 'LIMIT_EXCEEDED' | 'UNAVAILABLE'
+  lat: number | null
+  lng: number | null
+  matchedAddress: string | null
+  mapKey: string | null
+  mapDomain: string | null
+}
+
 export const isComplexNotInterest = (error: unknown) => errorCode(error) === 'COMPLEX_NOT_INTEREST'
 
 export const isListingModified = (error: unknown) => errorCode(error) === 'LISTING_MODIFIED'
@@ -219,3 +229,9 @@ export const updateListingStatus = async (listingId: number, status: ListingStat
 export const deleteListing = async (listingId: number): Promise<void> => {
   await request('DELETE', `/api/v1/household/listings/${listingId}`)
 }
+
+export const getListingLocation = async (listingId: number): Promise<MapLocation> =>
+  (await request('GET', `/api/v1/household/listings/${listingId}/location`)).json()
+
+export const locateAddress = async (address: string): Promise<MapLocation> =>
+  (await request('POST', '/api/v1/household/listings/location', { address })).json()
