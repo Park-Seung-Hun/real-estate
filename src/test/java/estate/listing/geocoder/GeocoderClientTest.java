@@ -208,8 +208,11 @@ class GeocoderClientTest {
             "{}",
             "{\"response\":{\"status\":\"OK\"}}",
             "{\"response\":{\"status\":\"OK\",\"result\":{\"point\":{\"y\":37.5}}}}",
-            "{\"response\":{\"status\":\"OK\",\"result\":{\"point\":{\"x\":127.25}}}}"})
-    @DisplayName("005/FR-010: JSON이 아니거나 response나 좌표가 없으면 UNAVAILABLE이고 도로명을 시도하지 않는다")
+            "{\"response\":{\"status\":\"OK\",\"result\":{\"point\":{\"x\":127.25}}}}",
+            // 좌표는 정상이지만 상태가 OK가 아닌 본문: 상태를 보지 않는 구현이면 찾음이 된다
+            "{\"response\":{\"result\":{\"point\":{\"x\":127.25,\"y\":37.5}}}}",
+            "{\"response\":{\"status\":\"MAYBE\",\"result\":{\"point\":{\"x\":127.25,\"y\":37.5}}}}"})
+    @DisplayName("005/FR-010: JSON이 아니거나 response나 좌표가 없거나 상태가 OK가 아니면 UNAVAILABLE이고 도로명을 시도하지 않는다")
     void isUnavailableWhenBodyCannotBeRead(String body) {
         FakeGeocoderServer.willReturn(ADDRESS, "PARCEL", Reply.body(body));
 

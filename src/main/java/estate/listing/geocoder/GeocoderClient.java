@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 브이월드 지오코더로 주소를 좌표로 바꾼다(research R4). 재시도하지 않는다.
+ * 브이월드 지오코더로 주소를 좌표로 변환한다(research R4). 재시도하지 않는다.
  * 주소, 키, 요청 주소, 응답 본문, 예외 객체는 로그에 넘기지 않고 이유의 종류만 남긴다(research R7).
  */
 @Component
