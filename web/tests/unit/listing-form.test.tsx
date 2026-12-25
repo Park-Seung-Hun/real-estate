@@ -28,16 +28,22 @@ import {
   ADDRESS,
   controls,
   CUSTOM,
+  expectMessages,
+  type Field,
   field,
+  FIELDS,
   fill,
   fillRequiredExceptAddress,
   ID,
+  invalidAt,
+  MESSAGES,
   NAME,
   openAt,
   PAGE,
   PRICE_LINE,
   priceHistory,
   SAVE_FAILED,
+  SERVER_DETAIL,
 } from './listing-page'
 
 const SUBMIT = '매물 등록'
@@ -48,33 +54,9 @@ const LOGIN = 'Google 계정으로 로그인'
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const NO_VISIT = '방문 일시 없음'
 const NO_LISTINGS = '등록한 매물이 없습니다.'
-const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const CREATE = '가구 만들기'
 const HOUSEHOLD_PATH = '/api/v1/household'
-
-const MESSAGES = {
-  dong: '동은 1자 이상 20자 이하로 입력해 주세요.',
-  ho: '호는 20자 이하로 입력해 주세요.',
-  exclusiveArea: '전용면적은 1.00부터 999.99까지 입력해 주세요.',
-  address: '주소는 1자 이상 100자 이하로 입력해 주세요.',
-  visitAt: '방문 일시를 날짜와 시각으로 입력해 주세요.',
-  askingPrice: '호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.',
-  priceSource: '호가 출처를 목록에서 골라 주세요.',
-  checkedOn: '호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.',
-}
-type Field = keyof typeof MESSAGES
-const FIELDS = Object.keys(MESSAGES) as Field[]
-const LABELS: Record<Field, string> = {
-  dong: '동',
-  ho: '호',
-  exclusiveArea: '전용면적',
-  address: '주소',
-  visitAt: '방문 일시',
-  askingPrice: '호가(만원)',
-  priceSource: '호가 출처',
-  checkedOn: '호가 확인 날짜',
-}
 
 const NEW_PAGE = `${PAGE}/listings/new`
 const NEW_ID = 501
@@ -124,18 +106,6 @@ const problem = (status: number, code: string): Reply => ({
   body: { type: 'https://example.com/problems/test', title: '요청 실패', status, detail: SERVER_DETAIL, code },
 })
 const notFound = problem(404, 'NOT_FOUND')
-
-const invalidAt = (pointer: string): Reply => ({
-  status: 400,
-  body: {
-    type: 'https://example.com/problems/validation-failed',
-    title: '입력값을 확인해 주세요',
-    status: 400,
-    detail: '입력값 하나를 확인해 주세요.',
-    code: 'VALIDATION_FAILED',
-    errors: [{ pointer, detail: SERVER_DETAIL }],
-  },
-})
 
 const twoMembers: Reply = {
   status: 200,
@@ -268,23 +238,6 @@ function makeVisitPartial() {
     configurable: true,
     get: () => ({ badInput: true, valid: false }),
   })
-}
-
-/** shown의 문구만 보이고, 각 문구 바로 앞의 입력 요소가 그 입력란이다. */
-function expectMessages(shown: Field[]) {
-  for (const name of FIELDS) {
-    if (!shown.includes(name)) {
-      expect(screen.queryByText(MESSAGES[name]), name).toBeNull()
-      continue
-    }
-    const message = screen.getByText(MESSAGES[name])
-    const above = controls()
-      .filter((c) => c.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .at(-1)
-    const own: (HTMLElement | null)[] = [screen.getByLabelText(LABELS[name])]
-    if (name === 'exclusiveArea') own.push(screen.queryByLabelText(CUSTOM))
-    expect(own, name).toContain(above)
-  }
 }
 
 /** 저장을 누르면 name의 문구만 그 입력란 아래에 보이고, 요청은 없고, 입력값이 남는다. */
