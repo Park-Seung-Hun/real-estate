@@ -663,6 +663,39 @@ describe('입력한 주소의 위치 요청의 응답(005/FR-014, 005/US2-6, 005
     await expectOnlyLoginScreen()
   })
 
+  it('005/FR-014: 입력한 주소의 위치 요청의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async () => {
+    api = mockApi(server({ locate: () => unauthenticated }).handler)
+    const hold = await reach(locate)
+    await leaveToHome()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  })
+
+  it('005/FR-014: 입력한 주소의 위치 요청의 403 NO_HOUSEHOLD가 첫 화면으로 돌아간 뒤 와도 가구 목록을 다시 읽고 가구 없음 화면이다', async () => {
+    const { state, handler } = server({ locate: () => noHousehold })
+    api = mockApi(handler)
+    const hold = await reach(locate)
+    await leaveToHome()
+    const reads = householdReads(api).length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+    // 첫 화면이 열린 뒤 다른 탭에서 가구가 삭제되었다
+    state.household = noHousehold
+    act(() => hold.release())
+
+    // 가구 없음 화면은 403이 아니라 다시 읽은 목록이 정한다
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads(api)).toHaveLength(reads + 1)
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+
+    act(() => reread.release())
+    await screen.findByText(NO_HOUSEHOLD)
+    expectNoListing()
+  })
+
   it('005/FR-014: 로그아웃 뒤 늦게 온 입력한 주소의 위치 요청의 403 NO_HOUSEHOLD는 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', async () => {
     api = mockApi(server({ locate: () => noHousehold }).handler)
     const hold = await reach(locate)
