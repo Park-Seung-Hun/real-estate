@@ -277,6 +277,13 @@ async function backTo(heading: string, path: string) {
   expect(window.location.pathname).toBe(path)
 }
 
+/** 구성원 목록의 첫 사람이 내가 아닌 가구 */
+function otherFirst() {
+  const [mine] = (members.body as { members: object[] }).members
+  const other = { ...mine, userId: 2, displayName: '아빠', role: 'member', loginEmail: 'user2@example.com', me: false }
+  return { household: { status: 200, body: { members: [other, mine] } } }
+}
+
 /** page의 화면을 열 때 path의 조회가 500이면 다시 시도 안내만 보이고 입력란이 없다. */
 async function loadFails(path: string, page = NEW_LOG_PAGE) {
   server({ broken: path, logs: [visitLogOf()] })
@@ -325,11 +332,15 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
   })
 
   it('007/US1-2 007/FR-002: 구성원 목록의 첫 사람이 내가 아니면 작성자 문단은 첫 사람이 아니라 내 표시 이름이다', async () => {
-    const [mine] = (members.body as { members: object[] }).members
-    const other = { ...mine, userId: 2, displayName: '아빠', role: 'member', loginEmail: 'user2@example.com', me: false }
-    server({ household: { status: 200, body: { members: [other, mine] } } })
+    server(otherFirst())
     await openForm()
     screen.getByText('작성자: 엄마(나)')
+  })
+
+  it('007/FR-010: 작성 화면에는 "기록 삭제"가 없다', async () => {
+    server()
+    await openForm()
+    expect(screen.queryByRole('button', { name: DELETE_LOG })).toBeNull()
   })
 
   it('007/US1-2 007/FR-002: 호가 없는 매물의 동호수 문단은 동만 보인다', async () => {
@@ -721,6 +732,12 @@ describe('수정 화면(007/US2-1, 007/US2-2, 007/FR-009)', () => {
 
     const sent = api.calls.slice(at).map((call) => `${call.method} ${call.path}`)
     expect(sent.sort()).toEqual([`GET ${LISTING_PATH}`, `GET ${LOGS_PATH}`])
+  })
+
+  it('007/US2-1 007/FR-009: 구성원 목록의 첫 사람이 내가 아니면 수정 화면의 작성자 문단은 첫 사람이 아니라 내 표시 이름이다', async () => {
+    server({ ...otherFirst(), logs: [visitLogOf()] })
+    await openEdit()
+    screen.getByText('작성자: 엄마(나)')
   })
 
   it('007/US2-1 007/FR-009: 메모와 점수가 없는 기록은 두 입력란이 비어 있다', async () => {
