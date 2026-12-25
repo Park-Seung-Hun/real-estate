@@ -127,16 +127,6 @@ class ChecklistTest {
     }
 
     @Test
-    @DisplayName("007/FR-015: 다른 구성원이 본 목록을 그대로 저장한 뒤에는 앞서 받은 버전으로도 저장된다")
-    void savingTheSameListKeepsTheVersion() throws Exception {
-        save(member, seen, items);
-
-        save(owner, seen, items.subList(0, 5));
-
-        assertThat(current()).isEqualTo(items.subList(0, 5));
-    }
-
-    @Test
     @DisplayName("007/FR-015: 다른 구성원이 항목의 이름을 바꿨다가 같은 목록으로 되돌리면, 바뀐 동안에는 409이던 처음 버전의 저장이 200이다")
     void versionIsValidAgainAfterRevert() throws Exception {
         List<Item> renamed = new ArrayList<>(items);

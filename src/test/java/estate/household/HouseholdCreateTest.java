@@ -14,6 +14,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import jakarta.servlet.http.Cookie;
 
@@ -54,8 +55,8 @@ class HouseholdCreateTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> MEMBER_KEYS = Set.of("userId", "displayName", "role", "loginEmail", "emailVerified", "me");
     private static final String ITEM_FAILURE = "test: checklist_item insert rejected";
-    private static final List<String> DEFAULT_ITEMS = List.of("1|채광", "2|통풍", "3|소음", "4|누수와 결로", "5|수압과 배수",
-            "6|주차", "7|엘리베이터", "8|조망과 향", "9|동 위치", "10|주변 환경");
+    private static final List<String> DEFAULT_ITEMS = IntStream.rangeClosed(1, 10)
+            .mapToObj(i -> i + "|" + VisitLogs.DEFAULT_LABELS.get(i - 1)).toList();
 
     @Autowired
     MockMvc mvc;

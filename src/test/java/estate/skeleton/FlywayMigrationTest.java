@@ -3,6 +3,7 @@ package estate.skeleton;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import estate.support.IntegrationTest;
+import estate.support.VisitLogs;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -50,8 +51,7 @@ class FlywayMigrationTest {
 
             Set<Long> ids = new HashSet<>();
             for (long household : List.of(1L, 2L)) {
-                assertThat(column("label", household, String.class)).containsExactly("채광", "통풍", "소음", "누수와 결로",
-                        "수압과 배수", "주차", "엘리베이터", "조망과 향", "동 위치", "주변 환경");
+                assertThat(column("label", household, String.class)).containsExactlyElementsOf(VisitLogs.DEFAULT_LABELS);
                 assertThat(column("sort_order", household, Integer.class))
                         .isEqualTo(IntStream.rangeClosed(1, 10).boxed().toList());
                 ids.addAll(column("id", household, Long.class));

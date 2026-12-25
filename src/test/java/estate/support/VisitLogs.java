@@ -32,8 +32,13 @@ import tools.jackson.databind.ObjectMapper;
  */
 public final class VisitLogs {
 
+    /** 새 가구가 받는 체크리스트 기본 항목의 이름을 정해진 순서대로. */
+    public static final List<String> DEFAULT_LABELS = List.of("채광", "통풍", "소음", "누수와 결로", "수압과 배수", "주차", "엘리베이터",
+            "조망과 향", "동 위치", "주변 환경");
+    /** 체크리스트 조회와 저장의 경로. */
+    public static final String CHECKLIST = "/api/v1/household/checklist-items";
+
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String CHECKLIST = "/api/v1/household/checklist-items";
 
     private final JdbcClient jdbc;
 
@@ -182,6 +187,11 @@ public final class VisitLogs {
         List<Item> items = new ArrayList<>();
         checklist.path("items").forEach(item -> items.add(new Item(item.path("checklistItemId").longValue(), item.path("label").stringValue())));
         return items;
+    }
+
+    /** {@link #items}의 항목 번호를 그 순서대로. */
+    public static List<Long> itemIds(JsonNode checklist) {
+        return items(checklist).stream().map(Item::id).toList();
     }
 
     /** 체크리스트 저장 본문. version은 checklist가 준 본문의 것이다. 새 항목에는 번호 필드를 넣지 않는다. */

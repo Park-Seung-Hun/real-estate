@@ -1,11 +1,9 @@
 package estate.listing.security;
 
 import static estate.support.Households.secure;
-import static estate.support.Households.write;
 import static estate.support.Https.https;
 import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -87,7 +85,6 @@ class VisitLogSecurityTest {
     private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String CHECKLIST = "/api/v1/household/checklist-items";
     private static final String MEMO = "유출확인메모QZ71";
     /** 끝이 잘린 JSON. */
     private static final String BROKEN = "{\"visitedOn\": ";
@@ -145,7 +142,7 @@ class VisitLogSecurityTest {
     @Test
     @DisplayName("007/FR-022 007/US1-13: 체크리스트 조회와 기록 목록은 로그인이 없으면 401 UNAUTHENTICATED, 가구가 없으면 403 NO_HOUSEHOLD이고 구성원에게는 200이다")
     void readsRequireLoginAndHousehold() throws Exception {
-        for (String path : List.of(CHECKLIST, VisitLogs.path(String.valueOf(listing)))) {
+        for (String path : List.of(VisitLogs.CHECKLIST, VisitLogs.path(String.valueOf(listing)))) {
             expectExactProblem(mvc.perform(https(get(path))).andReturn(), 401, ResponseOrderSecurityTest.UNAUTHENTICATED);
             expectExactProblem(mvc.perform(secure(get(path), world.loner())).andReturn(), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
             mvc.perform(secure(get(path), world.memberA())).andExpect(status().isOk());
@@ -229,7 +226,7 @@ class VisitLogSecurityTest {
     void removedComplexListIsConflict() throws Exception {
         VisitLogs.create(mvc, world.ownerA().cookie(), listing, VisitLogs.body(today, List.of(), MEMO, null));
         assertThat(VisitLogs.list(mvc, world.ownerA().cookie(), listing).toString()).as("빼기 전에는 메모가 보인다").contains(MEMO);
-        removeInterest();
+        Complexes.removeInterest(mvc, world.ownerA(), complex);
 
         for (Person person : List.of(world.ownerA(), world.memberA())) {
             MvcResult result = list(person);
@@ -345,7 +342,7 @@ class VisitLogSecurityTest {
         String invalid = VisitLogs.updateBody(today.plusDays(1), List.of(), null, null);
         String sameDay = VisitLogs.updateBody(today.minusDays(1), List.of(), null, null);
         List<String> rows = logs.rows(listing);
-        removeInterest();
+        Complexes.removeInterest(mvc, world.ownerA(), complex);
 
         expectExactProblem(send(VisitLogs.updateRequest(others, invalid), world.ownerA()), 403, PERMISSION_DENIED);
         expectExactProblem(send(VisitLogs.updateRequest(own, invalid), world.ownerA()), 400, INVALID_VISITED_ON);
@@ -529,17 +526,13 @@ class VisitLogSecurityTest {
         return VisitLogs.create(mvc, person.cookie(), listing, VisitLogs.body(visitedOn, List.of(), null, null));
     }
 
-    private void removeInterest() throws Exception {
-        mvc.perform(write(delete("/api/v1/household/interest-complexes/" + complex), world.ownerA())).andExpect(status().isNoContent());
-    }
-
     private static MockHttpServletRequestBuilder changeFromOtherOrigin(HttpMethod method, String id, String body) {
         return https(request(method, VisitLogs.logPath(id))).header(HttpHeaders.ORIGIN, "https://evil.example.com")
                 .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private static MockHttpServletRequestBuilder saveChecklistFromOtherOrigin(String body) {
-        return https(put(CHECKLIST)).header(HttpHeaders.ORIGIN, "https://evil.example.com").contentType(MediaType.APPLICATION_JSON).content(body);
+        return https(put(VisitLogs.CHECKLIST)).header(HttpHeaders.ORIGIN, "https://evil.example.com").contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private MvcResult create(Person person, String body) throws Exception {
@@ -556,8 +549,6 @@ class VisitLogSecurityTest {
     }
 
     private List<Long> itemIds(Person person) throws Exception {
-        List<Long> ids = new ArrayList<>();
-        VisitLogs.checklist(mvc, person.cookie()).path("items").forEach(item -> ids.add(item.path("checklistItemId").longValue()));
-        return ids;
+        return VisitLogs.itemIds(VisitLogs.checklist(mvc, person.cookie()));
     }
 }

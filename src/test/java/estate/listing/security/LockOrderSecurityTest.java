@@ -702,12 +702,12 @@ class LockOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("007/FR-020 007/US4-10: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 기록 수정, 같은 기록의 삭제가 줄 서면 제거가 204, 수정과 삭제가 403 NO_HOUSEHOLD이고 기록의 방문일, 메모, 점수, 체크 결과, updated_at이 그대로다(수정이나 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)나 awaitWaiting(3)에서, 구성원 다시 확인을 지우면 403 NO_HOUSEHOLD가 아니게 되어 실패)")
+    @DisplayName("007/FR-019 007/FR-020 007/US4-10: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 기록 수정, 같은 기록의 삭제가 줄 서면 제거가 204, 수정과 삭제가 403 NO_HOUSEHOLD이고, 방문일, 메모, 점수, 체크 결과, updated_at까지 제거된 사람의 기록이 작성자만 비고 그대로 남는다(수정이나 삭제의 가구 행 공유 잠금을 지우면 awaitWaiting(2)나 awaitWaiting(3)에서, 구성원 다시 확인을 지우면 403 NO_HOUSEHOLD가 아니게 되어 실패)")
     void changeAfterMemberRemovalIsForbidden() throws Exception {
         World w = households.world();
         long listing = listingWithInterest(w);
         long log = savedLog(w.memberA(), listing, -1);
-        List<String> rows = rowsWithoutAuthor(listing);
+        List<String> rows = new VisitLogs(jdbc).rows(listing);
         assertThat(rows).as("기록 하나와 체크 결과 열").hasSize(11);
 
         Future<MvcResult> removal;
@@ -730,7 +730,7 @@ class LockOrderSecurityTest {
         expectStatus(removal.get(10, TimeUnit.SECONDS), 204);
         expectNoHousehold(update.get(10, TimeUnit.SECONDS));
         expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
-        assertThat(rowsWithoutAuthor(listing)).as("제거된 사람의 기록이 그대로").isEqualTo(rows);
+        assertThat(new VisitLogs(jdbc).rows(listing)).as("제거된 사람의 기록은 작성자만 빈다").isEqualTo(VisitLogs.withoutAuthor(rows));
     }
 
     @Test
@@ -1203,11 +1203,6 @@ class LockOrderSecurityTest {
 
     private static MockHttpServletRequestBuilder deleteLog(Person person, long visitLogId) {
         return VisitLogs.deleteRequest(String.valueOf(visitLogId)).cookie(person.cookie());
-    }
-
-    /** {@link VisitLogs#rows}에서 기록 행의 작성자 열(셋째)만 뺀 것. 체크 결과 행의 둘째 열은 항목 이름이라 바뀌지 않는다. */
-    private List<String> rowsWithoutAuthor(long listingId) {
-        return new VisitLogs(jdbc).rows(listingId).stream().map(row -> row.replaceFirst("^(\\d+\\|\\d+\\|)(\\d+|-)\\|", "$1")).toList();
     }
 
     /** 호가 추가 요청. 확인 날짜는 등록한 호가와 같은 오늘이다. */
