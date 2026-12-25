@@ -1,8 +1,8 @@
 // 매물 등록, 매물 상세, 매물 수정 화면 테스트의 공용 도우미. 서버 흉내는 아래 상수의 값을 돌려줘야 한다.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect } from 'vitest'
 import { App } from '../../src/App'
-import { type ApiCall, type Reply, settle } from './api-mock'
+import { type ApiCall, press, type Reply, settle } from './api-mock'
 
 export const ADDRESS = '예시동 123-4'
 export const PRICE_LINE = '92,000 (네이버 부동산, 2026-12-01)'
@@ -15,6 +15,38 @@ export const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요
 export const DELETED = '이미 삭제된 매물입니다.'
 export const MODIFIED = '다른 구성원이 먼저 고쳤습니다. 다시 불러온 뒤 고치세요.'
 export const DELETE_WARNING = '매물과 호가 기록이 삭제되고 되돌릴 수 없습니다.'
+export const RETRY = '잠시 후 다시 시도해 주세요.'
+export const ADD_PRICE = '호가 추가'
+export const SERVER_DETAIL = '서버가 보낸 다른 설명입니다.'
+
+/** UTC로는 12월 1일, 한국은 12월 2일 */
+export const NOW = '2026-12-01T15:30:00Z'
+export const TODAY = '2026-12-02'
+export const TOMORROW = '2026-12-03'
+
+/** 입력란마다 화면이 가진 문구 */
+export const MESSAGES = {
+  dong: '동은 1자 이상 20자 이하로 입력해 주세요.',
+  ho: '호는 20자 이하로 입력해 주세요.',
+  exclusiveArea: '전용면적은 1.00부터 999.99까지 입력해 주세요.',
+  address: '주소는 1자 이상 100자 이하로 입력해 주세요.',
+  visitAt: '방문 일시를 날짜와 시각으로 입력해 주세요.',
+  askingPrice: '호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.',
+  priceSource: '호가 출처를 목록에서 골라 주세요.',
+  checkedOn: '호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.',
+}
+export type Field = keyof typeof MESSAGES
+export const FIELDS = Object.keys(MESSAGES) as Field[]
+const LABELS: Record<Field, string> = {
+  dong: '동',
+  ho: '호',
+  exclusiveArea: '전용면적',
+  address: '주소',
+  visitAt: '방문 일시',
+  askingPrice: '호가(만원)',
+  priceSource: '호가 출처',
+  checkedOn: '호가 확인 날짜',
+}
 
 // 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
 export const ID = 11
@@ -25,6 +57,7 @@ export const LISTING_PAGE = `${PAGE}/listings/${LISTING_ID}`
 export const EDIT_PAGE = `${LISTING_PAGE}/edit`
 export const LISTING_PATH = `/api/v1/household/listings/${LISTING_ID}`
 export const STATUS_PATH = `${LISTING_PATH}/status`
+export const PRICES_PATH = `${LISTING_PATH}/asking-prices`
 export const LOCATION_PATH = `${LISTING_PATH}/location`
 export const LOCATE_PATH = '/api/v1/household/listings/location'
 export const MAP_ALT = '매물 위치 지도'
@@ -33,6 +66,12 @@ export const MAP_NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소
 export const MAP_LIMIT = '오늘은 지도를 더 볼 수 없습니다. 내일 다시 확인하세요.'
 export const MAP_FAILED = '지도를 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
 
+type RecentTrade = { tradeId: number; dealDate: string; floor: number; amount: number; sameKeyCount: number }
+/** 매물 조회의 호가 이력(PRICE_LINE과 같은 호가 한 건)과 비교할 실거래(없음). 계약은 specs/006-asking-price-compare/contracts/openapi.yaml */
+export const priceHistory = {
+  askingPrices: [{ askingPriceId: 701, amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' }],
+  recentTrades: [] as RecentTrade[],
+}
 /** 매물 조회의 본문 */
 export const listingBody = {
   listingId: LISTING_ID,
@@ -46,6 +85,7 @@ export const listingBody = {
   status: '검토 중',
   version: 3,
   askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
+  ...priceHistory,
 }
 /** 단지 상세의 본문(관심 단지, 매물 목록은 빔) */
 export const complexBody = {
@@ -90,6 +130,34 @@ export function fillRequiredExceptAddress() {
 export const statusSelect = () => screen.getByRole('combobox', { name: '상태' }) as HTMLSelectElement
 export const controls = () => Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea'))
 
+/** shown의 문구만 보이고, 각 문구 바로 앞의 입력 요소가 그 입력란이다. */
+export function expectMessages(shown: Field[]) {
+  for (const name of FIELDS) {
+    if (!shown.includes(name)) {
+      expect(screen.queryByText(MESSAGES[name]), name).toBeNull()
+      continue
+    }
+    const message = screen.getByText(MESSAGES[name])
+    const above = controls()
+      .filter((c) => c.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .at(-1)
+    const own: (HTMLElement | null)[] = [screen.getByLabelText(LABELS[name])]
+    if (name === 'exclusiveArea') own.push(screen.queryByLabelText(CUSTOM))
+    expect(own, name).toContain(above)
+  }
+}
+
+export const priceSheet = () => within(screen.getByRole('dialog', { name: ADD_PRICE }))
+/** "호가 추가"를 눌러 시트를 연다. */
+export async function openPriceSheet() {
+  press(ADD_PRICE)
+  await screen.findByRole('dialog', { name: ADD_PRICE })
+}
+/** 시트의 "호가 추가"를 누른다. */
+export const submitPrice = () => {
+  fireEvent.click(priceSheet().getByRole('button', { name: ADD_PRICE }))
+}
+
 /** 첫 화면 다음 기록에 page를 두고 연다. */
 export function openAt(page: string) {
   window.history.replaceState(null, '', '/')
@@ -126,4 +194,15 @@ export const complexNotInterest: Reply = {
     code: 'COMPLEX_NOT_INTEREST',
   },
 }
+export const invalidAt = (pointer: string): Reply => ({
+  status: 400,
+  body: {
+    type: 'https://example.com/problems/validation-failed',
+    title: '입력값을 확인해 주세요',
+    status: 400,
+    detail: '입력값 하나를 확인해 주세요.',
+    code: 'VALIDATION_FAILED',
+    errors: [{ pointer, detail: SERVER_DETAIL }],
+  },
+})
 export const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))

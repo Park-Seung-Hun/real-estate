@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 import jakarta.persistence.EntityManager;
 
@@ -23,7 +24,7 @@ import estate.listing.domain.Listing;
 import estate.listing.domain.ListingColumns;
 import estate.listing.domain.ListingRepository;
 
-/** 매물 등록, 조회, 수정, 상태 변경, 삭제(research R2, R3, R5, R6, R7). 매물의 동, 호, 주소는 로그에 쓰지 않는다. */
+/** 매물 등록, 조회, 수정, 상태 변경, 호가 추가, 삭제(research R2, R3, R5, R6, R7). 매물의 동, 호, 주소는 로그에 쓰지 않는다. */
 @Service
 public class ListingService {
 
@@ -33,13 +34,17 @@ public class ListingService {
     public record Price(long amount, String source, LocalDate checkedOn) {
     }
 
+    public record AskingPriceItem(long askingPriceId, long amount, String source, LocalDate checkedOn) {
+    }
+
     /** 계약의 Listing 스키마. 단지 이름은 단지 모듈의 자료라 조회에서는 화면 API가 {@link #named}로 채운다. */
     public record ListingDetail(long listingId, long complexId, String complexName, String dong, String ho,
-            BigDecimal exclusiveArea, String address, String visitAt, String status, int version, Price askingPrice) {
+            BigDecimal exclusiveArea, String address, String visitAt, String status, int version, Price askingPrice,
+            List<AskingPriceItem> askingPrices) {
 
         public ListingDetail named(String name) {
             return new ListingDetail(listingId, complexId, name, dong, ho, exclusiveArea, address, visitAt, status,
-                    version, askingPrice);
+                    version, askingPrice, askingPrices);
         }
     }
 
@@ -89,7 +94,7 @@ public class ListingService {
         entities.persist(listing);
         AskingPrice price = prices.save(new AskingPrice(id, request.askingPrice(), request.priceSource(),
                 request.checkedOn()));
-        return detail(listing, price).named(complex.name());
+        return detail(listing, List.of(price)).named(complex.name());
     }
 
     /** complexName은 null이다. 다른 가구의 매물과 없는 매물은 같은 404이고, 뺀 단지의 매물은 409다. */
@@ -99,9 +104,11 @@ public class ListingService {
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
         requireInterest(householdId, listing.getComplexId());
         // 호가 없는 매물은 없다. 비었으면 매물을 읽은 뒤 삭제가 커밋된 것이다
-        AskingPrice price = prices.findFirstByListingIdOrderByCheckedOnDescIdDesc(listingId)
-                .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
-        return detail(listing, price);
+        List<AskingPrice> history = prices.findByListingIdOrderByCheckedOnDescIdDesc(listingId);
+        if (history.isEmpty()) {
+            throw new ProblemException(ProblemCode.NOT_FOUND);
+        }
+        return detail(listing, history);
     }
 
     /** 매물 행 잠금, 본문 검증, 관심 단지, 버전 확인 순서다(research R3, R5). 호가는 바꾸지 않는다. */
@@ -129,6 +136,16 @@ public class ListingService {
         listings.getReferenceById(listingId).changeStatus(request.status());
     }
 
+    /** 매물 행 잠금, 본문 검증, 관심 단지 순서다(006 research R2). 매물의 버전은 바꾸지 않는다. */
+    @Transactional
+    public AskingPriceItem addAskingPrice(long householdId, long listingId, String body) {
+        long complexId = lock(householdId, listingId);
+        ListingBodies.AddAskingPrice request = bodies.askingPrice(body);
+        requireInterest(householdId, complexId);
+        return item(prices.save(new AskingPrice(listingId, request.askingPrice(), request.priceSource(),
+                request.checkedOn())));
+    }
+
     /** 호가와 매물만 삭제하고 관심 단지는 남긴다(research R7). */
     @Transactional
     public void delete(long householdId, long listingId) {
@@ -154,13 +171,19 @@ public class ListingService {
         }
     }
 
-    private ListingDetail detail(Listing listing, AskingPrice price) {
+    private ListingDetail detail(Listing listing, List<AskingPrice> history) {
+        AskingPrice current = history.getFirst();
         long id = listing.getId();
         return new ListingDetail(id, listing.getComplexId(), null, columns.decryptDong(id, listing.getDong()),
                 columns.decryptHo(id, listing.getHo()), listing.getExclusiveArea(),
                 columns.decryptAddress(id, listing.getAddress()),
                 listing.getVisitAt() == null ? null : VISIT_AT.format(listing.getVisitAt()),
                 listing.getStatus().dbValue(), listing.getVersion(),
-                new Price(price.getAmount(), price.getSource().dbValue(), price.getCheckedOn()));
+                new Price(current.getAmount(), current.getSource().dbValue(), current.getCheckedOn()),
+                history.stream().map(ListingService::item).toList());
+    }
+
+    private static AskingPriceItem item(AskingPrice price) {
+        return new AskingPriceItem(price.getId(), price.getAmount(), price.getSource().dbValue(), price.getCheckedOn());
     }
 }

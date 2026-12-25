@@ -51,7 +51,7 @@ import estate.support.SessionRows;
 /**
  * B8(조회 몫, FR-011, FR-012, SC-006, research R3): 관심 단지에서 뺀 단지의 매물은 조회가 409 COMPLEX_NOT_INTEREST이고,
  * 관심 단지 목록의 매물 수와 단지 상세의 매물 목록에서 빠지며 남은 매물 수만 보인다. 다른 가구 사람은 같은 매물에 404다.
- * T049(수정, 상태 변경, 삭제 몫): 그 매물의 세 요청도 409 COMPLEX_NOT_INTEREST이고 매물과 호가가 바뀌지 않으며, 다시 추가하면 added_at은 새 시각이다.
+ * T049(수정, 상태 변경, 삭제 몫)와 006 B2(호가 추가 몫): 그 매물의 네 요청도 409 COMPLEX_NOT_INTEREST이고 매물과 호가가 바뀌지 않으며, 다시 추가하면 added_at은 새 시각이다.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -191,7 +191,7 @@ class RemovedComplexSecurityTest {
     }
 
     @Test
-    @DisplayName("T049 B8 004/FR-011 004/FR-012 004/SC-006: 관심 단지를 빼면 그 매물의 수정, 상태 변경, 삭제가 owner와 member 모두 계약 예시와 같은 409 COMPLEX_NOT_INTEREST이고 매물과 호가가 바뀌지 않으며, 다른 가구는 관심 단지 여부와 상관없이 404, 다시 추가하면 added_at은 다시 추가한 시각이고 매물과 호가는 그대로이며 세 요청이 204(MockMvc)")
+    @DisplayName("T049 B8 004/FR-011 004/FR-012 004/SC-006 006/US1-9: 관심 단지를 빼면 그 매물의 수정, 상태 변경, 호가 추가, 삭제가 owner와 member 모두 계약 예시와 같은 409 COMPLEX_NOT_INTEREST이고 매물과 호가가 바뀌지 않으며, 다른 가구는 관심 단지 여부와 상관없이 404, 다시 추가하면 added_at은 다시 추가한 시각이고 매물과 호가는 그대로이며 네 요청 가운데 호가 추가가 201, 나머지가 204(MockMvc)")
     void removedComplexWritesAreConflictOnMockMvc() throws Exception {
         // 서버 Clock으로 기록하는지 갈리게 지금과 떨어진 시각에 멈춘다(로그인 뒤 앞으로만 옮긴다)
         Instant firstAt = clock.instant().truncatedTo(ChronoUnit.SECONDS).plus(Duration.ofMinutes(3));
@@ -236,16 +236,16 @@ class RemovedComplexSecurityTest {
         assertThat(addedAt(world.householdA())).as("다시 추가한 시각").isEqualTo(againAt);
         assertThat(ListingWrite.rows(jdbc)).as("다시 추가한 뒤 매물과 호가가 그대로").isEqualTo(rows);
 
-        // 짝: 다시 추가하면 같은 세 요청이 차례로 204다(409가 경로 전체를 막은 것이 아니다)
+        // 짝: 다시 추가하면 같은 네 요청이 차례로 성공한다(409가 경로 전체를 막은 것이 아니다)
         for (ListingWrite op : ListingWrite.values()) {
             assertThat(mvc.perform(op.mock(first, op.validBody(0)).cookie(owner)).andReturn().getResponse().getStatus()).as(op.toString())
-                    .isEqualTo(204);
+                    .isEqualTo(op.okStatus());
         }
         assertThat(ListingWrite.rows(jdbc)).isEmpty();
     }
 
     @Test
-    @DisplayName("T049 B8 004/FR-012 실서버: 뺀 단지 매물의 수정, 상태 변경, 삭제는 계약 예시와 같은 409 COMPLEX_NOT_INTEREST problem+json이고 매물 값이 없으며 MockMvc 본문과 같고 매물과 호가가 바뀌지 않으며, 다시 추가하면 실서버에서 204")
+    @DisplayName("T049 B8 004/FR-012 006/US1-9 실서버: 뺀 단지 매물의 수정, 상태 변경, 호가 추가, 삭제는 계약 예시와 같은 409 COMPLEX_NOT_INTEREST problem+json이고 매물 값이 없으며 MockMvc 본문과 같고 매물과 호가가 바뀌지 않으며, 다시 추가하면 실서버에서 호가 추가가 201, 나머지가 204")
     void removedComplexWritesAreConflictOnRealServer() throws Exception {
         Cookie owner = world.ownerA().cookie();
         String first = String.valueOf(register(owner, removed, PLAIN_1, "92000"));
@@ -270,7 +270,7 @@ class RemovedComplexSecurityTest {
                 .andReturn().getResponse().getStatus()).isEqualTo(204);
         for (ListingWrite op : ListingWrite.values()) {
             assertThat(server.send(op.real(server, first, op.validBody(0)).header("Cookie", ownerCookie)).statusCode())
-                    .as("다시 추가한 뒤 실서버 " + op).isEqualTo(204);
+                    .as("다시 추가한 뒤 실서버 " + op).isEqualTo(op.okStatus());
         }
     }
 

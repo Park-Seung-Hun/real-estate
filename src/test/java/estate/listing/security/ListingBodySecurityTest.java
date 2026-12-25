@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import estate.support.Complexes;
 import estate.support.Households;
@@ -59,6 +60,7 @@ import estate.support.SessionRows;
  * 등록할 단지는 요청 전에 관심 단지가 아니다. 400 뒤 관심 단지 행이 없음이 뜻을 가지게, 같은 단지의 올바른 등록이 관심 단지 행을 만드는 것을 같은 테스트에서 확인한다.
  * 오늘은 주입한 Clock(테스트 시작 시각에 멈춤)을 Asia/Seoul로 바꾼 날짜다(research R10).
  * T048 B6(수정과 상태 변경 몫): contracts UpdateListing, UpdateStatus와 research R8 표. 거절 뒤에는 매물 행의 암호문 바이트까지 그대로인지 본다.
+ * 006 B4(호가 추가 몫): 006 contracts AddAskingPrice. 문구는 등록의 첫 호가와 같고, 금액, 출처, 날짜의 다른 경계값은 등록 몫이 본다.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -575,6 +577,46 @@ class ListingBodySecurityTest {
         assertThat(read.path("askingPrice").path("checkedOn").asString()).isEqualTo("0001-01-01");
     }
 
+    @Test
+    @DisplayName("006/FR-003 006/FR-015: 호가 추가 본문의 세 필드가 하나씩 없거나 틀린 값(0, 목록 밖 출처, 내일)이면 400이고 등록과 같은 pointer와 문구이며, 셋 다 틀리면 #/askingPrice 하나만이고, 출처와 날짜가 함께 틀리면 #/priceSource이며, 알 수 없는 필드(version, complexId, amount), 깨진 JSON, 배열, 빈 본문은 400 #이며 호가 행이 그대로이고, 오늘 날짜의 올바른 본문은 201")
+    void rejectsAskingPriceBody() throws Exception {
+        long id = registered();
+        String before = snapshot(id);
+        String tomorrow = q(today.plusDays(1).toString());
+        Map<String, String> valid = new LinkedHashMap<>();
+        valid.put("askingPrice", "95000");
+        valid.put("priceSource", q("호갱노노"));
+        valid.put("checkedOn", q(today.toString()));
+        String validJson = json(valid);
+        String open = validJson.substring(0, validJson.length() - 1);
+        List<Reject> cases = List.of(
+                reject(valid, "askingPrice", ABSENT),
+                reject(valid, "askingPrice", "0"),
+                reject(valid, "priceSource", ABSENT),
+                reject(valid, "priceSource", q("부동산앱")),
+                reject(valid, "checkedOn", ABSENT),
+                reject(valid, "checkedOn", tomorrow),
+                multi(valid, "#/askingPrice", Map.of("askingPrice", "0", "priceSource", q("부동산앱"), "checkedOn", tomorrow)),
+                multi(valid, "#/priceSource", Map.of("priceSource", q("부동산앱"), "checkedOn", tomorrow)),
+                new Reject("version", open + ", \"version\": 0}", "#", UNKNOWN_FIELD),
+                new Reject("complexId", open + ", \"complexId\": " + complex + "}", "#", UNKNOWN_FIELD),
+                new Reject("amount", open + ", \"amount\": 95000}", "#", UNKNOWN_FIELD),
+                new Reject("깨진 JSON", open, "#", UNREADABLE_BODY),
+                new Reject("배열 본문", "[" + validJson + "]", "#", UNREADABLE_BODY),
+                new Reject("빈 본문", "", "#", UNREADABLE_BODY));
+        for (Reject c : cases) {
+            expectUnchanged(c, addPrice(id, c.body()), id, before);
+        }
+
+        // 짝: 같은 매물에 오늘 날짜의 올바른 본문은 201이고 호가 행이 하나 늘어난다
+        assertThat(addPrice(id, validJson).getResponse().getStatus()).isEqualTo(201);
+        assertThat(snapshot(id)).isEqualTo(before + ",95000 호갱노노 " + today);
+    }
+
+    private MvcResult addPrice(long id, String body) throws Exception {
+        return mvc.perform(ListingWrite.ADD_PRICE.mock(String.valueOf(id), body).cookie(person.cookie())).andReturn();
+    }
+
     /** 올바른 수정 본문(필드 이름과 JSON 원문). 등록 본문(valid())과 모든 값이 다르고, 필드 순서는 research R8 표의 순서다. */
     private static Map<String, String> validUpdate(int version) {
         Map<String, String> body = new LinkedHashMap<>();
@@ -797,7 +839,7 @@ class ListingBodySecurityTest {
         return stripped.isEmpty() ? null : stripped;
     }
 
-    /** 201 응답과 조회 응답, 저장된 행이 보낸 본문의 값(앞뒤 공백을 뺀 문자열, 비운 호는 null, 반올림한 면적)과 같다. */
+    /** 201 응답과 조회 응답(recentTrades를 뺀 나머지), 저장된 행이 보낸 본문의 값(앞뒤 공백을 뺀 문자열, 비운 호는 null, 반올림한 면적)과 같다. */
     private void expectStored(String label, Map<String, String> body, String storedArea, MvcResult result) throws Exception {
         assertThat(result.getResponse().getStatus()).as(label + " 상태").isEqualTo(201);
         JsonNode created = JSON.readTree(text(result));
@@ -861,7 +903,11 @@ class ListingBodySecurityTest {
 
         MvcResult read = mvc.perform(https(get(PATH + "/" + id)).cookie(person.cookie())).andReturn();
         assertThat(read.getResponse().getStatus()).as(label + " 조회").isEqualTo(200);
-        assertThat(JSON.readTree(text(read))).as(label + " 조회 응답이 등록 응답과 같다").isEqualTo(created);
+        ObjectNode found = (ObjectNode) JSON.readTree(text(read));
+        assertThat(created.has("recentTrades")).as(label + " 등록 응답의 recentTrades").isFalse();
+        assertThat(found.has("recentTrades")).as(label + " 조회 응답의 recentTrades").isTrue();
+        found.remove("recentTrades");
+        assertThat(found).as(label + " recentTrades를 뺀 조회 응답이 등록 응답과 같다").isEqualTo(created);
     }
 
     private static int cipherLength(String plain) {

@@ -49,6 +49,14 @@ class ListingController {
         listings.changeStatus(membership.householdId(), PathIds.parse(listingId), body);
     }
 
+    @PostMapping("/api/v1/household/listings/{listingId}/asking-prices")
+    @Access(Permission.LISTING_WRITE)
+    @ResponseStatus(HttpStatus.CREATED)
+    ListingService.AskingPriceItem addAskingPrice(@PathVariable String listingId, HouseholdMembership membership,
+            @RequestBody(required = false) String body) {
+        return listings.addAskingPrice(membership.householdId(), PathIds.parse(listingId), body);
+    }
+
     @DeleteMapping("/api/v1/household/listings/{listingId}")
     @Access(Permission.LISTING_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)

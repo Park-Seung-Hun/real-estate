@@ -66,15 +66,19 @@ class ListingUpdateTest {
     }
 
     @Test
-    @DisplayName("004/US4-1 004/FR-016: 매물 조회는 단지 이름, 동, 호, 전용면적, 방문 일시, 상태, 주소, 버전, 첫 호가를 준다")
+    @DisplayName("004/US4-1 004/FR-016 006/FR-005 006/FR-008: 매물 조회는 단지 이름, 동, 호, 전용면적, 방문 일시, 상태, 주소, 버전, 첫 호가, 그 호가 하나의 호가 이력과, 거래가 없는 단지라 빈 recentTrades를 준다")
     void readsListing() throws Exception {
+        long priceId = jdbc.sql("select id from asking_price where listing_id = :id").param("id", id).query(Long.class).single();
+
         JsonNode listing = read(world.memberA());
 
         assertThat(listing).isEqualTo(JSON.readTree("""
                 {"listingId": %d, "complexId": %d, "complexName": "예시마을 1단지", "dong": "101동", "ho": "1203호",
                  "exclusiveArea": 84.97, "address": "예시동 123-4", "visitAt": "2026-12-06T14:30", "status": "검토 중",
-                 "version": 0, "askingPrice": {"amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"}}"""
-                .formatted(id, complex)));
+                 "version": 0, "askingPrice": {"amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"},
+                 "askingPrices": [{"askingPriceId": %d, "amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"}],
+                 "recentTrades": []}"""
+                .formatted(id, complex, priceId)));
     }
 
     @Test
@@ -153,7 +157,7 @@ class ListingUpdateTest {
     }
 
     @Test
-    @DisplayName("004/US4-7 004/US4-8 004/FR-020 004/FR-021: 재인증 없이 삭제하면 그 매물과 호가만 없고 관심 단지는 남으며, 이어진 네 요청은 404다")
+    @DisplayName("004/US4-7 004/US4-8 004/FR-020 004/FR-021 006/US1-10: 재인증 없이 삭제하면 그 매물과 호가만 없고 관심 단지는 남으며, 이어진 다섯 요청은 404다")
     void deletesThenNotFound() throws Exception {
         long other = register();
         // 재인증이 필요한 요청이면 거절될 만큼 로그인 뒤 시간을 보낸다
@@ -183,7 +187,7 @@ class ListingUpdateTest {
     }
 
     @Test
-    @DisplayName("004/US4-11: 로그인 없는 조회, 수정, 상태 변경, 삭제는 401이고 행이 그대로다")
+    @DisplayName("004/US4-11 006/US1-11: 로그인 없는 조회, 수정, 상태 변경, 호가 추가, 삭제는 401이고 행이 그대로다")
     void requiresLogin() throws Exception {
         List<String> rows = ListingWrite.rows(jdbc);
 

@@ -3,13 +3,15 @@ import { useNavigate } from 'react-router'
 import {
   addInterestComplex,
   getComplex,
+  getTradeTrend,
   isNoHousehold,
   isUnauthenticated,
   listTrades,
   removeInterestComplex,
 } from '../api/client'
-import type { ComplexDetail, ListingSummary, Trade, TradePage } from '../api/client'
+import type { ComplexDetail, ListingSummary, Trade, TradePage, Trend } from '../api/client'
 import { formatAmount, formatArea } from '../format'
+import { TradeTrend } from './TradeTrend'
 
 type Handlers = { snapshot: () => () => boolean; onNoHousehold: () => void; onUnauthenticated: () => void }
 
@@ -29,6 +31,7 @@ export function ComplexDetailPage({
   const [detail, setDetail] = useState<ComplexDetail | null>(null)
   const [failed, setFailed] = useState(false)
   const [area, setArea] = useState<number | null>(null)
+  const [trend, setTrend] = useState<Trend | 'failed' | null>(null)
   const [trades, setTrades] = useState<TradePage | null>(null)
   const [tradesFailed, setTradesFailed] = useState(false)
   const [moreFailed, setMoreFailed] = useState(false)
@@ -37,7 +40,7 @@ export function ComplexDetailPage({
   const mounted = useRef(true)
   // 다시 읽은 상세가 그사이 고른 면적을 덮지 않게, 늦은 콜백은 렌더 때 값이 아니라 이 값을 본다
   const selected = useRef<number | null>(null)
-  // 면적을 고를 때마다 올린다. 이전 면적의 실거래와 더 보기 응답은 버린다.
+  // 면적을 고를 때마다 올린다. 이전 면적의 실거래, 추이, 더 보기 응답은 버린다.
   const tradeSeq = useRef(0)
   const loadingMore = useRef(false)
   const sending = useRef(false)
@@ -58,6 +61,7 @@ export function ComplexDetailPage({
     setArea(next)
     const mine = ++tradeSeq.current
     loadingMore.current = false
+    setTrend(null)
     setTrades(null)
     setTradesFailed(false)
     setMoreFailed(false)
@@ -66,6 +70,10 @@ export function ComplexDetailPage({
     listTrades(complexId, { area: next, limit: PAGE_SIZE }).then(
       (page) => current() && setTrades(page),
       (error) => onError(same, error, () => current() && setTradesFailed(true)),
+    )
+    getTradeTrend(complexId, next).then(
+      (result) => current() && setTrend(result),
+      (error) => onError(same, error, () => current() && setTrend('failed')),
     )
   }
 
@@ -157,11 +165,9 @@ export function ComplexDetailPage({
           {!detail.interest && detail.remainingListingCount > 0 && (
             <p>{`등록한 매물 ${detail.remainingListingCount}건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.`}</p>
           )}
-          <h2>최근 실거래</h2>
-          {detail.areas.length === 0 ? (
-            <p>이 면적의 거래가 없습니다.</p>
-          ) : (
+          {detail.areas.length > 0 && area !== null && (
             <>
+              <h2>실거래 추이</h2>
               <label htmlFor="area">면적</label>
               <select id="area" className="select" value={String(area)} onChange={(e) => selectArea(Number(e.target.value))}>
                 {detail.areas.map((a) => (
@@ -170,6 +176,14 @@ export function ComplexDetailPage({
                   </option>
                 ))}
               </select>
+              <TradeTrend area={area} trend={trend} />
+            </>
+          )}
+          <h2>최근 실거래</h2>
+          {detail.areas.length === 0 ? (
+            <p>이 면적의 거래가 없습니다.</p>
+          ) : (
+            <>
               {tradesFailed && <p>{RETRY}</p>}
               {trades?.items.length === 0 && <p>이 면적의 거래가 없습니다.</p>}
               <ul className="list">

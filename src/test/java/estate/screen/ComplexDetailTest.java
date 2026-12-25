@@ -40,6 +40,7 @@ import estate.support.SessionRows;
  * T034 US2 단지 상세, 실거래 목록, 관심 단지 추가와 빼기(FR-005~FR-011, contracts/openapi.yaml).
  * 커서 경계와 질의 값 400은 TradeCursorSecurityTest, 잠금 순서와 404 응답 순서는 listing/security의 다른 테스트가 본다.
  * 매물이 있는 관심 단지의 상세는 부르지 않는다(매물 요약은 US3 몫).
+ * 006 T032 US3 실거래 추이(006 contracts/openapi.yaml). 유효한 거래의 규칙과 기간 경계는 ValidTradeTest가 본다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -237,6 +238,52 @@ class ComplexDetailTest {
         }
     }
 
+    @Test
+    @DisplayName("006/US3-1 006/SC-006: 추이는 계약의 필드만 담고, 고른 면적의 유효한 거래 24건이 계약일이 이른 것부터 건수와 함께 나오며, 기간은 5년 전 날부터 오늘까지다")
+    void trendFieldsAndOrder() throws Exception {
+        LocalDate today = clock.freezeToday();
+        Standard s = complexes.standard(today);
+
+        JsonNode body = trend(world.ownerA(), s.complexId(), "84.97");
+
+        assertThat(body.propertyNames()).containsExactlyInAnyOrder("from", "to", "items");
+        assertThat(body.get("from").stringValue()).isEqualTo(today.minusYears(5).toString());
+        assertThat(body.get("to").stringValue()).isEqualTo(today.toString());
+        List<String> expected = s.listed84().reversed().stream().filter(id -> id != s.canceled())
+                .map(id -> dealDate(id) + " 90000 " + (id == s.countTwo() ? 2 : 1)).toList();
+        assertThat(expected).hasSize(24);
+        assertThat(trendItems(body)).containsExactlyElementsOf(expected);
+    }
+
+    @Test
+    @DisplayName("006/US3-4: 해제된 거래와 그 해제 전 행은 추이에 없고, 같은 면적의 실거래 목록에는 둘 다 있다")
+    void trendWithoutCanceledTrades() throws Exception {
+        LocalDate today = clock.freezeToday();
+        long complex = complexes.complex("예시마을 4단지");
+        long valid = complexes.trade(complex, today.minusDays(30), 3, "59.98", 67000, false, 1);
+        long before = complexes.trade(complex, today.minusDays(20), 12, "59.98", 68000, false, 1);
+        long canceled = complexes.trade(complex, today.minusDays(20), 12, "59.98", 68000, true, 1);
+
+        assertThat(trendItems(trend(world.ownerA(), complex, "59.98"))).containsExactly(today.minusDays(30) + " 67000 1");
+        assertThat(tradeIds(trades(world.ownerA(), complex, "59.98", null))).containsExactlyInAnyOrder(valid, before, canceled);
+    }
+
+    @Test
+    @DisplayName("006/US3-8 006/FR-012: 관심 단지로 둔 가구와 두지 않은 가구가 같은 추이를 받는다")
+    void trendIsSameWithoutInterest() throws Exception {
+        LocalDate today = clock.freezeToday();
+        long complex = complexes.complex("예시마을 4단지");
+        complexes.trade(complex, today.minusDays(30), 3, "59.98", 67000, false, 1);
+        complexes.interest(world.householdA(), complex);
+        assertInterestWithoutListings(detail(world.ownerA(), complex));
+        assertNotInterest(detail(world.ownerB(), complex));
+
+        JsonNode notInterest = trend(world.ownerB(), complex, "59.98");
+
+        assertThat(trendItems(notInterest)).containsExactly(today.minusDays(30) + " 67000 1");
+        assertThat(notInterest).isEqualTo(trend(world.ownerA(), complex, "59.98"));
+    }
+
     private static void assertNotInterest(JsonNode body) {
         assertThat(body.get("interest").isBoolean()).isTrue();
         assertThat(body.get("interest").booleanValue()).isFalse();
@@ -305,6 +352,31 @@ class ComplexDetailTest {
         MvcResult result = mvc.perform(builder).andReturn();
         assertThat(result.getResponse().getStatus()).as("실거래 목록 area=%s", area).isEqualTo(200);
         return json(result);
+    }
+
+    private JsonNode trend(Person person, long complexId, String area) throws Exception {
+        MvcResult result = mvc.perform(secure(get("/api/v1/complexes/" + complexId + "/trade-trend"), person).param("area", area))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).as("실거래 추이 area=%s", area).isEqualTo(200);
+        return json(result);
+    }
+
+    /** 추이의 거래를 응답 순서대로 "계약일 금액 건수"로. 필드는 계약의 셋뿐이다(번호와 해제 여부가 없다). */
+    private static List<String> trendItems(JsonNode body) {
+        List<String> items = new ArrayList<>();
+        assertThat(body.get("items").isArray()).isTrue();
+        for (JsonNode item : body.get("items")) {
+            assertThat(item.propertyNames()).containsExactlyInAnyOrder("dealDate", "amount", "sameKeyCount");
+            assertThat(item.get("amount").isIntegralNumber()).isTrue();
+            assertThat(item.get("sameKeyCount").isIntegralNumber()).isTrue();
+            items.add(item.get("dealDate").stringValue() + " " + item.get("amount").longValue() + " "
+                    + item.get("sameKeyCount").intValue());
+        }
+        return items;
+    }
+
+    private LocalDate dealDate(long tradeId) {
+        return jdbc.sql("select deal_date from trade where id = :id").param("id", tradeId).query(LocalDate.class).single();
     }
 
     private int add(Person person, long complexId) throws Exception {

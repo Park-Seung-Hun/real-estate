@@ -31,12 +31,36 @@ public class TradeQueries {
     public record Page(List<Trade> items, String nextCursor) {
     }
 
+    public record RecentTrade(long tradeId, LocalDate dealDate, int floor, long amount, int sameKeyCount) {
+    }
+
+    public record TrendItem(LocalDate dealDate, long amount, int sameKeyCount) {
+    }
+
+    public record Trend(LocalDate from, LocalDate to, List<TrendItem> items) {
+    }
+
     private record Row(long complexId, LatestTrade trade) {
     }
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 50;
+    private static final int RECENT_COUNT = 5;
+
+    /**
+     * 유효한 거래(006 research R3). 다섯 항목이 같은 해제 행의 건수를 뺀 값이 1 이상인 거래이고,
+     * 고른 면적의 5년 전 날부터 오늘까지다. 뒤에 정렬을 붙여 쓴다.
+     */
+    private static final String VALID_TRADES = """
+            select t.id, t.deal_date, t.floor, t.amount,
+                   t.same_key_count - coalesce(c.same_key_count, 0) as valid_count
+            from trade t
+            left join trade c on c.canceled and c.complex_id = t.complex_id and c.deal_date = t.deal_date
+                and c.floor = t.floor and c.exclusive_area = t.exclusive_area and c.amount = t.amount
+            where t.complex_id = :id and not t.canceled and t.same_key_count - coalesce(c.same_key_count, 0) >= 1
+              and round(t.exclusive_area, 2) = :area and t.deal_date between :since and :today
+            """;
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -74,7 +98,7 @@ public class TradeQueries {
                 limit :rows""")
                 .param("id", complexId)
                 .param("area", selected)
-                .param("since", LocalDate.ofInstant(clock.instant(), SEOUL).minusYears(5))
+                .param("since", since(today()))
                 // 다음 페이지가 있는지 보려고 하나 더 읽는다
                 .param("rows", size + 1);
         if (after != null) {
@@ -90,6 +114,41 @@ public class TradeQueries {
         List<Trade> items = rows.subList(0, size);
         Trade last = items.getLast();
         return new Page(items, new TradeCursor(last.dealDate(), last.tradeId()).encode());
+    }
+
+    /** 고른 면적의 유효한 거래 가운데 최근 것. 계약일과 번호의 내림차순이다. */
+    public List<RecentTrade> recentValid(long complexId, BigDecimal area) {
+        return validTrades("order by t.deal_date desc, t.id desc limit " + RECENT_COUNT, complexId, area, today())
+                .query((rs, n) -> new RecentTrade(rs.getLong("id"), rs.getObject("deal_date", LocalDate.class),
+                        rs.getInt("floor"), rs.getLong("amount"), rs.getInt("valid_count")))
+                .list();
+    }
+
+    /** 고른 면적의 유효한 거래 전부. 계약일과 번호의 오름차순이다. area는 질의 값 그대로이고 틀리면 400이다. */
+    public Trend trend(long complexId, String area) {
+        BigDecimal selected = parseArea(area);
+        LocalDate today = today();
+        List<TrendItem> items = validTrades("order by t.deal_date, t.id", complexId, selected, today)
+                .query((rs, n) -> new TrendItem(rs.getObject("deal_date", LocalDate.class), rs.getLong("amount"),
+                        rs.getInt("valid_count")))
+                .list();
+        return new Trend(since(today), today, items);
+    }
+
+    private JdbcClient.StatementSpec validTrades(String order, long complexId, BigDecimal area, LocalDate today) {
+        return jdbc.sql(VALID_TRADES + order)
+                .param("id", complexId)
+                .param("area", area)
+                .param("since", since(today))
+                .param("today", today);
+    }
+
+    private LocalDate today() {
+        return LocalDate.ofInstant(clock.instant(), SEOUL);
+    }
+
+    private static LocalDate since(LocalDate today) {
+        return today.minusYears(5);
     }
 
     private static BigDecimal parseArea(String value) {

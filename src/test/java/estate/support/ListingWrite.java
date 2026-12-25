@@ -26,12 +26,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 매물 쓰기 경로 셋(수정, 상태 변경, 삭제)의 요청을 MockMvc와 실제 서버로 만든다. 본문이 null이면 본문 없이 보낸다.
+ * 매물 쓰기 경로 넷(수정, 상태 변경, 호가 추가, 삭제)의 요청을 MockMvc와 실제 서버로 만든다. 본문이 null이면 본문 없이 보낸다.
  * 상태를 바꾸는 요청이라 Origin을 붙인다. 쿠키는 부르는 쪽이 붙인다.
  */
 public enum ListingWrite {
     UPDATE("PUT", ""),
     STATUS("PUT", "/status"),
+    ADD_PRICE("POST", "/asking-prices"),
     DELETE("DELETE", "");
 
     public static final String LISTINGS = "/api/v1/household/listings/";
@@ -56,8 +57,14 @@ public enum ListingWrite {
                     {"dong": "고친동WR11", "ho": "고친호WR22", "exclusiveArea": 59.98, "address": "예시동 고친WR 7-7",
                      "visitAt": "2026-12-20T10:00", "version": %d}""".formatted(version);
             case STATUS -> "{\"status\": \"보류\"}";
+            case ADD_PRICE -> "{\"askingPrice\": 95000, \"priceSource\": \"호갱노노\", \"checkedOn\": \"2026-11-30\"}";
             case DELETE -> null;
         };
+    }
+
+    /** 성공한 응답의 상태 코드. 호가 추가는 201, 나머지는 204다. */
+    public int okStatus() {
+        return this == ADD_PRICE ? 201 : 204;
     }
 
     /** 끝이 잘린 JSON. 삭제는 본문이 없다. */
@@ -98,10 +105,15 @@ public enum ListingWrite {
     public static long register(MockMvc mvc, Cookie cookie, long complexId, String address) throws Exception {
         Map<String, Object> body = createBody(complexId);
         body.put("address", address);
+        return registered(mvc, cookie, body).path("listingId").longValue();
+    }
+
+    /** 본문을 등록(POST)하고 201을 확인한 뒤 응답 본문을 준다. */
+    public static JsonNode registered(MockMvc mvc, Cookie cookie, Map<String, Object> body) throws Exception {
         MvcResult result = mvc.perform(Https.https(post("/api/v1/household/listings")).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
                 .cookie(cookie).contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(body))).andReturn();
         assertThat(result.getResponse().getStatus()).as("등록").isEqualTo(201);
-        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("listingId").longValue();
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     /** 매물 조회(GET)가 200이고 그 본문을 준다. */

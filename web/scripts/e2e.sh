@@ -101,14 +101,20 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
-# 수집을 거치지 않고 가짜 단지 하나와 거래 45건(84.97, 7일 간격이라 모두 5년 안)을 넣는다. 스키마는 앱의 Flyway가 만든 뒤다.
-# 단지 이름과 건수는 tests/e2e/support.ts의 SEED_COMPLEX, SEED_TRADE_COUNT와 같아야 한다.
+# 수집을 거치지 않고 가짜 단지 하나와 거래 45건(84.97, 7일 간격이라 모두 5년 안), 114.50의 거래 5건(해제된 거래와 그 해제 전 행 포함)을 넣는다. 스키마는 앱의 Flyway가 만든 뒤다.
+# 단지 이름, 건수, 114.50의 면적과 금액은 tests/e2e/support.ts의 SEED_COMPLEX, SEED_TRADE_COUNT,
+# SEED_TREND_AREA, SEED_TREND_AMOUNTS, SEED_CANCELED_AMOUNT와 같아야 한다.
 dc exec -T postgres psql -v ON_ERROR_STOP=1 -U estate -d estate_e2e >/dev/null <<'SQL'
 insert into complex (id, apt_seq, name, sgg_cd, umd_nm, jibun)
 values (nextval('complex_id_seq'), '99999-fake-e2e', '예시마을 1단지', '99999', '예시동', '123-4');
 insert into trade (id, complex_id, deal_date, floor, exclusive_area, amount, canceled, same_key_count, first_seen_at)
 select nextval('trade_id_seq'), c.id, current_date - n * 7, n, 84.97, 90000, false, 1, now()
 from complex c, generate_series(1, 45) n
+where c.apt_seq = '99999-fake-e2e';
+insert into trade (id, complex_id, deal_date, floor, exclusive_area, amount, canceled, same_key_count, first_seen_at)
+select nextval('trade_id_seq'), c.id, current_date - t.n, t.floor, 114.50, t.amount, t.canceled, 1, now()
+from complex c, (values (5, 9, 160000, true), (5, 9, 160000, false), (10, 11, 150000, false),
+                        (40, 12, 145000, false), (70, 13, 140000, false)) as t(n, floor, amount, canceled)
 where c.apt_seq = '99999-fake-e2e';
 SQL
 

@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
 
-// scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 거래 건수
+// scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 단지의 84.97m2 거래 건수
 export const SEED_COMPLEX = '예시마을 1단지'
 export const SEED_TRADE_COUNT = 45
+// 같은 단지의 다른 면적. 유효한 거래의 금액은 계약일이 늦은 것부터이고, 해제된 거래와 그 해제 전 행은 그보다 늦은 계약일이다.
+export const SEED_TREND_AREA = '114.50m2'
+export const SEED_TREND_AMOUNTS = [150000, 145000, 140000]
+export const SEED_CANCELED_AMOUNT = 160000
 
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -57,6 +61,28 @@ export async function loginWithFakeGoogle(page: Page, name = '테스트 사용�
   await page.locator('textarea[name="claims"]').fill(JSON.stringify({ email, email_verified: true, name }))
   await page.locator('input[type="submit"]').click()
   return email
+}
+
+// 새로 로그인해 가구를 만들고 가짜 단지를 관심 단지로 추가한다. 그 단지의 단지 상세에서 끝난다.
+export async function addSeedComplexToInterest(page: Page) {
+  await page.goto('/')
+  await loginWithFakeGoogle(page)
+  await button(page, '가구 만들기').click()
+  await button(page, '단지 추가').click()
+  const sheet = page.getByRole('dialog', { name: '단지 추가' })
+  await sheet.getByPlaceholder('단지 이름').fill('예시마을')
+  await sheet.getByRole('button', { name: SEED_COMPLEX }).click()
+  await button(page, '임장 후보로 추가').click()
+  await expect(button(page, '관심 단지에서 빼기')).toBeVisible()
+}
+
+// 콘솔에 나온 CSP 위반이 쌓이는 배열을 돌려준다. 첫 이동 전에 부르고, 비어 있는지는 호출하는 쪽이 마지막에 확인한다.
+export function watchCspViolations(page: Page) {
+  const violations: string[] = []
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text())
+  })
+  return violations
 }
 
 // 가로 스크롤이 없고, 화면 안 button과 a.button이 모두 보이고 누를 수 있으며 뷰포트 너비 안에 들어온다(FR-029, SC-010).

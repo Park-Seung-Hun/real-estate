@@ -20,7 +20,7 @@ import estate.household.authz.Permission;
 import estate.listing.application.ListingQueries;
 import estate.trade.query.TradeQueries;
 
-/** 단지 추가 시트의 단지 목록, 단지 상세, 실거래 목록(contracts `/api/v1/complexes`). */
+/** 단지 추가 시트의 단지 목록, 단지 상세, 실거래 목록, 실거래 추이(contracts `/api/v1/complexes`). */
 @RestController
 class ComplexScreenController {
 
@@ -73,6 +73,12 @@ class ComplexScreenController {
             @RequestParam(required = false) String limit, @RequestParam(required = false) String cursor) {
         // 없는 단지의 404가 질의 값의 400보다 먼저다(research R3)
         return trades.page(find(complexId).id(), area, limit, cursor);
+    }
+
+    @GetMapping("/api/v1/complexes/{complexId}/trade-trend")
+    @Access(Permission.COMPLEX_READ)
+    TradeQueries.Trend tradeTrend(@PathVariable String complexId, @RequestParam(required = false) String area) {
+        return trades.trend(find(complexId).id(), area);
     }
 
     private ComplexQueries.ComplexInfo find(String complexId) {

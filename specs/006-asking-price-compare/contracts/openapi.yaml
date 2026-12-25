@@ -1,0 +1,507 @@
+openapi: 3.1.0
+info:
+  title: 006 호가 이력과 실거래 비교
+  version: 0.1.0
+  description: >
+    호가 추가와 실거래 추이의 계약이고, 004의 매물 조회와 매물 등록 응답에 이 기능이 추가하는 필드를 적습니다.
+    형식과 권한 표기는 docs/architecture/api-conventions.md를 따릅니다.
+    상태를 바꾸는 요청(POST)의 Origin 검사(403 ORIGIN_REJECTED)는 001과 같고 로그인 상태 확인(401) 뒤에 합니다.
+    요청은 401, 403 ORIGIN_REJECTED, 멤버십(403 NO_HOUSEHOLD), 권한 키(403 PERMISSION_DENIED), 경로 자원(404 NOT_FOUND),
+    입력 검증(400), 상태 충돌(409) 순서로 확인하고 처음 걸린 것으로 응답합니다. 이 기능의 경로는 모두 멤버십이 있어야 합니다.
+    x-permission에 키가 둘이면 둘 다 통과해야 합니다. 다른 가구의 매물은 없는 매물과 같은 404 본문입니다.
+    날짜는 YYYY-MM-DD, 금액은 만원, 전용면적은 제곱미터입니다.
+    유효한 거래는 해제되지 않은 거래 가운데, 건수에서 해제 여부만 다르고 나머지 다섯 항목(단지, 계약일, 층, 전용면적, 거래 금액)이 같은
+    해제된 거래의 건수를 뺀 값이 1 이상인 것입니다. sameKeyCount는 그 뺀 값입니다. 계약일이 한국 시간 오늘 이하인 거래만 유효한 거래이고,
+    최근 5년은 한국 시간 오늘에서 5년 전 날부터 오늘까지입니다.
+    입력 검증 실패는 처음 걸린 필드 하나만 errors에 담고, errors의 detail은 고정 문구이며 입력 값을 담지 않습니다.
+    각 경로에 적지 않은 오류(없는 경로 404, 405, 415, 500)는 001과 같이 Problem 형식이지만 code가 없습니다.
+paths:
+  /api/v1/household/listings:
+    post:
+      summary: 매물 등록(004, 이 기능이 응답 필드를 추가함)
+      description: >
+        동작, 요청 본문, 오류는 004 계약과 같습니다. 응답에 호가 이력(askingPrices)이 추가되고, 등록 직후라 첫 호가 하나입니다.
+      security:
+        - sessionCookie: []
+      x-permission: listing:write
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateListing"
+      responses:
+        "201":
+          description: 등록한 매물입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/household/listings/{listingId}:
+    parameters:
+      - $ref: "#/components/parameters/ListingId"
+    get:
+      summary: 매물 조회(004, 이 기능이 응답 필드를 추가함)
+      description: >
+        004의 응답에 호가 이력(askingPrices)과 비교할 최근 실거래(recentTrades)를 추가합니다. 나머지 필드, 확인 순서, 오류는 004 계약과 같습니다.
+        askingPrice(현재 호가)는 askingPrices의 첫 항목과 같은 호가입니다. 호가와 실거래의 차이는 화면이 계산하므로 담지 않습니다.
+      security:
+        - sessionCookie: []
+      x-permission: [household:read, complex:read]
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      responses:
+        "200":
+          description: 매물입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingWithTrades"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+  /api/v1/household/listings/{listingId}/asking-prices:
+    parameters:
+      - $ref: "#/components/parameters/ListingId"
+    post:
+      summary: 호가 추가
+      description: >
+        매물 행을 잠근 뒤(다른 가구와 없는 매물은 404) 본문을 해석하고 검증합니다(400). 뺀 단지의 매물이면 409 COMPLEX_NOT_INTEREST입니다.
+        통과하면 호가 한 행을 추가합니다. 이미 있는 호가와 매물의 version은 바꾸지 않습니다. 이른 날짜와 같은 값도 추가합니다.
+        본문을 404 확인 뒤에 해석하므로 다른 가구의 매물에 보낸 깨진 JSON은 404입니다.
+        화면은 저장 뒤 매물 조회로 현재 호가와 호가 이력을 다시 읽습니다.
+      security:
+        - sessionCookie: []
+      x-permission: listing:write
+      x-household-scope: true
+      x-owner-only: false
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddAskingPrice"
+      responses:
+        "201":
+          description: 추가한 호가입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AskingPriceItem"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ComplexNotInterest"
+  /api/v1/complexes/{complexId}/trade-trend:
+    parameters:
+      - $ref: "#/components/parameters/ComplexId"
+    get:
+      summary: 실거래 추이
+      description: >
+        고른 면적(실거래 면적을 소수 둘째 자리로 반올림한 값이 area와 같음)의 최근 5년 유효한 거래를 모두 계약일과 거래 번호의 오름차순으로 반환합니다.
+        페이지를 나누지 않습니다. 없는 단지의 404가 area의 400보다 먼저입니다.
+      security:
+        - sessionCookie: []
+      x-permission: complex:read
+      x-household-scope: false
+      x-owner-only: false
+      x-reauth: false
+      parameters:
+        - name: area
+          in: query
+          required: true
+          description: 전용면적. 단지 상세의 areas 값 하나입니다. 없거나 숫자 형식이 아니면 400(pointer area)입니다.
+          schema:
+            type: string
+            pattern: "^[0-9]{1,3}(\\.[0-9]{1,2})?$"
+            examples: ["84.97"]
+      responses:
+        "200":
+          description: 추이입니다. 유효한 거래가 없으면 items가 빈 배열입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TradeTrend"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-Http-session
+  parameters:
+    ComplexId:
+      name: complexId
+      in: path
+      required: true
+      description: 단지 번호. 숫자가 아니거나 범위를 넘거나 없는 단지이면 404입니다.
+      schema:
+        type: string
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      description: 매물 번호. 숫자가 아니거나 범위를 넘거나 없거나 다른 가구의 매물이면 같은 404입니다.
+      schema:
+        type: string
+  schemas:
+    AddAskingPrice:
+      type: object
+      additionalProperties: false
+      required: [askingPrice, priceSource, checkedOn]
+      description: 필드 이름, 형식, 오류 문구는 매물 등록의 첫 호가와 같습니다. 이 순서로 확인합니다.
+      properties:
+        askingPrice:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9999999
+          description: 호가(만원)
+          examples: [95000]
+        priceSource:
+          $ref: "#/components/schemas/PriceSource"
+        checkedOn:
+          type: string
+          format: date
+          description: 호가 확인 날짜. 한국 시간 오늘이나 그 이전입니다. 연도 0000은 400입니다.
+          examples: ["2026-10-10"]
+    AskingPriceItem:
+      type: object
+      required: [askingPriceId, amount, source, checkedOn]
+      properties:
+        askingPriceId:
+          type: integer
+          format: int64
+        amount:
+          type: integer
+          format: int64
+          examples: [95000]
+        source:
+          $ref: "#/components/schemas/PriceSource"
+        checkedOn:
+          type: string
+          format: date
+          examples: ["2026-10-10"]
+    RecentTrade:
+      type: object
+      description: 비교할 유효한 거래 하나입니다. 전용면적은 매물의 전용면적과 같아 담지 않습니다.
+      required: [tradeId, dealDate, floor, amount, sameKeyCount]
+      properties:
+        tradeId:
+          type: integer
+          format: int64
+        dealDate:
+          type: string
+          format: date
+          examples: ["2026-09-12"]
+        floor:
+          type: integer
+          examples: [12]
+        amount:
+          type: integer
+          format: int64
+          examples: [92000]
+        sameKeyCount:
+          type: integer
+          minimum: 1
+          description: 해제된 건수를 뺀 건수입니다. 2 이상이면 화면이 "(N건)"을 붙입니다.
+    TradeTrend:
+      type: object
+      required: [from, to, items]
+      properties:
+        from:
+          type: string
+          format: date
+          description: 한국 시간 오늘에서 5년 전 날입니다. 화면의 가로축은 이 날의 달부터 시작합니다.
+          examples: ["2021-12-25"]
+        to:
+          type: string
+          format: date
+          description: 한국 시간 오늘입니다. 화면의 가로축은 이 날의 달에서 끝납니다.
+          examples: ["2026-12-25"]
+        items:
+          type: array
+          description: 계약일이 이른 것부터, 같은 날이면 거래 번호가 작은 것부터입니다.
+          items:
+            type: object
+            required: [dealDate, amount, sameKeyCount]
+            properties:
+              dealDate:
+                type: string
+                format: date
+              amount:
+                type: integer
+                format: int64
+              sameKeyCount:
+                type: integer
+                minimum: 1
+                description: 해제된 건수를 뺀 건수입니다.
+    ListingStatus:
+      type: string
+      enum: ["검토 중", "보류", "포기", "계약"]
+    PriceSource:
+      type: string
+      enum: ["네이버 부동산", "호갱노노", "KB부동산", "직방", "중개사무소", "기타"]
+    VisitAt:
+      type: [string, "null"]
+      pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"
+      description: 한국 시간 방문 일시(분 단위)입니다. 지난 시각도 받습니다. 연도 0000은 400입니다. null이면 방문 일시가 없습니다.
+      examples: ["2026-12-06T14:30"]
+    CreateListing:
+      type: object
+      required: [complexId, dong, exclusiveArea, address, askingPrice, priceSource, checkedOn]
+      additionalProperties: false
+      properties:
+        complexId:
+          type: integer
+          format: int64
+          minimum: 1
+        dong:
+          type: string
+          minLength: 1
+          maxLength: 20
+          description: 앞뒤 공백을 뺀 글자 수입니다.
+          examples: ["101동"]
+        ho:
+          type: [string, "null"]
+          maxLength: 20
+          description: 비우거나 보내지 않으면 호가 없습니다.
+          examples: ["1203호"]
+        exclusiveArea:
+          type: number
+          minimum: 0.995
+          exclusiveMaximum: 999.995
+          description: 소수 넷째 자리까지 받아 소수 둘째 자리로 반올림해 저장합니다(반올림한 값이 1.00~999.99). 문자열 숫자와 다섯째 자리 이상은 400입니다.
+          examples: [84.97, 59.9832]
+        address:
+          type: string
+          minLength: 1
+          maxLength: 100
+          examples: ["예시동 123-4"]
+        visitAt:
+          $ref: "#/components/schemas/VisitAt"
+        askingPrice:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9999999
+          description: 만원. JSON 정수만 받습니다(92000.0, "92000"은 400).
+          examples: [92000]
+        priceSource:
+          $ref: "#/components/schemas/PriceSource"
+        checkedOn:
+          type: string
+          format: date
+          description: 한국 시간 오늘이나 그 이전입니다. 연도 0000은 400입니다.
+          examples: ["2026-12-01"]
+    Listing:
+      type: object
+      required: [listingId, complexId, complexName, dong, ho, exclusiveArea, address, visitAt, status, version, askingPrice, askingPrices]
+      properties:
+        listingId:
+          type: integer
+          format: int64
+        complexId:
+          type: integer
+          format: int64
+        complexName:
+          type: string
+          examples: ["예시마을 1단지"]
+        dong:
+          type: string
+        ho:
+          type: [string, "null"]
+        exclusiveArea:
+          type: number
+        address:
+          type: string
+        visitAt:
+          $ref: "#/components/schemas/VisitAt"
+        status:
+          $ref: "#/components/schemas/ListingStatus"
+        version:
+          type: integer
+          minimum: 0
+          description: 매물 수정 본문에 그대로 보냅니다. 호가 추가는 이 값을 바꾸지 않습니다.
+        askingPrice:
+          type: object
+          description: 현재 호가입니다. 호가 확인 날짜가 가장 늦은 것, 같은 날이면 나중에 저장한 것입니다.
+          required: [amount, source, checkedOn]
+          properties:
+            amount:
+              type: integer
+              format: int64
+            source:
+              $ref: "#/components/schemas/PriceSource"
+            checkedOn:
+              type: string
+              format: date
+        askingPrices:
+          type: array
+          minItems: 1
+          description: 이 매물의 모든 호가입니다. 호가 확인 날짜가 늦은 것부터, 같은 날이면 나중에 저장한 것부터입니다. 페이지를 나누지 않습니다.
+          items:
+            $ref: "#/components/schemas/AskingPriceItem"
+    ListingWithTrades:
+      allOf:
+        - $ref: "#/components/schemas/Listing"
+        - type: object
+          required: [recentTrades]
+          properties:
+            recentTrades:
+              type: array
+              maxItems: 5
+              description: 같은 단지, 같은 면적(소수 둘째 자리로 반올림한 값)의 최근 5년 유효한 거래입니다. 계약일이 늦은 것부터, 같은 날이면 거래 번호가 큰 것부터입니다. 없으면 빈 배열입니다.
+              items:
+                $ref: "#/components/schemas/RecentTrade"
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          enum:
+            - UNAUTHENTICATED
+            - VALIDATION_FAILED
+            - ORIGIN_REJECTED
+            - NO_HOUSEHOLD
+            - PERMISSION_DENIED
+            - NOT_FOUND
+            - COMPLEX_NOT_INTEREST
+        errors:
+          type: array
+          maxItems: 1
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                type: string
+                description: 본문 필드는 "#/필드 이름", 본문 전체는 "#", 질의 값은 그 이름(area)입니다.
+              detail:
+                type: string
+  responses:
+    Unauthenticated:
+      description: 로그인 상태가 없거나 만료되었습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/unauthenticated
+            title: 로그인이 필요합니다
+            status: 401
+            detail: 다시 로그인해 주세요.
+            code: UNAUTHENTICATED
+    NoHousehold:
+      description: 멤버십이 없습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/no-household
+            title: 가구가 없습니다
+            status: 403
+            detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+            code: NO_HOUSEHOLD
+    Forbidden:
+      description: Origin이 다르거나(ORIGIN_REJECTED) 멤버십이 없습니다(NO_HOUSEHOLD).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            originRejected:
+              value:
+                type: https://example.com/problems/origin-rejected
+                title: 허용하지 않은 요청입니다
+                status: 403
+                detail: 서비스 화면에서 다시 시도해 주세요.
+                code: ORIGIN_REJECTED
+            noHousehold:
+              value:
+                type: https://example.com/problems/no-household
+                title: 가구가 없습니다
+                status: 403
+                detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+                code: NO_HOUSEHOLD
+    NotFound:
+      description: 경로의 자원이 없거나 내 가구의 것이 아닙니다. 두 경우의 본문은 같습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/not-found
+            title: 찾을 수 없습니다
+            status: 404
+            detail: 주소를 확인해 주세요.
+            code: NOT_FOUND
+    ValidationFailed:
+      description: 입력 검증에 실패했습니다. 처음 걸린 필드 하나를 담습니다. 아래 예시는 그 경우 하나의 값입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/validation-failed
+            title: 입력값이 올바르지 않습니다
+            status: 400
+            detail: 입력값 하나를 확인해 주세요.
+            code: VALIDATION_FAILED
+            errors:
+              - pointer: "#/askingPrice"
+                detail: 호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.
+    ComplexNotInterest:
+      description: 이 가구의 매물이지만 그 단지가 관심 단지가 아닙니다. 화면은 그 단지의 단지 상세로 갑니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/complex-not-interest
+            title: 관심 단지가 아닌 단지의 매물입니다
+            status: 409
+            detail: 임장 후보로 다시 추가하면 볼 수 있습니다.
+            code: COMPLEX_NOT_INTEREST

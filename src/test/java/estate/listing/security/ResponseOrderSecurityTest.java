@@ -52,6 +52,8 @@ import estate.support.SessionRows;
  * T027(US2 몫): 단지 상세, 실거래 목록, 관심 단지 추가와 빼기의 없는 단지 404(US2-13)와 그보다 먼저인 401, 403.
  * T039(US3 몫): 매물 등록은 본문이 틀려도 로그인 없음 401, 가구 없음 403 NO_HOUSEHOLD가 먼저이고 그다음 400이다.
  * T050(US4 몫): 매물 수정과 상태 변경은 본문이 틀려도 401, 403, 다른 가구 매물 404가 먼저이고, 자기 매물은 400, 그다음 409다.
+ * 006 B3(호가 추가 몫): 호가 추가도 T050과 같은 순서이고, 다른 Origin의 403 ORIGIN_REJECTED는 로그인 다음, 가구 확인보다 먼저다.
+ * 006 B3(추이 몫): 실거래 추이는 area가 없거나 틀려도 401, 403, 없는 단지 404가 먼저이고 그다음 400이다.
  * 오류가 경로 전체를 막아서 나온 것이 아님을 보려고, 같은 경로가 로그인하고 가구가 있으면 200인 짝을 함께 확인한다.
  */
 @LoginIntegrationTest
@@ -327,6 +329,42 @@ class ResponseOrderSecurityTest {
         }
     }
 
+    private static MockHttpServletRequestBuilder trend(String id, String query) {
+        return https(get("/api/v1/complexes/" + id + "/trade-trend" + query));
+    }
+
+    @Test
+    @DisplayName("006/FR-015 006/US3-9: area가 없거나 틀린 실거래 추이는 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 없는 단지와 abc와 long 범위를 넘는 번호면 404가 먼저이고, 있는 단지에서만 pointer가 area인 400이며 보낸 값을 되돌려 주지 않고, 올바른 area는 있는 단지면 200이고 없는 단지면 404(MockMvc)")
+    void trendOrderOnMockMvc() throws Exception {
+        String complex = String.valueOf(new Complexes(jdbc).complex("예시마을 1단지"));
+        List<String> missing = missingComplexIds();
+        List<String> ids = new ArrayList<>(missing);
+        ids.add(complex);
+        Person loner = households.newPerson();
+        Person person = households.newPerson();
+        households.createHousehold(person);
+
+        for (String query : new String[] {"", "?area=qzxv9137"}) {
+            for (String id : ids) {
+                expectExactProblem(mvc.perform(trend(id, query)).andReturn(), 401, UNAUTHENTICATED);
+                expectExactProblem(mvc.perform(trend(id, query).cookie(loner.cookie())).andReturn(), 403, NO_HOUSEHOLD);
+            }
+            for (String id : missing) {
+                expectExactProblem(mvc.perform(trend(id, query).cookie(person.cookie())).andReturn(), 404, NOT_FOUND);
+            }
+            MvcResult existing = mvc.perform(trend(complex, query).cookie(person.cookie())).andReturn();
+            String body = existing.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            expectValidationPointer(existing.getResponse().getStatus(), existing.getResponse().getContentType(), body, "area");
+            assertThat(body).as("보낸 값이 본문에 없다").doesNotContain("qzxv9137");
+        }
+
+        // 짝: 올바른 area는 200이다(위 거절이 경로 전체를 막은 것이 아니다)
+        expectOk(mvc.perform(trend(complex, "?area=84.97").cookie(person.cookie())).andReturn(), "trade-trend");
+        for (String id : missing) {
+            expectExactProblem(mvc.perform(trend(id, "?area=84.97").cookie(person.cookie())).andReturn(), 404, NOT_FOUND);
+        }
+    }
+
     static final String LISTINGS = "/api/v1/household/listings";
 
     /** T039 매물 등록 본문. 호가 확인 날짜는 한국 시간 어제다. */
@@ -446,6 +484,16 @@ class ResponseOrderSecurityTest {
                     new String[] {stale.substring(0, stale.length() - 1), "#"},
                     new String[] {"", "#"});
         }
+        if (op == ListingWrite.ADD_PRICE) {
+            String valid = op.validBody(0);
+            String open = valid.substring(0, valid.length() - 1);
+            return List.of(
+                    new String[] {valid.replace("95000", "0"), "#/askingPrice"},
+                    new String[] {"{}", "#/askingPrice"},
+                    new String[] {open + ", \"memo\": 1}", "#"},
+                    new String[] {open, "#"},
+                    new String[] {"", "#"});
+        }
         return List.of(
                 new String[] {"{\"status\": \"완료\"}", "#/status"},
                 new String[] {"{}", "#/status"},
@@ -466,7 +514,7 @@ class ResponseOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("T050 B3 004/FR-023 R3 R5: 매물 수정과 상태 변경은 틀린 본문이어도 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 다른 가구 매물이면 404이고, 자기 매물은 뺀 단지에 낡은 version이어도 400이 먼저이며, 올바른 본문이면 COMPLEX_NOT_INTEREST가 version 비교보다 먼저인 409, 다시 추가하면 낡은 version은 409 LISTING_MODIFIED, 맞는 version은 204(MockMvc)")
+    @DisplayName("T050 B3 004/FR-023 R3 R5 006/FR-015 006/US1-11: 매물 수정, 상태 변경, 호가 추가는 틀린 본문이어도 로그인 없으면 401, 가구가 없으면 403 NO_HOUSEHOLD, 다른 가구 매물이면 404이고, 자기 매물은 뺀 단지에 낡은 version이어도 400이 먼저이며, 올바른 본문이면 COMPLEX_NOT_INTEREST가 version 비교보다 먼저인 409, 다시 추가하면 낡은 version은 409 LISTING_MODIFIED, 맞는 version은 204, 호가 추가는 201(MockMvc)")
     void listingWriteOrderOnMockMvc() throws Exception {
         World w = households.world();
         long complex = new Complexes(jdbc).complex("예시마을 1단지");
@@ -477,7 +525,7 @@ class ResponseOrderSecurityTest {
         List<String> rows = ListingWrite.rows(jdbc);
         assertThat(rows).as("매물 행과 호가 행").hasSize(2);
 
-        for (ListingWrite op : List.of(ListingWrite.UPDATE, ListingWrite.STATUS)) {
+        for (ListingWrite op : List.of(ListingWrite.UPDATE, ListingWrite.STATUS, ListingWrite.ADD_PRICE)) {
             for (String[] c : invalidWriteBodies(op)) {
                 expectExactProblem(mvc.perform(op.mock(id, c[0])).andReturn(), 401, UNAUTHENTICATED);
                 expectExactProblem(mvc.perform(op.mock(id, c[0]).cookie(w.loner().cookie())).andReturn(), 403, NO_HOUSEHOLD);
@@ -494,8 +542,10 @@ class ResponseOrderSecurityTest {
             expectExactProblem(mvc.perform(ListingWrite.UPDATE.mock(id, ListingWrite.UPDATE.validBody(version)).cookie(w.ownerA().cookie()))
                     .andReturn(), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
         }
-        expectExactProblem(mvc.perform(ListingWrite.STATUS.mock(id, ListingWrite.STATUS.validBody(0)).cookie(w.ownerA().cookie()))
-                .andReturn(), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        for (ListingWrite op : List.of(ListingWrite.STATUS, ListingWrite.ADD_PRICE)) {
+            expectExactProblem(mvc.perform(op.mock(id, op.validBody(0)).cookie(w.ownerA().cookie())).andReturn(), 409,
+                    RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        }
         assertThat(ListingWrite.rows(jdbc)).isEqualTo(rows);
 
         assertThat(status(https(put("/api/v1/household/interest-complexes/" + complex)).header(HttpHeaders.ORIGIN, ORIGIN)
@@ -507,6 +557,31 @@ class ResponseOrderSecurityTest {
         // 짝: 맞는 version의 수정과 상태 변경은 204다
         assertThat(status(ListingWrite.UPDATE.mock(id, ListingWrite.UPDATE.validBody(0)).cookie(w.ownerA().cookie()))).isEqualTo(204);
         assertThat(status(ListingWrite.STATUS.mock(id, ListingWrite.STATUS.validBody(0)).cookie(w.ownerA().cookie()))).isEqualTo(204);
+        assertThat(ListingWrite.rows(jdbc)).as("호가 추가 전 매물 행과 호가 행").hasSize(2);
+        assertThat(status(ListingWrite.ADD_PRICE.mock(id, ListingWrite.ADD_PRICE.validBody(0)).cookie(w.ownerA().cookie()))).isEqualTo(201);
+        assertThat(ListingWrite.rows(jdbc)).as("호가 행이 하나 늘어난다").hasSize(3);
+    }
+
+    @Test
+    @DisplayName("006/FR-015 006/US1-11: 다른 Origin을 붙인 틀린 본문의 호가 추가는 로그인 없으면 401, 가구 없는 사람과 자기 가구 사람은 403 ORIGIN_REJECTED이고 매물과 호가가 그대로다(MockMvc)")
+    void addPriceFromOtherOriginIsRejected() throws Exception {
+        World w = households.world();
+        String id = registerOwn(w.ownerA().cookie(), new Complexes(jdbc).complex("예시마을 1단지"));
+        List<String> rows = ListingWrite.rows(jdbc);
+        assertThat(rows).as("매물 행과 호가 행").hasSize(2);
+
+        // 짝: 맞는 Origin이면 같은 틀린 본문이 403 NO_HOUSEHOLD와 400인 것은 listingWriteOrderOnMockMvc가 본다
+        expectExactProblem(mvc.perform(addPriceFromOtherOrigin(id)).andReturn(), 401, UNAUTHENTICATED);
+        for (Person person : List.of(w.loner(), w.ownerA())) {
+            expectExactProblem(mvc.perform(addPriceFromOtherOrigin(id).cookie(person.cookie())).andReturn(), 403,
+                    ListingLocationSecurityTest.ORIGIN_REJECTED);
+        }
+        assertThat(ListingWrite.rows(jdbc)).isEqualTo(rows);
+    }
+
+    private static MockHttpServletRequestBuilder addPriceFromOtherOrigin(String id) {
+        return https(post(ListingWrite.ADD_PRICE.path(id))).header(HttpHeaders.ORIGIN, "https://evil.example.com")
+                .contentType(MediaType.APPLICATION_JSON).content("{}");
     }
 
     @Test
