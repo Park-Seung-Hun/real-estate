@@ -97,6 +97,19 @@ function VisitLogNewRoute(props: Omit<Parameters<typeof VisitLogFormPage>[0], 'c
   )
 }
 
+function VisitLogEditRoute(props: Omit<Parameters<typeof VisitLogFormPage>[0], 'complexId' | 'listingId' | 'visitLogId'>) {
+  const { complexId, listingId, visitLogId } = useParams()
+  return (
+    <VisitLogFormPage
+      key={`${complexId}/${listingId}/${visitLogId}`}
+      complexId={Number(complexId)}
+      listingId={Number(listingId)}
+      visitLogId={Number(visitLogId)}
+      {...props}
+    />
+  )
+}
+
 function Shell() {
   const navigate = useNavigate()
   const [session, setSession] = useState<Session>('loading')
@@ -359,6 +372,21 @@ function Shell() {
           element={
             session === 'household' ? (
               <VisitLogNewRoute
+                myName={members.find((m) => m.me)?.displayName ?? null}
+                snapshot={snapshot}
+                onNoHousehold={goHome}
+                onUnauthenticated={onUnauthenticated}
+              />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/complexes/:complexId/listings/:listingId/visit-logs/:visitLogId/edit"
+          element={
+            session === 'household' ? (
+              <VisitLogEditRoute
                 myName={members.find((m) => m.me)?.displayName ?? null}
                 snapshot={snapshot}
                 onNoHousehold={goHome}

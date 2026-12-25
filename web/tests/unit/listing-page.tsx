@@ -63,8 +63,16 @@ export const LOCATE_PATH = '/api/v1/household/listings/location'
 export const LOGS_PATH = `${LISTING_PATH}/visit-logs`
 export const CHECKLIST_PATH = '/api/v1/household/checklist-items'
 export const NEW_LOG_PAGE = `${LISTING_PAGE}/visit-logs/new`
+export const LOG_ID = 901
+export const LOG_PATH = `/api/v1/household/visit-logs/${LOG_ID}`
+export const EDIT_LOG_PAGE = `${LISTING_PAGE}/visit-logs/${LOG_ID}/edit`
 export const WRITE_LOG = '임장 기록 작성'
+export const EDIT_LOG_TITLE = '임장 기록 수정'
+export const EDIT_LOG = '수정'
 export const SAVE_LOG = '기록 저장'
+export const DELETE_LOG = '기록 삭제'
+export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
+export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
 export const SCORE = '점수 (1에서 5, 비워도 됩니다)'
 export const MAP_ALT = '매물 위치 지도'
 export const MAP_SOURCE = '출처: 브이월드'
@@ -116,7 +124,7 @@ export const checklistBody = {
 }
 /** 내 기록 하나의 본문. 수정한 적이 없다. */
 export const visitLogOf = (over: object = {}): object => ({
-  visitLogId: 901,
+  visitLogId: LOG_ID,
   mine: true,
   authorLeft: false,
   authorDisplayName: '엄마',
@@ -216,14 +224,28 @@ export async function editReady() {
   await settle()
 }
 
-/** 임장 기록 작성 화면의 제목과 입력란이 보일 때까지 기다린다. */
-export async function logFormReady() {
-  await screen.findByRole('heading', { name: WRITE_LOG })
+/** 임장 기록 작성 화면(title을 주면 그 제목의 화면)의 제목과 입력란이 보일 때까지 기다린다. */
+export async function logFormReady(title = WRITE_LOG) {
+  await screen.findByRole('heading', { name: title })
   await screen.findByLabelText('방문일')
   await settle()
 }
 /** 매물 상세의 임장 기록 카드 */
 export const logCards = () => Array.from(document.querySelectorAll<HTMLElement>('.visit-log'))
+/** 매물 상세의 index번째 임장 기록 카드에서 "수정"을 눌러 수정 화면을 연다. */
+export async function editLogCard(index = 0) {
+  await waitFor(() => expect(logCards().length).toBeGreaterThan(index))
+  fireEvent.click(within(logCards()[index]).getByRole('button', { name: EDIT_LOG }))
+  await logFormReady(EDIT_LOG_TITLE)
+}
+/** 기록 삭제 확인 창의 버튼 */
+export const logDialogButton = (name: string) =>
+  within(screen.getByRole('dialog', { name: DELETE_LOG })).getByRole('button', { name }) as HTMLButtonElement
+/** "기록 삭제"를 눌러 확인 창을 연다. */
+export async function openLogDialog() {
+  press(DELETE_LOG)
+  await screen.findByRole('dialog', { name: DELETE_LOG })
+}
 
 export const notFound: Reply = {
   status: 404,

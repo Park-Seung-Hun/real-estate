@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { ApiError, createVisitLog, getChecklist, getListing, isVisitLogExists } from '../api/client'
-import type { Checklist, Listing } from '../api/client'
+import {
+  ApiError,
+  createVisitLog,
+  deleteVisitLog,
+  getChecklist,
+  getListing,
+  isComplexNotInterest,
+  isNotFound,
+  isVisitLogExists,
+  listVisitLogs,
+  updateVisitLog,
+} from '../api/client'
+import type { Checklist, Listing, VisitLog } from '../api/client'
 import { seoulToday, storable, strip, textLength } from '../format'
-import { useListingErrors } from './useListingErrors'
+import { GONE_MS, useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
@@ -19,20 +30,33 @@ const MESSAGES = {
 type Field = keyof typeof MESSAGES
 const FIELDS = Object.keys(MESSAGES) as Field[]
 
-// 매물이 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다.
+const toggled = <T,>(set: ReadonlySet<T>, value: T) => {
+  const next = new Set(set)
+  if (!next.delete(value)) next.add(value)
+  return next
+}
+
+// 매물이나 기록이 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다. visitLogId가 있으면 수정 모드다.
 export function VisitLogFormPage({
   complexId,
   listingId,
+  visitLogId,
   myName,
   ...handlers
-}: { complexId: number; listingId: number; myName: string | null } & Handlers) {
+}: { complexId: number; listingId: number; visitLogId?: number; myName: string | null } & Handlers) {
   const navigate = useNavigate()
   const { state } = useLocation()
+  const editing = visitLogId !== undefined
   const detailPath = `/complexes/${complexId}/listings/${listingId}`
   const [listing, setListing] = useState<Listing | null>(null)
   const [checklist, setChecklist] = useState<Checklist | null>(null)
   const [visitedOn, setVisitedOn] = useState(seoulToday)
   const [checked, setChecked] = useState<ReadonlySet<number>>(new Set())
+  // 수정 모드에서 읽은 내 기록, 저장된 이름으로 체크한 항목, 삭제 확인 창, 삭제된 기록
+  const [saved, setSaved] = useState<VisitLog | null>(null)
+  const [checkedLabels, setCheckedLabels] = useState<ReadonlySet<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
+  const [logGone, setLogGone] = useState(false)
   const [memo, setMemo] = useState('')
   const [score, setScore] = useState('')
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
@@ -49,23 +73,75 @@ export function VisitLogFormPage({
         if (!mounted.current) return
         // 주소의 단지 번호가 매물의 단지와 다르면 주소를 바꾼다.
         if (next.complexId !== complexId)
-          navigate(`/complexes/${next.complexId}/listings/${listingId}/visit-logs/new`, { replace: true, state })
+          navigate(
+            `/complexes/${next.complexId}/listings/${listingId}/visit-logs/${editing ? `${visitLogId}/edit` : 'new'}`,
+            { replace: true, state },
+          )
         else setListing(next)
       },
       (error) => onListingError(same, error, loadFailed),
     )
-    getChecklist().then(
-      (next) => mounted.current && setChecklist(next),
-      (error) => onError(same, error, loadFailed),
+    if (!editing) {
+      getChecklist().then(
+        (next) => mounted.current && setChecklist(next),
+        (error) => onError(same, error, loadFailed),
+      )
+      return
+    }
+    listVisitLogs(listingId).then(
+      ({ visitLogs }) => {
+        if (!mounted.current) return
+        const log = visitLogs.find((next) => next.visitLogId === visitLogId)
+        if (!log) setLogGone(true)
+        else if (!log.mine) navigate(detailPath, { replace: true })
+        else {
+          setSaved(log)
+          setVisitedOn(log.visitedOn)
+          setCheckedLabels(new Set(log.checks.filter((check) => check.checked).map((check) => check.label)))
+          setMemo(log.memo ?? '')
+          setScore(log.score === null ? '' : String(log.score))
+        }
+      },
+      (error) => onListingError(same, error, loadFailed),
     )
   }, [])
 
-  const toggle = (id: number) =>
-    setChecked((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(id)) next.add(id)
-      return next
+  // 삭제된 기록이면 안내를 보인 뒤 매물 상세로 간다. 그 전에 화면을 떠나면 가지 않는다.
+  useEffect(() => {
+    if (!logGone) return
+    const timer = window.setTimeout(() => navigate(detailPath, { replace: true }), GONE_MS)
+    return () => window.clearTimeout(timer)
+  }, [logGone])
+
+  // 매물 상세에서 열었으면 기록의 매물 상세로 돌아간다(research R10).
+  const done = () => {
+    if (!mounted.current) return
+    if (state?.fromDetail) navigate(-1)
+    else navigate(detailPath, { replace: true })
+  }
+
+  // 수정과 삭제의 404는 매물이 아니라 기록이 삭제된 것이다(research R11).
+  const changeFailed = (same: () => boolean, error: unknown, show: () => void) =>
+    onError(same, error, () => {
+      if (isNotFound(error)) setLogGone(true)
+      else if (isComplexNotInterest(error)) navigate(`/complexes/${complexId}`, { replace: true })
+      else show()
     })
+
+  // 저장과 삭제는 응답 전에 한 번만 보낸다.
+  const send = (request: () => Promise<void>, failed: (error: unknown) => void) => {
+    sending.current = true
+    setSaving(true)
+    const same = handlers.snapshot()
+    request().then(done, (error) => {
+      sending.current = false
+      const report = editing ? changeFailed : onListingError
+      report(same, error, () => {
+        setSaving(false)
+        failed(error)
+      })
+    })
+  }
 
   const saveFailed = (error: unknown) => {
     if (isVisitLogExists(error)) {
@@ -81,7 +157,7 @@ export function VisitLogFormPage({
     else setFailure(RETRY)
   }
 
-  const submit = (event: FormEvent, items: Checklist['items']) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault()
     if (sending.current) return
     setFailure(null)
@@ -90,30 +166,48 @@ export function VisitLogFormPage({
     if (textLength(memo) > 2000 || !storable(memo)) invalid.memo = MESSAGES.memo
     setErrors(invalid)
     if (Object.keys(invalid).length > 0) return
-    sending.current = true
-    setSaving(true)
-    const same = handlers.snapshot()
-    createVisitLog(listingId, {
-      visitedOn,
-      checkedItemIds: items.map((item) => item.checklistItemId).filter((id) => checked.has(id)),
-      memo: strip(memo) || null,
-      score: score === '' ? null : Number(score),
-    }).then(
+    const input = { visitedOn, memo: strip(memo) || null, score: score === '' ? null : Number(score) }
+    send(
+      () =>
+        visitLogId === undefined
+          ? createVisitLog(listingId, {
+              ...input,
+              checkedItemIds: (checklist?.items ?? []).map((item) => item.checklistItemId).filter((id) => checked.has(id)),
+            })
+          : updateVisitLog(visitLogId, {
+              ...input,
+              checkedLabels: (saved?.checks ?? []).map((check) => check.label).filter((label) => checkedLabels.has(label)),
+            }),
+      saveFailed,
+    )
+  }
+
+  const remove = (id: number) => {
+    if (sending.current) return
+    setFailure(null)
+    send(
+      () => deleteVisitLog(id),
       () => {
-        if (!mounted.current) return
-        // 매물 상세에서 열었으면 기록의 매물 상세로 돌아간다(research R10).
-        if (state?.fromDetail) navigate(-1)
-        else navigate(detailPath, { replace: true })
-      },
-      (error) => {
-        sending.current = false
-        onListingError(same, error, () => {
-          setSaving(false)
-          saveFailed(error)
-        })
+        setConfirming(false)
+        setFailure(RETRY)
       },
     )
   }
+
+  // 수정 모드는 지금 가구의 항목이 아니라 기록에 저장된 이름과 순서다.
+  const boxes = editing
+    ? saved?.checks.map(({ label }) => ({
+        key: label,
+        label,
+        checked: checkedLabels.has(label),
+        toggle: () => setCheckedLabels((previous) => toggled(previous, label)),
+      }))
+    : checklist?.items.map(({ checklistItemId, label }) => ({
+        key: checklistItemId,
+        label,
+        checked: checked.has(checklistItemId),
+        toggle: () => setChecked((previous) => toggled(previous, checklistItemId)),
+      }))
 
   const control = (field: Field) => ({
     id: field,
@@ -129,14 +223,16 @@ export function VisitLogFormPage({
       </button>
       {gone ? (
         <p>이미 삭제된 매물입니다.</p>
+      ) : logGone ? (
+        <p>이미 삭제된 임장 기록입니다.</p>
       ) : (
         <>
-          {listing && checklist && (
+          {listing && boxes && (
             <>
-              <h1>임장 기록 작성</h1>
+              <h1>{editing ? '임장 기록 수정' : '임장 기록 작성'}</h1>
               <p>{listing.ho === null ? listing.dong : `${listing.dong} ${listing.ho}`}</p>
               <p>{`작성자: ${myName ?? ''}(나)`}</p>
-              <form noValidate onSubmit={(e) => submit(e, checklist.items)}>
+              <form noValidate onSubmit={submit}>
                 <label htmlFor="visitedOn">방문일</label>
                 <input
                   {...control('visitedOn')}
@@ -147,11 +243,11 @@ export function VisitLogFormPage({
                 />
                 {message('visitedOn')}
                 <h2>체크리스트</h2>
-                {checklist.items.length === 0 && <p>체크할 항목이 없습니다. 항목 편집에서 추가하세요.</p>}
-                {checklist.items.map(({ checklistItemId, label }) => (
-                  <label key={checklistItemId} className="check">
-                    <input type="checkbox" checked={checked.has(checklistItemId)} onChange={() => toggle(checklistItemId)} />
-                    {label}
+                {!editing && boxes.length === 0 && <p>체크할 항목이 없습니다. 항목 편집에서 추가하세요.</p>}
+                {boxes.map((box) => (
+                  <label key={box.key} className="check">
+                    <input type="checkbox" checked={box.checked} onChange={box.toggle} />
+                    {box.label}
                   </label>
                 ))}
                 <label htmlFor="memo">메모</label>
@@ -170,6 +266,25 @@ export function VisitLogFormPage({
                   기록 저장
                 </button>
               </form>
+              {editing && (
+                <button className="button" type="button" disabled={saving} onClick={() => setConfirming(true)}>
+                  기록 삭제
+                </button>
+              )}
+              {editing && confirming && (
+                <div className="sheet-backdrop">
+                  <div className="sheet" role="dialog" aria-modal="true" aria-label="기록 삭제">
+                    <p>임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
+                    <button className="button" type="button" disabled={saving} onClick={() => remove(visitLogId)}>
+                      삭제
+                    </button>
+                    {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
+                    <button className="button" type="button" disabled={saving} onClick={() => setConfirming(false)}>
+                      취소
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
           {failure && <p>{failure}</p>}

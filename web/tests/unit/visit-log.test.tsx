@@ -1,4 +1,6 @@
 /**
+ * 007 T038 US2 임장 기록 수정 화면(007 spec US2-1~US2-5, FR-009, FR-010, research R10~R12)도 이 파일이 본다. 매물 상세의 내 기록 카드의 "수정"이
+ * `.../visit-logs/{번호}/edit`를 열고, "기록 저장"이 `PUT /api/v1/household/visit-logs/{번호}`를, "기록 삭제"가 연 확인 창의 "삭제"가 같은 경로의 DELETE를 보낸다.
  * 007 T029 US1 임장 기록 작성 화면과 매물 상세의 "임장 기록" 절(007 spec US1-2~US1-9, US1-11, FR-002, FR-003, FR-007, FR-008, SC-001, research R4, R10~R12).
  * 공개 표면: 매물 상세의 "임장 기록 작성"이 `.../visit-logs/new`를 열고, "기록 저장"이 `POST /api/v1/household/listings/{id}/visit-logs`를 보낸다.
  * 매물 상세는 `GET /api/v1/household/listings/{id}/visit-logs`의 기록을 카드(.visit-log)로 보인다. 006의 호가 이력도 li라 카드는 클래스로 찾는다.
@@ -31,7 +33,12 @@ import {
   checklistBody,
   complexBody,
   controls,
+  DELETE_LOG,
   detailReady,
+  EDIT_LOG,
+  EDIT_LOG_PAGE,
+  EDIT_LOG_TITLE,
+  editLogCard,
   field,
   fill,
   ID,
@@ -40,12 +47,17 @@ import {
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  LOG_DELETE_WARNING,
+  LOG_ID,
+  LOG_PATH,
   logCards,
+  logDialogButton,
   logFormReady,
   LOGS_PATH,
   NEW_LOG_PAGE,
   NOW,
   openAt,
+  openLogDialog,
   PAGE,
   PRICE_LINE,
   RETRY,
@@ -61,7 +73,8 @@ import {
   WRITE_LOG,
 } from './listing-page'
 
-const EDIT_LOG = '수정'
+const EDIT_ITEMS = '항목 편집'
+const NO_ITEMS = '체크할 항목이 없습니다. 항목 편집에서 추가하세요.'
 const LOGS = '임장 기록'
 const NO_LOGS = '아직 임장 기록이 없습니다.'
 const VISITED_ON_ERROR = '방문일은 오늘이나 그 이전 날짜로 입력해 주세요.'
@@ -79,6 +92,19 @@ const visitLogExists: Reply = {
   },
 }
 
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 permissionDenied 예시. detail은 화면에 보이지 않아야 한다
+const permissionDenied: Reply = {
+  status: 403,
+  body: {
+    type: 'https://example.com/problems/permission-denied',
+    title: '할 수 없는 동작입니다',
+    status: 403,
+    detail: SERVER_DETAIL,
+    code: 'PERMISSION_DENIED',
+  },
+}
+
+type Log = { visitLogId: number; checks: { label: string; checked: boolean }[] }
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
 type Options = {
   /** 저장된 기록. 서버가 주는 순서다. */
@@ -86,6 +112,8 @@ type Options = {
   household?: Reply
   /** 기록 작성이 저장 없이 차례로 쓰는 응답. 다 쓰면 저장한다. */
   post?: Outcome[]
+  /** 기록 수정이나 삭제가 처음 한 번 바꾸는 것 없이 쓰는 응답 */
+  change?: Outcome
   /** 저장된 기록 대신 주는 목록 응답 */
   list?: Outcome
   /** 매물 조회의 본문에서 바꿀 값 */
@@ -116,9 +144,12 @@ afterEach(async () => {
   expect(api.unmatched).toEqual([])
 })
 
-/** 저장된 기록 목록과 매물 상태를 갖는 서버 흉내. 기록 작성은 본문과 체크리스트로 오늘 작성한 기록을 만들어 목록 앞에 넣는다. */
-function server({ logs = [], household = members, post = [], list, listing, broken }: Options = {}) {
-  let saved = logs
+/**
+ * 저장된 기록 목록과 매물 상태를 갖는 서버 흉내. 기록 작성은 본문과 체크리스트로 오늘 작성한 기록을 만들어 목록 앞에 넣는다.
+ * LOG_ID 기록의 수정은 값과 저장된 항목의 체크 여부를 본문대로, updatedAt을 오늘로 바꾸고, 삭제는 목록에서 뺀다.
+ */
+function server({ logs = [], household = members, post = [], change, list, listing, broken }: Options = {}) {
+  let saved = logs as Log[]
   let status = listingBody.status
   api = mockApi((call): Outcome => {
     if (is(call, 'POST', LOGS_PATH)) {
@@ -127,8 +158,26 @@ function server({ logs = [], household = members, post = [], list, listing, brok
       const { checkedItemIds, ...body } = JSON.parse(call.body ?? '') as { checkedItemIds: number[] }
       const at = `${TODAY}T00:30:00+09:00`
       const checks = checklistBody.items.map(({ checklistItemId, label }) => ({ label, checked: checkedItemIds.includes(checklistItemId) }))
-      saved = [visitLogOf({ visitLogId: 950, ...body, checks, createdAt: at, updatedAt: at }), ...saved]
+      saved = [visitLogOf({ visitLogId: 950, ...body, checks, createdAt: at, updatedAt: at }) as Log, ...saved]
       return { status: 201, body: { visitLogId: 950 } }
+    }
+    if (call.path === LOG_PATH && change) {
+      const reply = change
+      change = undefined
+      return reply
+    }
+    if (is(call, 'PUT', LOG_PATH)) {
+      const { checkedLabels, ...body } = JSON.parse(call.body ?? '') as { checkedLabels: string[] }
+      saved = saved.map((log) => {
+        if (log.visitLogId !== LOG_ID) return log
+        const checks = log.checks.map(({ label }) => ({ label, checked: checkedLabels.includes(label) }))
+        return { ...log, ...body, checks, updatedAt: `${TODAY}T00:30:00+09:00` }
+      })
+      return noContent
+    }
+    if (is(call, 'DELETE', LOG_PATH)) {
+      saved = saved.filter((log) => log.visitLogId !== LOG_ID)
+      return noContent
     }
     if (is(call, 'PUT', STATUS_PATH)) {
       status = (JSON.parse(call.body ?? '') as { status: string }).status
@@ -151,6 +200,8 @@ function server({ logs = [], household = members, post = [], list, listing, brok
 }
 
 const posts = () => callsOf(api, 'POST', LOGS_PATH)
+const updates = () => callsOf(api, 'PUT', LOG_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)
+const deletes = () => callsOf(api, 'DELETE', LOG_PATH)
 const sentBodies = () => posts().map((call) => JSON.parse(call.body ?? '') as unknown)
 const checkbox = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
 const values = () => controls().map((c) => (c.type === 'checkbox' ? c.checked : c.value))
@@ -184,6 +235,19 @@ async function openForm() {
   await logFormReady()
 }
 
+async function openEdit() {
+  openAt(EDIT_LOG_PAGE)
+  await logFormReady(EDIT_LOG_TITLE)
+}
+
+/** 단지 상세에서 매물 상세를 거쳐 첫 기록의 수정 화면을 연다. */
+async function openEditFromComplex() {
+  openPage(PAGE)
+  fireEvent.click(await screen.findByRole('button', { name: /101동 1203호/ }))
+  await detailReady()
+  await editLogCard()
+}
+
 async function openDetail() {
   openAt(LISTING_PAGE)
   await detailReady()
@@ -211,6 +275,17 @@ async function backTo(heading: string, path: string) {
   await screen.findByRole('heading', { name: heading })
   await settle()
   expect(window.location.pathname).toBe(path)
+}
+
+/** page의 화면을 열 때 path의 조회가 500이면 다시 시도 안내만 보이고 입력란이 없다. */
+async function loadFails(path: string, page = NEW_LOG_PAGE) {
+  server({ broken: path, logs: [visitLogOf()] })
+  openAt(page)
+  await screen.findByText(RETRY)
+  await settle()
+  expect(controls()).toEqual([])
+  expect(screen.queryByRole('button', { name: SAVE_LOG })).toBeNull()
+  expect(screen.queryByRole('button', { name: DELETE_LOG })).toBeNull()
 }
 
 describe('작성 화면(007/US1-2, 007/FR-002)', () => {
@@ -279,16 +354,6 @@ describe('작성 화면(007/US1-2, 007/FR-002)', () => {
     await detailReady()
     expect(window.location.pathname).toBe(LISTING_PAGE)
   })
-
-  /** 화면을 열 때 path의 조회가 500이면 다시 시도 안내만 보이고 입력란이 없다. */
-  async function loadFails(path: string) {
-    server({ broken: path })
-    openAt(NEW_LOG_PAGE)
-    await screen.findByText(RETRY)
-    await settle()
-    expect(controls()).toEqual([])
-    expect(screen.queryByRole('button', { name: SAVE_LOG })).toBeNull()
-  }
 
   it('007/FR-002 007 research R11: 작성 화면의 매물 조회가 500이면 다시 시도 안내가 보이고 입력란이 없다', () =>
     loadFails(LISTING_PATH))
@@ -626,5 +691,240 @@ describe('매물 상세의 임장 기록(007/FR-008)', () => {
     expect(callsOf(api, 'PUT', STATUS_PATH).map((call) => JSON.parse(call.body ?? '') as unknown)).toEqual([{ status: '보류' }])
     expect(statusSelect().value).toBe('보류')
     expect(underTitle()?.textContent).toBe(RETRY)
+  })
+})
+
+describe('수정 화면(007/US2-1, 007/US2-2, 007/FR-009)', () => {
+  it('007/US2-1 007/FR-009: 내 기록의 "수정"을 누르면 그 기록의 값이 채워져 보이고 "기록 저장"과 "기록 삭제"가 있으며, "항목 편집"이 없고 체크리스트를 요청하지 않는다', async () => {
+    // 먼저 온 내 기록의 값은 모두 다르다
+    const first = visitLogOf({ visitLogId: 902, visitedOn: '2026-10-25', score: 2, memo: '다른 방문', checks: [{ label: '채광', checked: false }] })
+    server({ logs: [first, visitLogOf()] })
+    await openDetail()
+    await waitFor(() => expect(logCards()).toHaveLength(2))
+    const at = api.calls.length
+    await editLogCard(1)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+    screen.getByText('101동 1203호')
+    screen.getByText('작성자: 엄마(나)')
+    expect([field('방문일').value, field('메모').value, field(SCORE).value]).toEqual(['2026-10-18', '거실이 밝고 소음이 적음', '4'])
+    expect(checksIn(document.body)).toEqual([
+      ['채광', true, false],
+      ['소음', false, false],
+      ['주차', true, false],
+      ['엘리베이터', false, false],
+    ])
+    expect(screen.queryByRole('heading', { name: WRITE_LOG })).toBeNull()
+    expect(screen.queryByRole('button', { name: EDIT_ITEMS })).toBeNull()
+    expect(button(SAVE_LOG).compareDocumentPosition(button(DELETE_LOG)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button(DELETE_LOG).form).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    const sent = api.calls.slice(at).map((call) => `${call.method} ${call.path}`)
+    expect(sent.sort()).toEqual([`GET ${LISTING_PATH}`, `GET ${LOGS_PATH}`])
+  })
+
+  it('007/US2-1 007/FR-009: 메모와 점수가 없는 기록은 두 입력란이 비어 있다', async () => {
+    server({ logs: [visitLogOf({ memo: null, score: null })] })
+    await openEdit()
+    expect([field('방문일').value, field('메모').value, field(SCORE).value]).toEqual(['2026-10-18', '', ''])
+  })
+
+  it('007/US2-2 007/FR-009: 체크리스트가 지금 가구의 항목이 아니라 저장된 이름과 순서로 보이고, 체크한 항목을 저장된 순서의 이름으로 보낸다', async () => {
+    // 이름과 순서가 지금 체크리스트(채광, 소음, 주차, 엘리베이터)와 다르다
+    const checks = [
+      { label: '주차', checked: false },
+      { label: '예전 소음', checked: true },
+      { label: '채광', checked: true },
+    ]
+    server({ logs: [visitLogOf({ checks })] })
+    await openEdit()
+    expect(checksIn(document.body)).toEqual([
+      ['주차', false, false],
+      ['예전 소음', true, false],
+      ['채광', true, false],
+    ])
+    fireEvent.click(checkbox('채광'))
+    fireEvent.click(checkbox('주차'))
+    press(SAVE_LOG)
+
+    await savedToDetail()
+    expect(updates()).toStrictEqual([
+      { visitedOn: '2026-10-18', checkedLabels: ['주차', '예전 소음'], memo: '거실이 밝고 소음이 적음', score: 4 },
+    ])
+    expect(cards()[0].checks).toEqual([
+      ['주차', true, true],
+      ['예전 소음', true, true],
+      ['채광', false, true],
+    ])
+  })
+
+  it('007/FR-009: 저장된 항목이 없는 기록의 수정 화면에는 체크할 항목도 항목을 추가하라는 안내도 없다', async () => {
+    server({ logs: [visitLogOf({ checks: [] })] })
+    await openEdit()
+    expect(field('방문일').value).toBe('2026-10-18')
+    expect(checksIn(document.body)).toEqual([])
+    expect(bodyText()).not.toContain(NO_ITEMS)
+  })
+
+  it('007/FR-009: 수정 주소의 단지 번호가 매물의 단지와 다르면 매물의 단지 번호의 수정 주소로 replace 하고, "<"를 누르면 매물 상세다', async () => {
+    server({ logs: [visitLogOf()] })
+    openAt(EDIT_LOG_PAGE.replace(PAGE, '/complexes/99'))
+    await waitFor(() => expect(window.location.pathname).toBe(EDIT_LOG_PAGE))
+    await logFormReady(EDIT_LOG_TITLE)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+    press('<')
+    await detailReady()
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+  })
+
+  it('007/FR-009 007 research R11: 수정 화면의 매물 조회가 500이면 다시 시도 안내가 보이고 입력란이 없다', () =>
+    loadFails(LISTING_PATH, EDIT_LOG_PAGE))
+
+  it('007/FR-009 007 research R11: 수정 화면의 기록 목록이 500이면 다시 시도 안내가 보이고 입력란이 없다', () =>
+    loadFails(LOGS_PATH, EDIT_LOG_PAGE))
+})
+
+describe('수정 저장(007/US2-3, 007/US2-4, 007/FR-009)', () => {
+  it('007/US2-3 007/FR-009: 바꾼 값을 보내고 매물 상세에 바뀐 값과 수정한 날이 보이며, 뒤로 가면 수정 화면이 아니라 단지 상세다', async () => {
+    server({ logs: [visitLogOf()] })
+    await openEditFromComplex()
+    fill('방문일', '2026-10-17')
+    fireEvent.click(checkbox('소음'))
+    fill('메모', '주차장 진입로가 좁음')
+    fill(SCORE, '3')
+    press(SAVE_LOG)
+
+    await savedToDetail()
+    expect(updates()).toStrictEqual([
+      { visitedOn: '2026-10-17', checkedLabels: ['채광', '소음', '주차'], memo: '주차장 진입로가 좁음', score: 3 },
+    ])
+    expect(cards()).toEqual([
+      {
+        name: '엄마(나)',
+        lines: ['점수 3', '10월 17일 방문, 12월 2일 수정', '메모: 주차장 진입로가 좁음'],
+        checks: [
+          ['채광', true, true],
+          ['소음', true, true],
+          ['주차', true, true],
+          ['엘리베이터', false, true],
+        ],
+        buttons: [EDIT_LOG],
+      },
+    ])
+    expect(posts()).toEqual([])
+    await backTo('최근 실거래', PAGE)
+  })
+
+  it('007/US2-3 007/FR-009: 주소로 바로 연 수정 화면에서 메모와 점수를 비워 저장하면 null을 보내고, 매물 상세의 카드에 두 줄이 없으며 뒤로 가면 첫 화면이다', async () => {
+    server({ logs: [visitLogOf()] })
+    await openEdit()
+    fill('메모', '')
+    fill(SCORE, '')
+    press(SAVE_LOG)
+
+    await savedToDetail()
+    expect(updates()).toStrictEqual([{ visitedOn: '2026-10-18', checkedLabels: ['채광', '주차'], memo: null, score: null }])
+    expect(cards()[0].lines).toEqual(['10월 18일 방문, 12월 2일 수정'])
+    await leaveToHome()
+  })
+
+  /** 값을 바꿔 저장하고 문구가 보일 때까지 기다린다. 수정 화면에 값이 그대로 남고 서버의 detail은 보이지 않는다. */
+  async function updateFails(change: Outcome, message: string) {
+    server({ logs: [visitLogOf()], change })
+    await openEdit()
+    fillTyped()
+    const typed = values()
+    press(SAVE_LOG)
+    await screen.findByText(message)
+    await settle()
+    expect(updates()).toHaveLength(1)
+    expect(values()).toEqual(typed)
+    expect(bodyText()).not.toContain(SERVER_DETAIL)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+  }
+
+  it('007/US2-4 007/FR-004: 바꾼 방문일의 다른 내 기록이 있어 409면 방문일 아래에 안내가 보이고 값이 남는다', async () => {
+    await updateFails(visitLogExists, EXISTS_ERROR)
+    expect(errors()).toEqual([EXISTS_ERROR, null, null])
+    for (const text of [RETRY, SAVE_FAILED]) expect(bodyText()).not.toContain(text)
+  })
+
+  it('007/FR-009 007 research R11: 수정이 403 PERMISSION_DENIED면 저장 실패 문구가 보이고 값이 남으며, 다시 누르면 저장된다', async () => {
+    await updateFails(permissionDenied, SAVE_FAILED)
+    expect(errors()).toEqual([null, null, null])
+    press(SAVE_LOG)
+    await savedToDetail()
+    expect(updates()).toHaveLength(2)
+  })
+})
+
+describe('기록 삭제(007/US2-5, 007/FR-010)', () => {
+  it('007/US2-5 007/FR-010: "기록 삭제"를 누르면 확인 창이 열리고, 취소하면 요청 없이 창만 닫히며 입력한 값이 남는다', async () => {
+    server({ logs: [visitLogOf()] })
+    await openEdit()
+    fillTyped()
+    const typed = values()
+    await openLogDialog()
+    const dialog = screen.getByRole('dialog', { name: DELETE_LOG })
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    within(dialog).getByText(LOG_DELETE_WARNING)
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['삭제', '취소'])
+
+    fireEvent.click(logDialogButton('취소'))
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(deletes()).toEqual([])
+    expect(values()).toEqual(typed)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+  })
+
+  it('007/US2-5 007/FR-010: 삭제는 요청 하나이고 응답 전 두 버튼이 비활성이며, 204 뒤 그 기록만 없는 매물 상세이고 뒤로 가면 단지 상세다', async () => {
+    server({ logs: [visitLogOf(), visitLogOf({ visitLogId: 902, visitedOn: '2026-10-10' })] })
+    await openEditFromComplex()
+    await openLogDialog()
+    const hold = holdNext('DELETE', LOG_PATH)
+    const disabled = () => [logDialogButton('삭제').disabled, logDialogButton('취소').disabled]
+    expect(disabled()).toEqual([false, false])
+    fireEvent.click(logDialogButton('삭제'))
+    fireEvent.click(logDialogButton('삭제'))
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    expect(disabled()).toEqual([true, true])
+    expect(deletes()).toHaveLength(1)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+
+    act(() => hold.release())
+    await savedToDetail()
+    expect(cards()[0].lines[1]).toBe('10월 10일 방문, 10월 19일 작성')
+    // 재인증 없이 변경 요청은 DELETE 하나다
+    expect(api.calls.filter((call) => call.method !== 'GET')).toHaveLength(1)
+    await backTo('최근 실거래', PAGE)
+  })
+
+  it('007/US2-5 007/FR-010: 주소로 바로 연 수정 화면에서 삭제해도 매물 상세이고, 뒤로 가면 수정 화면이 아니라 첫 화면이다', async () => {
+    server({ logs: [visitLogOf()] })
+    await openEdit()
+    await openLogDialog()
+    fireEvent.click(logDialogButton('삭제'))
+    await detailReady()
+    await screen.findByText(NO_LOGS)
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+    await leaveToHome()
+  })
+
+  it('007/FR-010 007 research R11: 삭제가 500이면 확인 창이 닫히고 다시 시도 안내가 보이며 입력한 값이 남는다', async () => {
+    server({ logs: [visitLogOf()], change: serverError })
+    await openEdit()
+    fillTyped()
+    const typed = values()
+    await openLogDialog()
+    fireEvent.click(logDialogButton('삭제'))
+    await screen.findByText(RETRY)
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bodyText()).not.toContain(SAVE_FAILED)
+    expect(values()).toEqual(typed)
+    expect(deletes()).toHaveLength(1)
+    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
   })
 })
