@@ -29,7 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 매물 등록, 수정, 상태 변경 본문의 해석과 검증(research R8, R10). research R8 표의 순서에서 처음 걸린 필드 하나를 400으로 알린다.
+ * 매물 등록, 수정, 상태 변경, 입력한 주소 본문의 해석과 검증(research R8, R10). research R8 표의 순서에서 처음 걸린 필드 하나를 400으로 알린다.
  * detail은 고정 문구이고, 본문 값은 예외와 로그에 담지 않는다.
  */
 @Component
@@ -52,6 +52,7 @@ public class ListingBodies {
     private static final Set<String> UPDATE_FIELDS = Set.of("dong", "ho", "exclusiveArea", "address", "visitAt",
             "version");
     private static final Set<String> STATUS_FIELDS = Set.of("status");
+    private static final Set<String> LOCATION_FIELDS = Set.of("address");
 
     private static final String RETRY = "잠시 후 다시 시도해 주세요.";
     private static final Map<String, String> DETAILS = Map.ofEntries(
@@ -101,6 +102,11 @@ public class ListingBodies {
     public UpdateStatus status(String body) {
         JsonNode node = object(body, STATUS_FIELDS);
         return new UpdateStatus(choice(node, "status", ListingStatus.values(), ListingStatus::dbValue));
+    }
+
+    /** 앞뒤 공백을 뺀 주소. */
+    public String location(String body) {
+        return text(object(body, LOCATION_FIELDS), "address", 1, 100);
     }
 
     private JsonNode object(String body, Set<String> fields) {

@@ -7,6 +7,7 @@ import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,13 +16,18 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.logging.LogLevel;
@@ -29,12 +35,16 @@ import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.listing.application.ListingLocationService.MapLocation;
 import estate.listing.geocoder.GeocodeResult;
 import estate.support.Complexes;
 import estate.support.FakeGeocoderServer;
@@ -49,7 +59,8 @@ import estate.support.SessionRows;
 
 /**
  * T012 B1 B2: 저장된 매물의 위치 요청이 거절되는 순서와 본문(005 FR-011, FR-012). 거절된 요청은 지오코더를 부르지 않는다.
- * T013 B4: 위치 요청의 로그와 응답에 주소, 찾은 주소, 키가 새지 않음(005 FR-013, research R7, 결정 기록 0012).
+ * T022 B2: 입력한 주소의 위치 요청이 거절되는 순서와 본문(005 FR-011, contracts LocateAddress).
+ * T013 T023 B4: 위치 요청의 로그와 응답에 주소, 찾은 주소, 키가 새지 않음(005 FR-013, research R7, 결정 기록 0012).
  * 사용자별 상한(3)은 테스트 사이에 비우지 않으므로 사례마다 새 사용자이고, 지오코더가 받은 요청을 함께 본다. 주소와 키는 모두 가짜다.
  */
 @LoginIntegrationTest
@@ -66,6 +77,20 @@ class ListingLocationSecurityTest {
     private static final String ENCODED = URLEncoder.encode(ADDRESS, StandardCharsets.UTF_8);
     /** 없는 번호, 숫자가 아닌 값, long 범위를 넘는 값. */
     private static final List<String> MISSING = List.of(String.valueOf(Long.MAX_VALUE), "abc", "9223372036854775808");
+
+    private static final String LOCATE = ListingWrite.LISTINGS + "location";
+    /** 코드 포인트는 하나이고 UTF-16으로는 둘인 글자. 글자 수를 코드 포인트로 세는지도 함께 본다. */
+    private static final String WIDE = "\uD842\uDFB7";
+    // contracts/openapi.yaml components.responses의 Forbidden(originRejected), ValidationFailed 예시
+    private static final String ORIGIN_REJECTED = """
+            {"type": "https://example.com/problems/origin-rejected", "title": "허용하지 않은 요청입니다", "status": 403,
+             "detail": "서비스 화면에서 다시 시도해 주세요.", "code": "ORIGIN_REJECTED"}""";
+    private static final String VALIDATION_FAILED = """
+            {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
+             "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}""";
+    private static final String INVALID_ADDRESS = VALIDATION_FAILED.formatted("#/address", "주소는 1자 이상 100자 이하로 입력해 주세요.");
+    private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
+    private static final String UNREADABLE_BODY = VALIDATION_FAILED.formatted("#", "요청 본문을 읽을 수 없습니다.");
 
     @Autowired
     MockMvc mvc;
@@ -141,6 +166,65 @@ class ListingLocationSecurityTest {
         expectFoundThroughGeocoder(world.ownerA(), id);
     }
 
+    @Test
+    @DisplayName("005/FR-011 005/US2-9: 입력한 주소가 101자여도 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD가 차례로 400보다 먼저이고 지오코더를 부르지 않는다")
+    void loginOriginAndHouseholdComeBeforeValidation() throws Exception {
+        World world = households.world();
+        String invalid = addressBody(WIDE.repeat(101));
+
+        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
+        expectExactProblem(locateAddress(https(post(LOCATE)).header(HttpHeaders.ORIGIN, "https://evil.example.com"), invalid), 401,
+                ResponseOrderSecurityTest.UNAUTHENTICATED);
+        expectExactProblem(locateAddress(secure(post(LOCATE), world.loner()).header(HttpHeaders.ORIGIN, "https://evil.example.com"), invalid),
+                403, ORIGIN_REJECTED);
+        expectExactProblem(locateAddress(write(post(LOCATE), world.loner()), invalid), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+        expectExactProblem(locateAddress(write(post(LOCATE), world.memberA()), invalid), 400, INVALID_ADDRESS);
+        assertThat(FakeGeocoderServer.requests()).isEmpty();
+    }
+
+    static Stream<Arguments> invalidBodies() {
+        return Stream.of(
+                Arguments.of("빈 글자", addressBody(""), INVALID_ADDRESS),
+                Arguments.of("공백만", addressBody("   "), INVALID_ADDRESS),
+                Arguments.of("101자", addressBody(WIDE.repeat(101)), INVALID_ADDRESS),
+                Arguments.of("숫자", "{\"address\": 123}", INVALID_ADDRESS),
+                Arguments.of("null", "{\"address\": null}", INVALID_ADDRESS),
+                Arguments.of("배열", "{\"address\": [\"예시동 123-4\"]}", INVALID_ADDRESS),
+                Arguments.of("address 없음", "{}", INVALID_ADDRESS),
+                Arguments.of("알 수 없는 필드", "{\"address\": \"예시동 123-4\", \"complexId\": 1}", UNKNOWN_FIELD),
+                Arguments.of("깨진 JSON", "{\"address\": ", UNREADABLE_BODY),
+                Arguments.of("빈 본문", "", UNREADABLE_BODY));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidBodies")
+    @DisplayName("005/FR-011 005/US2-8: 입력한 주소의 본문이 계약과 다르면 정한 pointer와 문장의 400이고 지오코더를 부르지 않는다")
+    void invalidBodyIsRejectedWithoutGeocoder(String label, String body, String expected) throws Exception {
+        Person person = households.newPerson();
+        households.createHousehold(person);
+
+        expectExactProblem(locateAddress(write(post(LOCATE), person), body), 400, expected);
+        assertThat(FakeGeocoderServer.requests()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("005/FR-011 005/US2-8: 앞뒤 공백을 뺀 1자와 100자 주소는 200이고 공백을 뺀 주소가 지오코더에 전달된다")
+    void addressWithinTheRangeReachesTheGeocoder() throws Exception {
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        String longest = WIDE.repeat(100);
+        for (String address : List.of("가", longest)) {
+            FakeGeocoderServer.willReturn(address, "PARCEL", Reply.body(FOUND));
+        }
+
+        for (String address : List.of("가", longest, "  " + longest + "  ")) {
+            MvcResult result = locateAddress(write(post(LOCATE), person), addressBody(address));
+            assertThat(result.getResponse().getStatus()).isEqualTo(200);
+            assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("result").asString()).isEqualTo("FOUND");
+        }
+        assertThat(FakeGeocoderServer.requests()).extracting(Request::address).containsExactly("가", longest, longest);
+    }
+
     /** 지번 요청에 지오코더가 보인 동작 하나와 그때의 result, 로그 문장(정규식). 못 찾음은 도로명까지 요청한다. logged가 null이면 어댑터가 로그를 남기지 않는다. */
     enum Outcome {
         SUCCESS(Reply.body(FOUND), "FOUND", null),
@@ -179,12 +263,36 @@ class ListingLocationSecurityTest {
     @ParameterizedTest(name = "{0}")
     @EnumSource
     @DisplayName("005/FR-013 005/SC-005 005/US3-9: estate와 HTTP 클라이언트 로거를 DEBUG로 바꿔도 위치 요청의 로그와 응답에 주소, 찾은 주소, 키가 새지 않는다")
-    void leaksNothingAtDebugLevel(Outcome outcome, CapturedOutput output) throws Exception {
+    void leaksNothingAtDebugLevel(Outcome outcome, CapturedOutput output) throws Throwable {
+        atDebugLevel(output, () -> expectOutcomeWithoutLeak(outcome, output));
+    }
+
+    @Test
+    @DisplayName("005/FR-013 005/SC-005: 입력한 주소의 위치 요청이 400, 성공, 오류로 끝난 뒤 로그에 주소, 찾은 주소, 키 둘이 없고, 400 응답에 주소와 키가 없으며, 지도 표시 키와 찾은 주소와 서비스 주소는 FOUND 응답에만 있다")
+    void typedAddressLeaksNothing(CapturedOutput output) throws Exception {
+        expectTypedAddressWithoutLeak(output);
+    }
+
+    @Test
+    @DisplayName("005/FR-013 005/SC-005: estate와 HTTP 클라이언트 로거를 DEBUG로 바꿔도 입력한 주소의 위치 요청의 로그와 응답에 주소, 찾은 주소, 키가 새지 않는다")
+    void typedAddressLeaksNothingAtDebugLevel(CapturedOutput output) throws Throwable {
+        atDebugLevel(output, () -> expectTypedAddressWithoutLeak(output));
+    }
+
+    @Test
+    @DisplayName("005/FR-013: 위치 응답 record의 toString에는 result만 보인다")
+    void toStringShowsOnlyTheResult() {
+        assertThat(new MapLocation(GeocodeResult.Status.FOUND, 37.5, 127.25, MATCHED, FakeGeocoderServer.MAP_KEY, FakeGeocoderServer.DOMAIN))
+                .hasToString("MapLocation[result=FOUND]");
+    }
+
+    /** 두 로거를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
+    private static void atDebugLevel(CapturedOutput output, Executable scenario) throws Throwable {
         List<String> loggers = List.of("estate", "org.springframework.web.client");
-        LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
+        LoggingSystem logging = LoggingSystem.get(ListingLocationSecurityTest.class.getClassLoader());
         loggers.forEach(logger -> logging.setLogLevel(logger, LogLevel.DEBUG));
         try {
-            expectOutcomeWithoutLeak(outcome, output);
+            scenario.execute();
             for (String logger : loggers) {
                 LoggerFactory.getLogger(logger + ".LeakTest").debug("debug-marker-{}", logger);
                 assertThat(output.getAll()).as("전제: DEBUG 로그가 남음").contains("debug-marker-" + logger);
@@ -194,15 +302,28 @@ class ListingLocationSecurityTest {
         }
     }
 
-    @Test
-    @DisplayName("005/FR-013: 위치 응답 record의 toString에는 result만 보인다")
-    void toStringShowsOnlyTheResult() throws Exception {
-        // 이 테스트를 쓸 때 운영 record가 없어 이름으로 찾는다
-        Object location = Class.forName("estate.listing.application.ListingLocationService$MapLocation")
-                .getConstructor(GeocodeResult.Status.class, Double.class, Double.class, String.class, String.class, String.class)
-                .newInstance(GeocodeResult.Status.FOUND, 37.5, 127.25, MATCHED, FakeGeocoderServer.MAP_KEY, FakeGeocoderServer.DOMAIN);
+    /** 새 사용자 하나로 주소가 든 틀린 본문 셋(400, 상한에 세지 않음), 성공, 오류를 차례로 요청해 유출을 확인한다. */
+    private void expectTypedAddressWithoutLeak(CapturedOutput output) throws Exception {
+        Person person = households.newPerson();
+        households.createHousehold(person);
+        Map<String, String> rejected = Map.of(
+                "{\"address\": \"" + ADDRESS + "\", \"complexId\": 1}", UNKNOWN_FIELD,
+                addressBody(ADDRESS + "가".repeat(100)), INVALID_ADDRESS,
+                "{\"address\": \"" + ADDRESS + "\"", UNREADABLE_BODY);
+        for (Map.Entry<String, String> entry : rejected.entrySet()) {
+            int logStart = output.getAll().length();
+            MvcResult result = locateAddress(write(post(LOCATE), person), entry.getKey());
+            expectExactProblem(result, 400, entry.getValue());
+            expectNoLeak(logSince(logStart, output), result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        }
+        assertThat(FakeGeocoderServer.requests()).isEmpty();
 
-        assertThat(location).hasToString("MapLocation[result=FOUND]");
+        for (Outcome outcome : List.of(Outcome.SUCCESS, Outcome.ERROR_ECHOES_ADDRESS)) {
+            int logStart = output.getAll().length();
+            FakeGeocoderServer.reset();
+            FakeGeocoderServer.willReturn(ADDRESS, "PARCEL", outcome.reply);
+            expectOutcomeWithoutLeak(outcome, locateAddress(write(post(LOCATE), person), addressBody(ADDRESS)), logStart, output);
+        }
     }
 
     /** 새 사용자의 매물로 위치를 한 번 요청해 지오코더가 주소와 키를 받았는지, 응답과 로그가 이 동작의 것인지 보고 유출을 확인한다. */
@@ -214,8 +335,11 @@ class ListingLocationSecurityTest {
         long id = ListingWrite.register(mvc, person.cookie(), complex, ADDRESS);
         FakeGeocoderServer.willReturn(ADDRESS, "PARCEL", outcome.reply);
 
-        MvcResult result = locate(person, String.valueOf(id));
+        expectOutcomeWithoutLeak(outcome, locate(person, String.valueOf(id)), logStart, output);
+    }
 
+    /** 이 동작의 응답과 로그이고, 지오코더가 주소와 키를 받았으며, 새는 것이 없다. */
+    private static void expectOutcomeWithoutLeak(Outcome outcome, MvcResult result, int logStart, CapturedOutput output) throws Exception {
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(JSON.readTree(body)).isEqualTo(JSON.readTree(outcome == Outcome.SUCCESS ? """
@@ -229,15 +353,21 @@ class ListingLocationSecurityTest {
         assertThat(FakeGeocoderServer.requests()).allSatisfy(request -> assertThat(request.query())
                 .containsEntry("address", ADDRESS).containsEntry("key", FakeGeocoderServer.KEY));
 
-        LoggerFactory.getLogger(ListingLocationSecurityTest.class).warn("listing-location-marker");
-        String log = output.getAll().substring(logStart);
-        assertThat(log).as("로그 출력을 붙잡고 있다").contains("listing-location-marker");
+        String log = logSince(logStart, output);
         if (outcome.logged == null) {
             assertThat(log).doesNotContain("지오코더 호출 실패");
         } else {
             assertThat(log).containsPattern(outcome.logged);
         }
         expectNoLeak(log, body);
+    }
+
+    /** logStart 뒤의 출력. 표시 한 줄을 남겨 출력을 붙잡고 있는지 확인한다. */
+    private static String logSince(int logStart, CapturedOutput output) {
+        LoggerFactory.getLogger(ListingLocationSecurityTest.class).warn("listing-location-marker");
+        String log = output.getAll().substring(logStart);
+        assertThat(log).as("로그 출력을 붙잡고 있다").contains("listing-location-marker");
+        return log;
     }
 
     /** 로그에 주소(인코딩한 모양 포함), 찾은 주소, 키 둘, 지오코더 요청 주소가 없고, 응답에 지오코더 키가 없으며 FOUND가 아니면 주소와 지도 값도 없다. */
@@ -269,6 +399,14 @@ class ListingLocationSecurityTest {
 
     private MvcResult locate(Person person, String id) throws Exception {
         return mvc.perform(secure(get(path(id)), person)).andReturn();
+    }
+
+    private MvcResult locateAddress(MockHttpServletRequestBuilder request, String body) throws Exception {
+        return mvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+    }
+
+    private static String addressBody(String address) {
+        return JSON.writeValueAsString(Map.of("address", address));
     }
 
     private static String path(String id) {

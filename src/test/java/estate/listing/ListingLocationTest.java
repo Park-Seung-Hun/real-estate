@@ -1,19 +1,24 @@
 package estate.listing;
 
 import static estate.support.Households.secure;
+import static estate.support.Households.write;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -28,7 +33,7 @@ import estate.support.LoginIntegrationTest;
 import estate.support.SessionRows;
 
 /**
- * T020 US1 저장된 매물의 위치 시나리오(005 research R3, R4). 거절과 유출은 listing/security의 ListingLocationSecurityTest가 본다.
+ * T020 US1 저장된 매물의 위치와 T029 US2 입력한 주소의 위치 시나리오(005 research R3, R4). 거절과 유출은 listing/security의 ListingLocationSecurityTest가 본다.
  * 테스트마다 새 사용자이고 한 사용자의 위치 요청은 상한(3) 아래다. 주소, 좌표, 키는 모두 가짜다.
  */
 @LoginIntegrationTest
@@ -99,16 +104,62 @@ class ListingLocationTest {
         assertThat(ListingWrite.rows(jdbc)).isEqualTo(rows);
     }
 
+    @Test
+    @DisplayName("005/US2-1: 입력한 주소는 앞뒤 공백을 빼고 지오코더에 전달되고 그 위도와 경도, 찾은 주소, 지도 표시 키, 등록한 서비스 주소를 준다")
+    void givesTheLocationOfTheTypedAddress() throws Exception {
+        joinNewHousehold();
+        FakeGeocoderServer.willReturn(PARCEL_ADDRESS, "PARCEL", Reply.body(FakeGeocoderServer.ok(127.25, 37.5, "가상시 가상구 예시동 123-4")));
+
+        assertThat(locationOf("  " + PARCEL_ADDRESS + "  ")).isEqualTo(JSON.readTree("""
+                {"result": "FOUND", "lat": 37.5, "lng": 127.25, "matchedAddress": "가상시 가상구 예시동 123-4",
+                 "mapKey": "fake-map-key", "mapDomain": "https://example.com"}"""));
+        assertThat(FakeGeocoderServer.requests()).extracting(Request::address).containsExactly(PARCEL_ADDRESS);
+    }
+
+    @Test
+    @DisplayName("005/US2-4 005/FR-006 005/SC-002: 좌표로 변환할 수 없는 입력한 주소는 200 NOT_FOUND이고 같은 주소의 매물은 입력한 그대로 등록된다")
+    void unknownAddressIsStillRegistered() throws Exception {
+        joinNewHousehold();
+        FakeGeocoderServer.willReturn(PARCEL_ADDRESS, "PARCEL", Reply.body(FakeGeocoderServer.notFound()));
+        FakeGeocoderServer.willReturn(PARCEL_ADDRESS, "ROAD", Reply.body(FakeGeocoderServer.notFound()));
+
+        assertThat(locationOf(PARCEL_ADDRESS)).isEqualTo(JSON.readTree("""
+                {"result": "NOT_FOUND", "lat": null, "lng": null, "matchedAddress": null, "mapKey": null, "mapDomain": null}"""));
+        assertThat(FakeGeocoderServer.requests()).extracting(Request::type).containsExactly("PARCEL", "ROAD");
+
+        long id = registerListing(PARCEL_ADDRESS);
+        assertThat(ListingWrite.read(mvc, person.cookie(), id).path("address").asString()).isEqualTo(PARCEL_ADDRESS);
+    }
+
     /** 새 사용자가 가구를 만들고 이 주소의 매물을 등록한다. */
     private long registerInNewHousehold(String address) throws Exception {
+        joinNewHousehold();
+        return registerListing(address);
+    }
+
+    private void joinNewHousehold() throws Exception {
         Households households = new Households(mvc, jdbc, sessions);
         person = households.newPerson();
         households.createHousehold(person);
+    }
+
+    private long registerListing(String address) throws Exception {
         return ListingWrite.register(mvc, person.cookie(), new Complexes(jdbc).complex("예시마을 1단지"), address);
     }
 
+    /** 저장된 매물의 위치. */
     private JsonNode location(long id) throws Exception {
-        MvcResult result = mvc.perform(secure(get(ListingWrite.LISTINGS + id + "/location"), person)).andReturn();
+        return expectLocation(secure(get(ListingWrite.LISTINGS + id + "/location"), person));
+    }
+
+    /** 입력한 주소의 위치. */
+    private JsonNode locationOf(String address) throws Exception {
+        return expectLocation(write(post(ListingWrite.LISTINGS + "location"), person).contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(Map.of("address", address))));
+    }
+
+    private JsonNode expectLocation(MockHttpServletRequestBuilder request) throws Exception {
+        MvcResult result = mvc.perform(request).andReturn();
         assertThat(result.getResponse().getStatus()).as("위치 요청").isEqualTo(200);
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }

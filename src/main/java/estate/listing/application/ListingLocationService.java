@@ -25,17 +25,24 @@ public class ListingLocationService {
     }
 
     private final ListingService listings;
+    private final ListingBodies bodies;
     private final GeocoderProperties properties;
     private final GeocoderClient geocoder;
 
-    public ListingLocationService(ListingService listings, GeocoderProperties properties, GeocoderClient geocoder) {
+    public ListingLocationService(ListingService listings, ListingBodies bodies, GeocoderProperties properties,
+            GeocoderClient geocoder) {
         this.listings = listings;
+        this.bodies = bodies;
         this.properties = properties;
         this.geocoder = geocoder;
     }
 
     public MapLocation ofListing(long userId, long householdId, long listingId) {
         return locate(listings.find(householdId, listingId).address());
+    }
+
+    public MapLocation ofAddress(long userId, String body) {
+        return locate(bodies.location(body));
     }
 
     private MapLocation locate(String address) {
