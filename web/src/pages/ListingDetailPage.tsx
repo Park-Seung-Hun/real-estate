@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { getListing, isNoHousehold, isUnauthenticated, updateListingStatus } from '../api/client'
+import { getListing, getListingLocation, isNoHousehold, isUnauthenticated, updateListingStatus } from '../api/client'
 import type { Listing, ListingStatus } from '../api/client'
 import { formatAmount, formatArea } from '../format'
+import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
 
@@ -22,7 +23,7 @@ export function ListingDetailPage({
   const sending = useRef(false)
   // 가장 나중에 보낸 조회의 응답만 보인다.
   const loadSeq = useRef(0)
-  const { gone, mounted, onListingError } = useListingErrors(complexId, handlers)
+  const { gone, mounted, onError, onListingError } = useListingErrors(complexId, handlers)
 
   const load = () => {
     const mine = ++loadSeq.current
@@ -97,6 +98,12 @@ export function ListingDetailPage({
           </select>
           <p>주소</p>
           <p>{listing.address}</p>
+          <LocationMap
+            address={listing.address}
+            locate={() => getListingLocation(listingId)}
+            snapshot={handlers.snapshot}
+            onError={onError}
+          />
           <p>{`${formatAmount(listing.askingPrice.amount)} (${listing.askingPrice.source}, ${listing.askingPrice.checkedOn})`}</p>
           <button
             className="button"

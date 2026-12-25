@@ -12,6 +12,8 @@
  * 5. 그 밖의 응답은 화면을 떠난 뒤에 오면 버린다.
  * 매물 화면은 첫 화면(`/`) 다음 기록에 둔 주소로 연다. 그래서 브라우저 뒤로 가기가 "화면을 떠남"이고, replace 이동이면 뒤로 가기가 첫 화면이다.
  * 2초 이동은 진짜 타이머로 기다린다.
+ * 005 B6(매물 상세 몫, 005 FR-014, research R8): 위치 요청(`GET .../location`)의 401과 403은 4번과 같고, 404와 409는 화면을 옮기지 않고
+ * 지도 자리에 안내만 보인다.
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,7 +39,7 @@ import {
   watchNavigation,
 } from './api-mock'
 import {
-  ADDRESS,
+  complexBody,
   complexNotInterest,
   DELETE,
   DELETE_WARNING,
@@ -47,9 +49,14 @@ import {
   EDIT_PAGE,
   editReady,
   ID,
-  LISTING_ID,
   LISTING_PAGE,
   LISTING_PATH,
+  listingBody,
+  LOCATION_PATH,
+  MAP_ALT,
+  MAP_FAILED,
+  mapCells,
+  mapFound,
   MODIFIED,
   NAME,
   notFound,
@@ -81,27 +88,14 @@ const NAMES: Record<number, string> = { [ID]: NAME, [OTHER_ID]: OTHER_NAME }
 
 const listingOf = (complexId: number): Reply => ({
   status: 200,
-  body: {
-    listingId: LISTING_ID,
-    complexId,
-    complexName: NAMES[complexId],
-    dong: '101동',
-    ho: '1203호',
-    exclusiveArea: 84.97,
-    address: ADDRESS,
-    visitAt: '2026-12-06T14:30',
-    status: '검토 중',
-    version: 3,
-    askingPrice: { amount: 92000, source: '네이버 부동산', checkedOn: '2026-12-01' },
-  },
+  body: { ...listingBody, complexId, complexName: NAMES[complexId] },
 })
 const complexOf = (complexId: number, interest: boolean): Reply => ({
   status: 200,
   body: {
+    ...complexBody,
     complexId,
     name: NAMES[complexId],
-    address: ADDRESS,
-    areas: [59.98, 84.97],
     interest,
     listings: interest ? [] : null,
     remainingListingCount: interest ? 0 : 1,
@@ -119,12 +113,13 @@ const listingModified: Reply = {
 }
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
-type Target = 'read' | 'update' | 'status' | 'delete'
+type Target = 'read' | 'update' | 'status' | 'delete' | 'location'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
   status: ['PUT', STATUS_PATH],
   delete: ['DELETE', LISTING_PATH],
+  location: ['GET', LOCATION_PATH],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -156,6 +151,7 @@ type State = { session: boolean; household: Reply; interest: boolean }
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
  * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회가 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204다.
+ * 위치 요청은 mockApi의 기본 응답이다.
  */
 function server(routes: Partial<Record<Target, (s: State) => Outcome>> = {}) {
   const state: State = { session: true, household: members, interest: true }
@@ -173,7 +169,7 @@ function server(routes: Partial<Record<Target, (s: State) => Outcome>> = {}) {
     const routed = route ? route(state) : undefined
     if (routed !== undefined) return routed
     if (target === 'read') return listingOf(ID)
-    if (target) return noContent
+    if (target && target !== 'location') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
       return {
@@ -490,4 +486,96 @@ describe('화면을 떠난 뒤 온 응답(004/FR-012, 004/FR-021, research R11)'
     },
     10_000,
   )
+})
+
+describe('위치 요청의 응답(005/FR-014, 005/US1-9, 005 research R8)', () => {
+  const location: Case = { label: '위치', target: 'location', page: LISTING_PAGE }
+
+  /** 매물 상세가 그대로이고 지도 자리에만 호출 오류 안내가 있다. */
+  function expectOnlyMapFailed() {
+    expect(window.location.pathname).toBe(LISTING_PAGE)
+    expect(mapCells().map((cell) => cell.textContent)).toEqual([MAP_FAILED, ''])
+    for (const text of ['101동 1203호', PRICE_LINE]) screen.getByText(text)
+    expect(statusSelect().value).toBe('검토 중')
+    screen.getByRole('button', { name: EDIT })
+    expect(screen.queryByText(DELETED)).toBeNull()
+    expectNoOtherMessages()
+  }
+
+  it('005/FR-014, 005/US1-9: 위치 요청의 401이면 로그인 화면이다', async () => {
+    api = mockApi(server({ location: () => unauthenticated }).handler)
+    const hold = await reach(location)
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  })
+
+  it('005/FR-014: 위치 요청의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async () => {
+    api = mockApi(server({ location: () => unauthenticated }).handler)
+    const hold = await reach(location)
+    await leaveToHome()
+    expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
+
+    act(() => hold.release())
+    await screen.findByRole('link', { name: LOGIN })
+    await expectOnlyLoginScreen()
+  })
+
+  it('005/FR-014, 005/US1-9: 위치 요청의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', async () => {
+    api = mockApi(
+      server({
+        location: (s) => {
+          s.household = noHousehold
+          return noHousehold
+        },
+      }).handler,
+    )
+    const hold = await reach(location)
+    await settle()
+    const reads = householdReads(api).length
+    const reread = holdNext('GET', HOUSEHOLD_PATH)
+    act(() => hold.release())
+
+    // 가구 없음 화면은 403이 아니라 다시 읽은 목록이 정한다
+    await waitFor(() => expect(reread.held).toBe(true))
+    await settle()
+    expect(householdReads(api)).toHaveLength(reads + 1)
+    expect(screen.queryByText(NO_HOUSEHOLD)).toBeNull()
+
+    act(() => reread.release())
+    await screen.findByText(NO_HOUSEHOLD)
+    expectNoListing()
+  })
+
+  it('005/FR-014: 첫 화면으로 돌아간 뒤 온 위치 응답은 첫 화면을 바꾸지 않는다', async () => {
+    api = mockApi(server({ location: () => mapFound(listingBody.address) }).handler)
+    const hold = await reach(location)
+    await leaveToHome()
+    const at = api.calls.length
+
+    act(() => hold.release())
+    await settle()
+    expect(window.location.pathname).toBe('/')
+    screen.getByRole('heading', { name: HOME })
+    expect(screen.queryByRole('img', { name: MAP_ALT })).toBeNull()
+    expect(api.calls.slice(at)).toEqual([])
+  })
+
+  it('005/FR-014: 위치 요청의 404는 2초가 지나도 화면을 옮기지 않고 지도 자리에 호출 오류 안내를 보인다', async () => {
+    api = mockApi(server({ location: () => notFound }).handler)
+    const hold = await reach(location)
+    act(() => hold.release())
+    await screen.findByText(MAP_FAILED)
+    await wait(2500)
+    expectOnlyMapFailed()
+  }, 10_000)
+
+  it('005/FR-014: 위치 요청의 409는 화면을 옮기지 않고 지도 자리에 호출 오류 안내를 보인다', async () => {
+    api = mockApi(server({ location: () => complexNotInterest }).handler)
+    const hold = await reach(location)
+    act(() => hold.release())
+    await screen.findByText(MAP_FAILED)
+    await settle()
+    expectOnlyMapFailed()
+  })
 })
