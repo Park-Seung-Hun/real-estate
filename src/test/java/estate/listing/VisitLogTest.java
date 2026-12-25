@@ -130,6 +130,18 @@ class VisitLogTest {
     }
 
     @Test
+    @DisplayName("007/FR-005 007/FR-008: 체크 결과는 행을 넣은 순서나 이름 순서가 아니라 저장된 순서 값대로 보인다")
+    void checksFollowStoredOrder() throws Exception {
+        long id = insertLeft(0);
+        // 넣는 순서(다, 가, 나)와 이름 순서(가, 나, 다)가 모두 순서 값(나, 다, 가)과 다르다
+        insertCheck(id, "다 항목", 2, true);
+        insertCheck(id, "가 항목", 3, false);
+        insertCheck(id, "나 항목", 1, true);
+
+        assertThat(checks(onlyLog(owner))).containsExactly("나 항목=true", "다 항목=true", "가 항목=false");
+    }
+
+    @Test
     @DisplayName("007/FR-003 007/FR-005 007/US1-4: 방문일만 두고 저장하면 점수와 메모가 null이고 항목 10개가 모두 체크되지 않은 것으로 남는다")
     void visitedOnAloneIsEnough() throws Exception {
         VisitLogs.create(mvc, owner.cookie(), listing, VisitLogs.body(today, List.of(), null, null));
@@ -285,6 +297,11 @@ class VisitLogTest {
     /** 작성자가 비워진 기록. */
     private long insertLeft(int daysAgo) {
         return logs.insert(listing, null, today.minusDays(daysAgo), null, null, new LinkedHashMap<>(), clock.instant());
+    }
+
+    private void insertCheck(long visitLogId, String label, int sortOrder, boolean checked) {
+        jdbc.sql("insert into visit_log_check (visit_log_id, item_label, sort_order, checked) values (:id, :label, :sort, :checked)")
+                .param("id", visitLogId).param("label", label).param("sort", sortOrder).param("checked", checked).update();
     }
 
     private void removeInterest(Person person) throws Exception {
