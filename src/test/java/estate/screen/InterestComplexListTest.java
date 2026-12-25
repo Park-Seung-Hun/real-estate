@@ -2,6 +2,7 @@ package estate.screen;
 
 import static estate.support.Households.secure;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import java.nio.charset.StandardCharsets;
@@ -193,6 +194,36 @@ class InterestComplexListTest {
         // 대조: 단지가 생기면 같은 요청에 나온다
         long complex = complexes.complex("예시마을 가단지");
         assertThat(ids(body(world.ownerA(), SHEET).path("complexes"))).containsExactly(complex);
+    }
+
+    @Test
+    @DisplayName("004/FR-003 004/FR-004: 글자 수가 다른 한글 이름을 섞어도 관심 단지 목록과 단지 추가 시트의 단지 목록은 이름의 코드 포인트 순서다")
+    void hangulNamesOfDifferentLengthsAreInCodePointOrder() throws Exception {
+        World world = households.world();
+        long hyoseong = complexes.complex("효성");
+        long gang = complexes.complex("강");
+        long grandVille = complexes.complex("그랜드빌");
+        long garam = complexes.complex("가람");
+        Set<Long> mine = Set.of(hyoseong, gang, grandVille, garam);
+        for (long complex : new long[] {hyoseong, gang, grandVille, garam}) {
+            complexes.interest(world.householdA(), complex);
+        }
+
+        JsonNode listed = interestItems(world.ownerA());
+        // 관심 단지가 없는 가구의 시트에는 네 단지가 모두 나온다
+        JsonNode sheet = sheetItems(world.ownerB(), mine);
+        assertSoftly(softly -> {
+            softly.assertThat(names(listed)).as("관심 단지 목록").containsExactly("가람", "강", "그랜드빌", "효성");
+            softly.assertThat(names(sheet)).as("단지 추가 시트").containsExactly("가람", "강", "그랜드빌", "효성");
+        });
+    }
+
+    private static List<String> names(JsonNode items) {
+        List<String> names = new ArrayList<>();
+        for (JsonNode item : items) {
+            names.add(item.path("name").stringValue());
+        }
+        return names;
     }
 
     private static void assertInterest(JsonNode item, String name, int listingCount) {

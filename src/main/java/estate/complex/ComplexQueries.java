@@ -32,7 +32,7 @@ public class ComplexQueries {
     }
 
     public List<ComplexName> list() {
-        return jdbc.sql("select id, name from complex order by name, id")
+        return jdbc.sql("select id, name from complex order by name collate \"ucs_basic\", id")
                 .query((rs, n) -> new ComplexName(rs.getLong("id"), rs.getString("name")))
                 .list();
     }
