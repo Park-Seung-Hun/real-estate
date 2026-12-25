@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
 
-// scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 거래 건수
+// scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 단지의 84.97m2 거래 건수
 export const SEED_COMPLEX = '예시마을 1단지'
 export const SEED_TRADE_COUNT = 45
 // 같은 단지의 다른 면적. 유효한 거래의 금액은 계약일이 늦은 것부터이고, 해제된 거래와 그 해제 전 행은 그보다 늦은 계약일이다.
