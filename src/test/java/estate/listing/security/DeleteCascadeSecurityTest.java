@@ -14,6 +14,9 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +30,9 @@ import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.common.crypto.ColumnCipher;
 import estate.support.Complexes;
+import estate.support.FakePhotoStore;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
@@ -36,6 +41,8 @@ import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitPhotos;
+import estate.support.VisitPhotos.Photo;
 
 /**
  * T037 B4(research R7, data-model.md 삭제와 보존, FR-022): owner가 가구를 삭제하면 그 가구의 interest_complex, listing, asking_price 행이 없어지고
@@ -43,6 +50,8 @@ import estate.support.VisitLogs;
  * 가구 삭제는 재인증 대상이라 로그인 직후(5분 안)에 보내고 시계를 옮기지 않는다(002 HouseholdDeletionCascadeSecurityTest와 같음).
  * T047 B4(FR-020): 매물 삭제는 그 매물과 그 호가 행만 지우고 관심 단지와 다른 매물은 남긴다.
  * 007 B6(매물 삭제 몫): 요청한 사람이 작성하지 않은 임장 기록이 있는 매물의 삭제는 거절하고, 없으면 그 매물의 기록과 체크 결과까지 지운다(007 FR-017, research R9).
+ * 008 B6(기록 삭제와 매물 삭제 몫): 삭제한 기록의 사진 행과 파일만 없어지고, 거절된 삭제는 둘 다 남긴다(008 FR-015, research R6).
+ * 사진은 VisitPhotos로 바로 넣고 짝 표식은 이 데이터베이스의 것이다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -66,6 +75,10 @@ class DeleteCascadeSecurityTest {
     SessionRows sessions;
     @Autowired
     MutableClock clock;
+    @Autowired
+    FakePhotoStore store;
+    @Autowired
+    ColumnCipher cipher;
 
     World w;
     Complexes complexes;
@@ -253,6 +266,91 @@ class DeleteCascadeSecurityTest {
 
         expectRejected(logs, w.ownerB(), listing, 404, ResponseOrderSecurityTest.NOT_FOUND);
         expectExactProblem(deleteListing(w.ownerB(), listing + 1_000_000), 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/SC-005 008/US3-1: 사진이 있는 기록 하나를 삭제하면 204이고 그 기록의 사진 행과 파일만 없어지며, 같은 매물의 내 다른 기록과 다른 구성원의 기록, 다른 매물과 다른 가구의 사진 행과 파일은 그대로다")
+    void deleteVisitLogRemovesOnlyItsPhotos() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        long otherListing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 2-2");
+        long otherHousehold = ListingWrite.register(mvc, w.ownerB().cookie(), complex, "예시동 3-3");
+        long target = createLog(w.memberA(), listing, VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> removed = List.of(photos.insert(target), photos.insert(target));
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.memberA(), listing, VISITED_ON.minusDays(1))),
+                photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
+                photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
+                photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
+        List<Map<String, Object>> before = expectPhotos(removed, kept);
+
+        assertThat(mvc.perform(VisitLogs.deleteRequest(String.valueOf(target)).cookie(w.memberA().cookie())).andReturn()
+                .getResponse().getStatus()).as("기록 삭제").isEqualTo(204);
+
+        expectOnlyKept(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/SC-005 008/US3-2: 내 기록에만 사진이 있는 매물을 삭제하면 204이고 그 매물의 모든 기록의 사진 행과 파일이 없어지며, 같은 가구의 다른 매물과 다른 가구의 사진 행과 파일은 그대로다")
+    void deleteListingRemovesPhotosOfAllItsVisitLogs() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long target = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        long otherListing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 2-2");
+        long otherHousehold = ListingWrite.register(mvc, w.ownerB().cookie(), complex, "예시동 3-3");
+        long first = createLog(w.memberA(), target, VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> removed = List.of(photos.insert(first), photos.insert(first), photos.insert(createLog(w.memberA(), target, VISITED_ON.minusDays(1))));
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
+                photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
+        List<Map<String, Object>> before = expectPhotos(removed, kept);
+
+        assertThat(deleteListing(w.memberA(), target).getResponse().getStatus()).as("매물 삭제").isEqualTo(204);
+
+        expectOnlyKept(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/US3-2: 내 기록과 다른 구성원의 기록에 사진이 있는 매물의 삭제는 409 LISTING_HAS_OTHERS_VISIT_LOG이고 모든 사진 행과 파일이 그대로다")
+    void blockedListingDeletionKeepsPhotos() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
+                photos.insert(createLog(w.memberA(), listing, VISITED_ON)));
+        List<Map<String, Object>> before = expectPhotos(List.of(), kept);
+
+        expectBlocked(new VisitLogs(jdbc), w.ownerA(), listing);
+
+        expectOnlyKept(before, kept);
+    }
+
+    private long createLog(Person author, long listingId, LocalDate visitedOn) throws Exception {
+        return VisitLogs.create(mvc, author.cookie(), listingId, VisitLogs.body(visitedOn, List.of(), null, null));
+    }
+
+    /** 삭제하기 전에 없어질 사진과 남을 사진의 행과 파일이 모두 있음을 확인하고 행 전체를 준다. */
+    private List<Map<String, Object>> expectPhotos(List<Photo> removed, List<Photo> kept) {
+        List<Map<String, Object>> rows = photoRows();
+        assertThat(rows).as("삭제 전의 사진 행").extracting(row -> row.get("id"))
+                .containsExactlyInAnyOrderElementsOf(Stream.concat(removed.stream(), kept.stream()).map(Photo::id).toList());
+        assertThat(store.keys()).as("삭제 전의 파일")
+                .containsExactlyInAnyOrderElementsOf(Stream.concat(removed.stream(), kept.stream()).map(Photo::key).toList());
+        return rows;
+    }
+
+    /** 남을 사진의 행은 값까지 그대로이고 파일은 남을 사진의 것만 있다. */
+    private void expectOnlyKept(List<Map<String, Object>> before, List<Photo> kept) {
+        Set<Long> ids = kept.stream().map(Photo::id).collect(Collectors.toSet());
+        assertThat(photoRows()).as("남을 사진의 행만 그대로 있다")
+                .isEqualTo(before.stream().filter(row -> ids.contains(row.get("id"))).toList()).hasSize(kept.size());
+        assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
+    }
+
+    private List<Map<String, Object>> photoRows() {
+        return jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows();
     }
 
     /** 가구 A의 매물에 author의 기록과 다른 사람의 기록을 하나씩 둔다. other가 null이면 작성자가 비워진 기록이다. */

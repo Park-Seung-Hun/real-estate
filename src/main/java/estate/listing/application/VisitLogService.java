@@ -38,16 +38,19 @@ public class VisitLogService {
     private final ChecklistService checklists;
     private final ListingRepository listings;
     private final VisitLogRepository logs;
+    private final VisitPhotoFiles photoFiles;
     private final Clock clock;
 
     VisitLogService(ListingService listingService, ListingBodies bodies, InterestComplexService interests,
-            ChecklistService checklists, ListingRepository listings, VisitLogRepository logs, Clock clock) {
+            ChecklistService checklists, ListingRepository listings, VisitLogRepository logs,
+            VisitPhotoFiles photoFiles, Clock clock) {
         this.listingService = listingService;
         this.bodies = bodies;
         this.interests = interests;
         this.checklists = checklists;
         this.listings = listings;
         this.logs = logs;
+        this.photoFiles = photoFiles;
         this.clock = clock;
     }
 
@@ -104,7 +107,7 @@ public class VisitLogService {
     public void delete(long householdId, long userId, long visitLogId) {
         Own own = lockOwn(householdId, userId, visitLogId);
         listingService.requireInterest(householdId, own.complexId());
-        // 008이 사진 행을 삭제할 자리
+        photoFiles.deleteOf(List.of(visitLogId));
         logs.delete(own.log());
     }
 

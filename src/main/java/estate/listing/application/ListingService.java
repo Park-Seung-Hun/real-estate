@@ -58,13 +58,14 @@ public class ListingService {
     private final ListingRepository listings;
     private final AskingPriceRepository prices;
     private final InterestComplexRepository interestRows;
+    private final VisitPhotoFiles photoFiles;
     private final EntityManager entities;
     private final JdbcClient jdbc;
 
     ListingService(HouseholdLocks locks, Memberships memberships, ComplexQueries complexes,
             InterestComplexService interests, ListingBodies bodies, ListingColumns columns, ListingRepository listings,
-            AskingPriceRepository prices, InterestComplexRepository interestRows, EntityManager entities,
-            JdbcClient jdbc) {
+            AskingPriceRepository prices, InterestComplexRepository interestRows, VisitPhotoFiles photoFiles,
+            EntityManager entities, JdbcClient jdbc) {
         this.locks = locks;
         this.memberships = memberships;
         this.complexes = complexes;
@@ -74,6 +75,7 @@ public class ListingService {
         this.listings = listings;
         this.prices = prices;
         this.interestRows = interestRows;
+        this.photoFiles = photoFiles;
         this.entities = entities;
         this.jdbc = jdbc;
     }
@@ -151,8 +153,8 @@ public class ListingService {
     }
 
     /**
-     * 가구 행 잠금, 구성원 확인, 매물 행 잠금, 관심 단지, 남의 기록 순서다(007 research R9). 체크 결과, 기록, 호가, 매물을 삭제하고 관심
-     * 단지는 남긴다.
+     * 가구 행 잠금, 구성원 확인, 매물 행 잠금, 관심 단지, 남의 기록 순서다(007 research R9). 사진, 체크 결과, 기록, 호가, 매물을 삭제하고
+     * 관심 단지는 남긴다.
      */
     @Transactional
     public void delete(long householdId, long userId, long listingId) {
@@ -166,7 +168,8 @@ public class ListingService {
             throw new ProblemException(ProblemCode.LISTING_HAS_OTHERS_VISIT_LOG);
         }
         // 010이 방문 알림 발송 기록 삭제를 넣는 자리
-        // 008이 사진 행을, 커밋 뒤에는 그 파일을 삭제할 자리
+        photoFiles.deleteOf(jdbc.sql("select id from visit_log where listing_id = :id")
+                .param("id", listingId).query(Long.class).list());
         jdbc.sql("delete from visit_log_check where visit_log_id in (select id from visit_log where listing_id = :id)")
                 .param("id", listingId).update();
         jdbc.sql("delete from visit_log where listing_id = :id").param("id", listingId).update();

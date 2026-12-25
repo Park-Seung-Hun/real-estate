@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,7 +31,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import estate.common.crypto.ColumnCipher;
 import estate.support.Complexes;
+import estate.support.FakePhotoStore;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
@@ -38,6 +41,8 @@ import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitPhotos;
+import estate.support.VisitPhotos.Photo;
 
 /**
  * T052 B5(US3 몫): 구성원 제거와 가구 나가기는 그 사람의 household_member 행 하나만 삭제하고 사용자 행, 세션 행, 초대 행, 가구 행,
@@ -45,6 +50,7 @@ import estate.support.VisitLogs;
  * 가구 A에는 member를 들인 수락 초대(API)와, 구성원이 둘이면서 대기 중인 초대(API로 만들 수 없어 SQL)가 있고, 가구 B에는 대기 초대(API)가 있다.
  * 007 B6(가구 삭제 몫): 가구 삭제는 그 가구의 임장 기록, 체크 결과, 체크리스트 항목도 삭제하고 다른 가구의 것은 그대로 둔다(007 FR-021, US4-9). 기록은 SQL로 넣는다.
  * 007 B6(구성원 몫): 제거와 나가기는 그 사람이 이 가구에 작성한 기록의 작성자만 비우고 기록은 남긴다(007 FR-019, US4-6).
+ * 008 B6(가구 삭제 몫): 가구 삭제는 그 가구의 사진 행과 파일도 모두 삭제하고 다른 가구의 것은 그대로 둔다(008 FR-015, US3-3). 사진은 VisitPhotos로 바로 넣는다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -56,6 +62,10 @@ class HouseholdDeletionCascadeSecurityTest {
     JdbcClient jdbc;
     @Autowired
     SessionRows sessions;
+    @Autowired
+    FakePhotoStore store;
+    @Autowired
+    ColumnCipher cipher;
 
     World world;
 
@@ -220,6 +230,50 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     @Test
+    @DisplayName("008/FR-015 008/US3-3: 두 구성원의 기록, 작성자가 비워진 기록, 뺀 단지의 기록에 사진이 있는 가구 A를 삭제하면 204이고 A의 사진 행과 파일이 모두 없어지며 가구 B의 사진 행과 파일은 그대로다")
+    void deleteRemovesPhotos() throws Exception {
+        Complexes complexes = new Complexes(jdbc);
+        long kept = complexes.complex("예시마을 1단지");
+        long removed = complexes.complex("예시마을 2단지");
+        long listingA = ListingWrite.register(mvc, world.ownerA().cookie(), kept, "예시동 1-1");
+        long removedListingA = ListingWrite.register(mvc, world.memberA().cookie(), removed, "예시동 2-2");
+        long listingB = ListingWrite.register(mvc, world.ownerB().cookie(), kept, "예시동 3-3");
+        mvc.perform(https(delete("/api/v1/household/interest-complexes/" + removed)).header(HttpHeaders.ORIGIN, ORIGIN)
+                .cookie(world.ownerA().cookie())).andExpect(status().isNoContent());
+        assertThat(complexes.addedAt(world.householdA(), removed)).as("관심 단지에서 뺀 단지").isEmpty();
+
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        long ownerLog = visitLog(listingA, world.ownerA().userId());
+        List<Photo> photosA = List.of(
+                photos.insert(ownerLog),
+                photos.insert(ownerLog),
+                photos.insert(visitLog(listingA, world.memberA().userId())),
+                photos.insert(visitLog(listingA, null)),
+                photos.insert(visitLog(removedListingA, world.ownerA().userId())));
+        long logB = visitLog(listingB, world.ownerB().userId());
+        List<Photo> photosB = List.of(photos.insert(logB), photos.insert(logB));
+
+        Snapshot before = snapshot();
+        assertThat(before.visitPhotos()).as("두 가구의 사진 행이 있었다").extracting(row -> row.get("id"))
+                .containsExactlyElementsOf(Stream.concat(photosA.stream(), photosB.stream()).map(Photo::id).toList());
+        assertThat(store.keys()).as("두 가구의 파일이 있었다")
+                .containsExactlyInAnyOrderElementsOf(Stream.concat(photosA.stream(), photosB.stream()).map(Photo::key).toList());
+
+        deleteHousehold(world.ownerA()).andExpect(status().isNoContent());
+
+        assertThat(snapshot().visitPhotos()).as("가구 B의 사진 행만 그대로 남는다")
+                .isEqualTo(rowsOf(before.visitPhotos(), "visit_log_id", logB)).hasSize(2);
+        assertThat(store.keys()).as("가구 B의 파일만 남는다")
+                .containsExactlyInAnyOrderElementsOf(photosB.stream().map(Photo::key).toList());
+    }
+
+    /** 체크 결과 하나가 있는 기록을 SQL로 넣는다. authorId가 null이면 작성자가 비워진 기록이다. */
+    private long visitLog(long listingId, Long authorId) {
+        return new VisitLogs(jdbc).insert(listingId, authorId, LocalDate.of(2026, 10, 18), null, null,
+                new LinkedHashMap<>(Map.of("채광", true)), Instant.parse("2026-10-19T00:30:00Z"));
+    }
+
+    @Test
     @DisplayName("007/FR-019 007/US4-6: owner가 member를 제거하면 그 member가 이 가구에 작성한 기록에서 작성자만 비고 updated_at을 포함한 나머지 열과 체크 결과, 다른 구성원의 기록, 그 사람이 다른 가구에 작성한 기록이 그대로다")
     void removeClearsOnlyThatAuthor() throws Exception {
         expectOnlyAuthorCleared(https(delete("/api/v1/household/members/" + world.memberA().userId())).header(HttpHeaders.ORIGIN, ORIGIN)
@@ -305,7 +359,7 @@ class HouseholdDeletionCascadeSecurityTest {
     private record Snapshot(List<Map<String, Object>> users, List<Map<String, Object>> sessions, List<Map<String, Object>> invitations,
                             List<Map<String, Object>> households, List<Map<String, Object>> members,
                             List<Map<String, Object>> checklistItems, List<Map<String, Object>> visitLogs,
-                            List<Map<String, Object>> visitLogChecks) {
+                            List<Map<String, Object>> visitLogChecks, List<Map<String, Object>> visitPhotos) {
     }
 
     private void assertOnlyMembershipDeleted(Snapshot before, Person target) {
@@ -344,6 +398,7 @@ class HouseholdDeletionCascadeSecurityTest {
                         select id, listing_id, author_id, visited_on, score, memo, created_at, updated_at
                         from visit_log order by id""").query().listOfRows(),
                 jdbc.sql("select visit_log_id, item_label, sort_order, checked from visit_log_check order by visit_log_id, sort_order")
-                        .query().listOfRows());
+                        .query().listOfRows(),
+                jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows());
     }
 }
