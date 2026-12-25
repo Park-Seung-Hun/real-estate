@@ -7,7 +7,7 @@ export type PriceErrors = Partial<Record<PriceField, string>>
 
 const SOURCES: PriceSource[] = ['네이버 부동산', '호갱노노', 'KB부동산', '직방', '중개사무소', '기타']
 
-// 서버의 detail과 같은 문구(research R8). 화면은 서버에서 pointer만 읽는다.
+// 서버의 detail과 같은 문구(004 research R8). 화면은 서버에서 pointer만 읽는다.
 export const PRICE_MESSAGES: Record<PriceField, string> = {
   askingPrice: '호가는 1만원부터 9,999,999만원까지 정수로 입력해 주세요.',
   priceSource: '호가 출처를 목록에서 골라 주세요.',
