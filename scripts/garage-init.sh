@@ -2,8 +2,8 @@
 # 로컬 Garage(compose.yaml의 garage 서비스)를 처음 쓸 수 있게 준비한다. 여러 번 실행해도 안전하다.
 # 레이아웃 지정, 버킷 둘(원본 응답, 사진) 생성, 버킷마다 그 버킷에만 읽기/쓰기 권한이 있는 키 하나 생성을 한다.
 #   옵션 없음  개발용 버킷을 준비하고 .env에 넣을 네 줄을 출력한다
-#   --e2e      사진 버킷을 estate-photos-e2e로 고정해 준비하고 그 버킷의 파일을 모두 지운다
-#   --unpair   개발용 사진 버킷의 짝 표식(database-fingerprint)만 지운다. 이 버킷을 쓰는 앱을 모두 멈춘 뒤 실행한다
+#   --e2e      사진 버킷을 estate-photos-e2e로 고정해 준비하고 그 버킷의 파일을 모두 삭제한다
+#   --unpair   개발용 사진 버킷의 짝 표식(database-fingerprint)만 삭제한다. 이 버킷을 쓰는 앱을 모두 멈춘 뒤 실행한다
 set -euo pipefail
 
 fail() { echo "garage-init: $*" >&2; exit 1; }
@@ -43,10 +43,10 @@ empty_e2e_bucket() {
         # 경로의 /가 %2F로 남으면 Garage가 서명을 거절한다
         keys="$(tr '<' '\n' <<<"$listing" | sed -n 's/^Key>//p' | sed 's|%2F|/|g')"
         [ -n "$keys" ] || break
-        [ "$keys" != "$previous" ] || fail "$E2E_PHOTO_BUCKET 버킷의 파일이 지워지지 않습니다."
+        [ "$keys" != "$previous" ] || fail "$E2E_PHOTO_BUCKET 버킷의 파일이 삭제되지 않습니다."
         previous="$keys"
         sed "s|.*|url = \"$S3_URL/$E2E_PHOTO_BUCKET/&\"|" <<<"$keys" | s3 DELETE \
-            || fail "$E2E_PHOTO_BUCKET 버킷의 파일을 지우지 못했습니다."
+            || fail "$E2E_PHOTO_BUCKET 버킷의 파일을 삭제하지 못했습니다."
     done
 }
 
@@ -94,8 +94,8 @@ S3_URL="http://$(docker compose port garage 3900)"
 if [ "$MODE" = --unpair ]; then
     # 없는 표식의 삭제도 S3는 성공으로 답한다
     echo "url = \"$S3_URL/$PHOTO_BUCKET/database-fingerprint\"" | s3 DELETE \
-        || fail "$PHOTO_BUCKET 버킷의 짝 표식을 지우지 못했습니다."
-    echo "$PHOTO_BUCKET 버킷의 짝 표식을 지웠습니다."
+        || fail "$PHOTO_BUCKET 버킷의 짝 표식을 삭제하지 못했습니다."
+    echo "$PHOTO_BUCKET 버킷의 짝 표식을 삭제했습니다."
     exit 0
 fi
 

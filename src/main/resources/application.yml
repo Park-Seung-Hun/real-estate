@@ -76,5 +76,5 @@ estate:
     max-upload-size: 5MB
     # 남은 파일 정리 시각. `-`이면 정리하지 않는다
     cleanup-cron: "0 0 4 * * *"
-    # 한 번에 지울 대상이 이 수를 넘으면 하나도 지우지 않는다
+    # 한 번에 삭제할 대상이 이 수를 넘으면 하나도 삭제하지 않는다
     cleanup-max-delete: 100
