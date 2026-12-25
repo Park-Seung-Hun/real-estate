@@ -35,6 +35,7 @@ import {
   LISTING_PAGE,
   LISTING_PATH,
   listingBody,
+  MESSAGES,
   NOW,
   openAt,
   openPriceSheet,
@@ -311,9 +312,9 @@ describe('저장 전 확인(006/US1-6, 006/FR-003)', () => {
 
 describe('저장 실패(006/US1-12, 006/FR-018)', () => {
   /** 첫 저장이 reply로 끝나 text가 보일 때까지 진행하고, 시트와 입력한 값, 매물 상세가 그대로인지 본다. */
-  async function submitAndExpectKept(reply: Outcome, text: string) {
+  async function submitAndExpectKept(reply: Outcome, text: string, ...later: Outcome[]) {
     const next = server()
-    next.post.push(reply)
+    next.post.push(reply, ...later)
     await openDetail()
     const before = reads().length
     await openPriceSheet()
@@ -346,17 +347,22 @@ describe('저장 실패(006/US1-12, 006/FR-018)', () => {
   })
 
   it('006/FR-018: 서버 400이 호가 확인 날짜를 가리키면 그 입력란 아래에 그 입력란의 문구만 보이고 값이 남는다', async () => {
-    await submitAndExpectKept(invalidAt('#/checkedOn'), '호가 확인 날짜는 오늘이나 그 이전 날짜로 입력해 주세요.')
+    await submitAndExpectKept(invalidAt('#/checkedOn'), MESSAGES.checkedOn)
     expectMessages(['checkedOn'])
     expect(bodyText()).not.toContain(SAVE_FAILED)
     expect(bodyText()).not.toContain(SERVER_DETAIL)
     await expectSavedAgain()
   })
 
-  it('006/FR-018: 서버 400의 pointer가 #이면 저장 실패 문구만 보이고 값이 남는다', async () => {
-    await submitAndExpectKept(invalidAt('#'), SAVE_FAILED)
+  it('006/FR-018: 서버 400의 pointer가 #이면 저장 실패 문구만 보이고 값이 남으며, 다시 저장해 입력란을 가리킨 400이 오면 저장 실패 문구가 사라진다', async () => {
+    await submitAndExpectKept(invalidAt('#'), SAVE_FAILED, invalidAt('#/checkedOn'))
     expectMessages([])
     expect(bodyText()).not.toContain(SERVER_DETAIL)
+
+    submitPrice()
+    await screen.findByText(MESSAGES.checkedOn)
+    expectMessages(['checkedOn'])
+    expect(bodyText()).not.toContain(SAVE_FAILED)
   })
 })
 
