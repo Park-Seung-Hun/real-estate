@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
+  button,
   createInvite,
   expectMobileLayout,
+  field,
+  heading,
   joinWithLink,
   loginWithFakeGoogle,
   openFamily,
@@ -13,11 +16,8 @@ const EMPTY_LIST = '아직 관심 단지가 없습니다. 단지 추가를 눌�
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const OWNER = '김집주'
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
 // 관심 단지 목록, 시트, 매물 목록의 항목 버튼은 여러 글자를 이어 담아 앞부분으로 찾는다.
 const item = (page: Page, text: string) => page.getByRole('button', { name: new RegExp(text) })
-const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
 
 // 매물 등록 화면을 채워 저장하고 매물 상세까지 간다. 호는 비울 수 있다.
 async function registerListing(page: Page, dong: string, ho = '') {

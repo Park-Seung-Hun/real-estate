@@ -5,6 +5,10 @@ import { expect, type Page } from '@playwright/test'
 export const SEED_COMPLEX = '예시마을 1단지'
 export const SEED_TRADE_COUNT = 45
 
+export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
+export const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
+
 // owner가 초대 링크를 만들어 화면에 보이는 링크 글자를 돌려준다.
 export async function createInvite(owner: Page) {
   await owner.getByRole('button', { name: '초대 링크 만들기' }).click()
