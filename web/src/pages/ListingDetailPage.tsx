@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { getListing, getListingLocation, isNoHousehold, isUnauthenticated, updateListingStatus } from '../api/client'
 import type { Listing, ListingStatus } from '../api/client'
 import { formatAmount, formatArea } from '../format'
+import { AskingPriceSheet } from './AskingPriceSheet'
 import { LocationMap } from './LocationMap'
 import { useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
@@ -21,6 +22,7 @@ export function ListingDetailPage({
   // 응답을 기다리는 상태 값
   const [pending, setPending] = useState<ListingStatus | null>(null)
   const sending = useRef(false)
+  const [adding, setAdding] = useState(false)
   // 가장 나중에 보낸 조회의 응답만 보인다.
   const loadSeq = useRef(0)
   const { gone, mounted, onError, onListingError } = useListingErrors(complexId, handlers)
@@ -69,6 +71,13 @@ export function ListingDetailPage({
     )
   }
 
+  const priceSaved = () => {
+    if (!mounted.current) return
+    setAdding(false)
+    setFailed(false)
+    load()
+  }
+
   return (
     <>
       <button className="button" type="button" onClick={() => navigate(`/complexes/${complexId}`)}>
@@ -104,7 +113,20 @@ export function ListingDetailPage({
             snapshot={handlers.snapshot}
             onError={onError}
           />
+          <h2>호가와 최근 실거래</h2>
+          <p>현재 호가</p>
           <p>{`${formatAmount(listing.askingPrice.amount)} (${listing.askingPrice.source}, ${listing.askingPrice.checkedOn})`}</p>
+          <h2>호가 이력</h2>
+          <button className="button" type="button" onClick={() => setAdding(true)}>
+            호가 추가
+          </button>
+          <ul className="list">
+            {listing.askingPrices.map(({ askingPriceId, amount, source, checkedOn }) => (
+              <li key={askingPriceId}>
+                <span>{`${checkedOn} ${formatAmount(amount)}`}</span> <span>{source}</span>
+              </li>
+            ))}
+          </ul>
           <button
             className="button"
             type="button"
@@ -113,6 +135,15 @@ export function ListingDetailPage({
           >
             매물 수정
           </button>
+          {adding && (
+            <AskingPriceSheet
+              listingId={listingId}
+              snapshot={handlers.snapshot}
+              onListingError={onListingError}
+              onSaved={priceSaved}
+              onClose={() => setAdding(false)}
+            />
+          )}
         </>
       )}
     </>

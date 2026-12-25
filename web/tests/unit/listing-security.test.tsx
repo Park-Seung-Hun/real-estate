@@ -1,5 +1,5 @@
 /**
- * T051 B11(매물 몫): 매물 상세와 매물 수정 화면의 네 요청(매물 조회, 수정, 상태 변경, 삭제)의 404, 409, 401, 403과 늦은 응답
+ * T051 B11(매물 몫): 매물 상세와 매물 수정 화면의 다섯 요청(매물 조회, 수정, 상태 변경, 삭제, 호가 추가)의 404, 409, 401, 403과 늦은 응답
  * (spec FR-012, FR-021, research R11, 002 research R14).
  * 공개 표면: 매물 상세 `/complexes/:complexId/listings/:listingId`, 매물 수정 `.../edit`. 둘 다 `GET /api/v1/household/listings/{id}`로 읽는다.
  * 상태 변경은 매물 상세의 라벨 "상태" select를 고르면 `PUT .../status`, 수정은 "매물 저장"을 누르면 `PUT .../{id}`,
@@ -12,6 +12,8 @@
  * 5. 그 밖의 응답은 화면을 떠난 뒤에 오면 버린다.
  * 매물 화면은 첫 화면(`/`) 다음 기록에 둔 주소로 연다. 그래서 브라우저 뒤로 가기가 "화면을 떠남"이고, replace 이동이면 뒤로 가기가 첫 화면이다.
  * 2초 이동은 진짜 타이머로 기다린다.
+ * 006 B6(006 FR-017, US1-9~US1-11): 호가 추가(`POST .../asking-prices`)도 1, 2, 4, 5번과 같다. 매물 상세의 "호가 추가"가 연 시트를 채우고
+ * 시트의 "호가 추가"를 누르면 보낸다. 404와 409, 401, 403이면 시트도 사라지고, 떠난 뒤 온 201은 매물을 다시 읽지 않는다.
  * 005 B6(매물 상세 몫, 005 FR-014, research R8): 위치 요청(`GET .../location`)의 401과 403은 4번과 같고, 404와 409는 화면을 옮기지 않고
  * 지도 자리에 안내만 보인다.
  * 005 B6(등록 화면 몫): 입력한 주소의 위치 요청(`POST .../listings/location`)은 앞 주소의 늦은 응답을 버리고, 401과 403은 4번과 같다.
@@ -69,13 +71,16 @@ import {
   NAME,
   notFound,
   openAt,
+  openPriceSheet,
   PAGE,
   PRICE_LINE,
+  PRICES_PATH,
   RELOAD,
   SAVE,
   SAVE_FAILED,
   STATUS_PATH,
   statusSelect,
+  submitPrice,
   wait,
 } from './listing-page'
 
@@ -109,6 +114,11 @@ const complexOf = (complexId: number, interest: boolean): Reply => ({
     remainingListingCount: interest ? 0 : 1,
   },
 })
+// 계약(specs/006-asking-price-compare/contracts/openapi.yaml)의 추가한 호가
+const priceAdded: Reply = {
+  status: 201,
+  body: { askingPriceId: 702, amount: 95000, source: '호갱노노', checkedOn: '2026-12-01' },
+}
 const listingModified: Reply = {
   status: 409,
   body: {
@@ -121,12 +131,13 @@ const listingModified: Reply = {
 }
 
 type Outcome = ReturnType<Parameters<typeof mockApi>[0]>
-type Target = 'read' | 'update' | 'status' | 'delete' | 'location' | 'create' | 'locate'
+type Target = 'read' | 'update' | 'status' | 'delete' | 'addPrice' | 'location' | 'create' | 'locate'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
   status: ['PUT', STATUS_PATH],
   delete: ['DELETE', LISTING_PATH],
+  addPrice: ['POST', PRICES_PATH],
   location: ['GET', LOCATION_PATH],
   create: ['POST', '/api/v1/household/listings'],
   locate: ['POST', LOCATE_PATH],
@@ -160,7 +171,8 @@ type State = { session: boolean; household: Reply; interest: boolean }
 
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
- * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204다.
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제가 204,
+ * 호가 추가가 201이다.
  * 두 위치 요청은 mockApi의 기본 응답이다.
  */
 function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outcome>> = {}) {
@@ -180,6 +192,7 @@ function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outc
     if (routed !== undefined) return routed
     if (target === 'read') return listingOf(ID)
     if (target === 'create') return { ...listingOf(ID), status: 201 }
+    if (target === 'addPrice') return priceAdded
     if (target && target !== 'location' && target !== 'locate') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
@@ -203,6 +216,7 @@ const cases: Case[] = [
   { label: '상태 변경', target: 'status', page: LISTING_PAGE },
   { label: '매물 저장', target: 'update', page: EDIT_PAGE },
   { label: '매물 삭제', target: 'delete', page: EDIT_PAGE },
+  { label: '호가 추가', target: 'addPrice', page: LISTING_PAGE },
 ]
 const readCases = cases.filter((c) => c.target === 'read')
 
@@ -220,6 +234,12 @@ async function reach({ target, page }: Case) {
     await editReady()
     press(DELETE)
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '삭제' }))
+  } else if (target === 'addPrice') {
+    await detailReady('검토 중')
+    await openPriceSheet()
+    fill('호가(만원)', '95000')
+    fill('호가 출처', '호갱노노')
+    submitPrice()
   }
   await waitFor(() => expect(hold.held).toBe(true))
   expect(callsTo(target)).toHaveLength(1)
@@ -259,7 +279,7 @@ async function expectOnlyLoginScreen() {
 
 describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research R11)', () => {
   it.each(cases)(
-    '004/US4-8, 004/US4-9, 004/FR-021: $label 의 404면 문구를 보이고 1초 안에는 그대로이며 2초 뒤 경로의 단지 상세로 replace 한다',
+    '004/US4-8, 004/US4-9, 004/FR-021, 006/US1-10, 006/FR-017: $label 의 404면 문구를 보이고 1초 안에는 그대로이며 2초 뒤 경로의 단지 상세로 replace 한다',
     async (c) => {
       api = mockApi(server({ [c.target]: once(notFound) }).handler)
       const hold = await reach(c)
@@ -283,7 +303,7 @@ describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research
   )
 
   it.each(cases)(
-    '004/US4-8, 004/US4-9, 004/FR-021: $label 의 404 뒤 2초 안에 화면을 떠나면 단지 상세로 옮기지 않는다',
+    '004/US4-8, 004/US4-9, 004/FR-021, 006/US1-10, 006/FR-017: $label 의 404 뒤 2초 안에 화면을 떠나면 단지 상세로 옮기지 않는다',
     async (c) => {
       api = mockApi(server({ [c.target]: once(notFound) }).handler)
       const hold = await reach(c)
@@ -302,7 +322,7 @@ describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research
 })
 
 describe('409 COMPLEX_NOT_INTEREST(004/US4-10, 004/FR-012, research R11)', () => {
-  it.each(cases)('004/US4-10, 004/FR-012: $label 의 409면 문구 없이 바로 경로의 단지 상세로 replace 한다', async (c) => {
+  it.each(cases)('004/US4-10, 004/FR-012, 006/US1-9, 006/FR-017: $label 의 409면 문구 없이 바로 경로의 단지 상세로 replace 한다', async (c) => {
     // 화면이 매물을 읽은 뒤 다른 구성원이 그 단지를 관심 단지에서 뺐다
     api = mockApi(
       server({
@@ -349,7 +369,7 @@ describe('경로의 단지 번호와 매물의 단지가 다름(004/FR-012, rese
 })
 
 describe('401 UNAUTHENTICATED(004/US4-11, research R11)', () => {
-  it.each(cases)('004/US4-11: $label 의 401이면 로그인 화면이고 가구 목록을 다시 읽지 않는다', async (c) => {
+  it.each(cases)('004/US4-11, 006/US1-11, 006/FR-017: $label 의 401이면 로그인 화면이고 가구 목록을 다시 읽지 않는다', async (c) => {
     api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
     const hold = await reach(c)
     const reads = householdReads(api).length
@@ -360,7 +380,7 @@ describe('401 UNAUTHENTICATED(004/US4-11, research R11)', () => {
     expect(householdReads(api)).toHaveLength(reads)
   })
 
-  it.each(cases)('004/US4-11: $label 의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async (c) => {
+  it.each(cases)('004/US4-11, 006/US1-11, 006/FR-017: $label 의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', async (c) => {
     api = mockApi(server({ [c.target]: () => unauthenticated }).handler)
     const hold = await reach(c)
     await leaveToHome()
@@ -374,7 +394,7 @@ describe('401 UNAUTHENTICATED(004/US4-11, research R11)', () => {
 })
 
 describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', () => {
-  it.each(cases)('004/FR-023: $label 의 403 뒤 다시 읽은 목록이 가구 있음이면 가구 없음 화면이 되지 않는다', async (c) => {
+  it.each(cases)('004/FR-023, 006/FR-017: $label 의 403 뒤 다시 읽은 목록이 가구 있음이면 가구 없음 화면이 되지 않는다', async (c) => {
     // 그 요청을 받은 순간에는 가구가 없었고, 다시 읽기 전에 다른 탭에서 가구를 다시 만든 경우다
     api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
     const hold = await reach(c)
@@ -401,7 +421,7 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     screen.getByRole('heading', { name: HOME })
   })
 
-  it.each(cases)('004/FR-023: $label 의 403 뒤 다시 읽은 목록도 403이면 가구 없음 화면이다', async (c) => {
+  it.each(cases)('004/FR-023, 006/FR-017: $label 의 403 뒤 다시 읽은 목록도 403이면 가구 없음 화면이다', async (c) => {
     // 다른 탭에서 가구가 삭제되었다. 그 요청을 받은 순간부터 목록도 403이다
     api = mockApi(
       server({
@@ -423,7 +443,7 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
   })
 
-  it.each(cases)('004/FR-023: $label 의 403이 첫 화면으로 돌아간 뒤 오면 목록을 다시 읽고 첫 화면을 내리지 않는다', async (c) => {
+  it.each(cases)('004/FR-023, 006/FR-017: $label 의 403이 첫 화면으로 돌아간 뒤 오면 목록을 다시 읽고 첫 화면을 내리지 않는다', async (c) => {
     api = mockApi(server({ [c.target]: once(noHousehold) }).handler)
     const hold = await reach(c)
     await leaveToHome()
@@ -445,7 +465,7 @@ describe('403 NO_HOUSEHOLD는 다시 읽기 신호(004/FR-023, research R11)', (
     expect(screen.queryByRole('link', { name: LOGIN })).toBeNull()
   })
 
-  it.each(cases)('004/FR-023: 로그아웃 뒤 늦게 온 $label 403은 로그인 화면을 바꾸지 않고 목록도 다시 읽지 않는다', async (c) => {
+  it.each(cases)('004/FR-023, 006/FR-017: 로그아웃 뒤 늦게 온 $label 403은 로그인 화면을 바꾸지 않고 목록도 다시 읽지 않는다', async (c) => {
     api = mockApi(server({ [c.target]: () => noHousehold }).handler)
     const hold = await reach(c)
     await leaveToHome()
@@ -472,7 +492,7 @@ const lateReplies = cases.flatMap((c) => [
 
 describe('화면을 떠난 뒤 온 응답(004/FR-012, 004/FR-021, research R11)', () => {
   it.each(lateReplies)(
-    '004/FR-012, 004/FR-021: $label 의 $reply 응답이 첫 화면으로 돌아간 뒤 오면 첫 화면 그대로다',
+    '004/FR-012, 004/FR-021, 006/FR-017: $label 의 $reply 응답이 첫 화면으로 돌아간 뒤 오면 첫 화면 그대로다',
     async ({ outcome, ...c }) => {
       api = mockApi(server(outcome ? { [c.target]: once(outcome) } : {}).handler)
       const hold = await reach(c)
