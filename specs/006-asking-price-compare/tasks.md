@@ -133,12 +133,12 @@
 
 - [X] T034 e2e 시드 `web/scripts/e2e.sh`에 가짜 단지의 전용면적 114.50 거래를 추가한다(research R8): 계약일이 늦은 순으로 유효한 거래 150,000, 145,000, 140,000과, 그보다 늦은 계약일의 160,000 해제된 거래와 그 해제 전 행. 84.97의 45건은 바꾸지 않는다. `web/tests/e2e/support.ts`에 이 면적과 금액을 상수로 둔다. 기존 e2e가 그대로 통과한다 (전체 흐름, 기존 파일)
 - [X] T035 Playwright `web/tests/e2e/asking-price.spec.ts`(FR-012, FR-013, FR-019, SC-002, SC-003, SC-006, SC-007): 단지 상세에서 84.97의 점 45개를 보고 114.50으로 바꿔 점 3개와 가장 높은 금액 150,000을 보며, 추이 자리의 높이가 그래프, 거래 없음 안내, 실패 안내, 응답 전 비어 있음에서 같다(시드를 늘리지 않고 추이 응답을 가로채 빈 `items`, 500, 붙잡아 둔 응답으로 만든다). 114.50의 매물을 호가 148,000으로 등록해 비교 세 줄의 차이 -2,000, 3,000, 8,000을 보고, 호가 155,000을 추가해 이력 두 줄과 차이 5,000, 10,000, 15,000을 본다. 단지 상세, 매물 상세, 호가 추가 시트가 360px에서 `expectMobileLayout`을 통과한다. CSP 위반이 콘솔에 없다 (전체 흐름, 새 파일, 사유: 호가 추가와 추이 흐름을 검증하는 기존 e2e 파일이 없음)
-- [ ] T036 전체 테스트 `./gradlew test --rerun`, `cd web && npx vitest run`, `./gradlew bootJar` 뒤 `cd web && npm run e2e`가 모두 통과한다
-- [ ] T037 테스트 정리(`docs/test-policy.md` 규칙 6, `test-value` 스킬의 정리 단계): 006이 추가한 테스트의 반복한 경계값과 복사한 헬퍼를 정리하고 정리 전후를 `unique-kills`로 비교한다. 보안 경계 테스트(B1~B8)는 삭제와 병합 대상이 아니다. 대상은 `src/test/java/estate/trade/query/`, `src/test/java/estate/listing/`, `src/test/java/estate/screen/`, `web/tests/unit/` (서비스와 HTTP와 웹 화면, 기존 파일)
+- [X] T036 전체 테스트 `./gradlew test --rerun`, `cd web && npx vitest run`, `./gradlew bootJar` 뒤 `cd web && npm run e2e`가 모두 통과한다
+- [X] T037 테스트 정리(`docs/test-policy.md` 규칙 6, `test-value` 스킬의 정리 단계): 006이 추가한 테스트의 반복한 경계값과 복사한 헬퍼를 정리하고 정리 전후를 `unique-kills`로 비교한다. 보안 경계 테스트(B1~B8)는 삭제와 병합 대상이 아니다. 대상은 `src/test/java/estate/trade/query/`, `src/test/java/estate/listing/`, `src/test/java/estate/screen/`, `web/tests/unit/` (서비스와 HTTP와 웹 화면, 기존 파일)
 - [ ] T038 커밋 전 점검: 스테이징한 뒤 공개 저장소 점검 명령을 실행하고, 실제 단지 이름, 실제 주소, 관심 지역 이름, 인증키, 실제 이메일이 저장소 파일에 없는지 검색한다(값이 아니라 위치만 출력, constitution III)
 - [ ] T039 최종 리뷰 전 검사: 여기까지의 변경을 커밋하고 `scripts/verify/pre-review --branch`가 통과한다. 결과 파일의 경로를 T040의 리뷰어에게 전달한다
 - [ ] T040 브랜치 최종 리뷰: 기능 브랜치 전체를 spec, plan, research, tasks, contracts와 대조한다(CLAUDE.md 구현 절, `docs/review-criteria.md`). 저장한 호가를 수정하거나 하나만 삭제하는 경로가 없고 새 마이그레이션이 없는지 함께 본다(FR-004). 리뷰가 지적한 것을 반영하거나 판단과 근거를 기록한다
-- [ ] T041 `specs/006-asking-price-compare/quickstart.md`의 "가짜 로그인으로 확인하기"를 따라 앱을 e2e 프로필로 띄워 1~4를 확인한다
+- [X] T041 `specs/006-asking-price-compare/quickstart.md`의 "가짜 로그인으로 확인하기"를 따라 앱을 e2e 프로필로 띄워 1~4를 확인한다
 - [ ] T042 사용자가 실제 구글 두 계정으로 `specs/006-asking-price-compare/quickstart.md` "화면에서 확인하기" 1~15를 확인한다(사용자 작업). 결과를 기록한다. 사용자가 자리에 없으면 넘김으로 적고 1단계 출시(`main` 머지) 전에 확인한다
 - [ ] T043 T040~T042에서 바뀐 것을 모두 커밋한 뒤 `docs/backlog.md`의 006 상태를 완료로 바꿔 커밋한다(머지 직전). `tasks.md`의 T043 완료 표시도 이 커밋에 넣는다. `develop/v1` 위로 rebase할 것이 있으면 이 커밋 전에 한다
 
