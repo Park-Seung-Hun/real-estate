@@ -66,7 +66,7 @@ class ListingUpdateTest {
     }
 
     @Test
-    @DisplayName("004/US4-1 004/FR-016 006/FR-005: 매물 조회는 단지 이름, 동, 호, 전용면적, 방문 일시, 상태, 주소, 버전, 첫 호가와 그 호가 하나의 호가 이력을 준다")
+    @DisplayName("004/US4-1 004/FR-016 006/FR-005 006/FR-008: 매물 조회는 단지 이름, 동, 호, 전용면적, 방문 일시, 상태, 주소, 버전, 첫 호가, 그 호가 하나의 호가 이력과, 거래가 없는 단지라 빈 recentTrades를 준다")
     void readsListing() throws Exception {
         long priceId = jdbc.sql("select id from asking_price where listing_id = :id").param("id", id).query(Long.class).single();
 
@@ -76,7 +76,8 @@ class ListingUpdateTest {
                 {"listingId": %d, "complexId": %d, "complexName": "예시마을 1단지", "dong": "101동", "ho": "1203호",
                  "exclusiveArea": 84.97, "address": "예시동 123-4", "visitAt": "2026-12-06T14:30", "status": "검토 중",
                  "version": 0, "askingPrice": {"amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"},
-                 "askingPrices": [{"askingPriceId": %d, "amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"}]}"""
+                 "askingPrices": [{"askingPriceId": %d, "amount": 92000, "source": "네이버 부동산", "checkedOn": "2026-11-30"}],
+                 "recentTrades": []}"""
                 .formatted(id, complex, priceId)));
     }
 

@@ -1,15 +1,21 @@
 package estate.listing;
 
+import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -23,17 +29,23 @@ import estate.support.Households.World;
 import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
+import estate.support.RealServerClient;
 import estate.support.SessionRows;
 
 /**
- * 006 US1 호가 추가와 이력 시나리오. 매물은 92,000, 네이버 부동산, 2026-11-30의 첫 호가로 등록한다.
- * 입력 형식, 확인 순서, 잠금 순서, 다른 가구의 요청은 listing/security의 테스트가 본다. 단지와 주소는 모두 가짜 값이다.
+ * 006 US1 호가 추가와 이력, US2 비교할 최근 실거래 시나리오. 매물은 84.97, 92,000, 네이버 부동산, 2026-11-30의 첫 호가로 등록한다.
+ * 입력 형식, 확인 순서, 잠금 순서, 다른 가구의 요청은 listing/security의 테스트가 본다. 유효한 거래의 규칙과 다섯 건의 경계는
+ * ValidTradeTest가 본다. 단지와 주소는 모두 가짜 값이다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
 class AskingPriceTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** contracts Listing의 필드 전체. */
+    private static final String[] LISTING_FIELDS = {"listingId", "complexId", "complexName", "dong", "ho", "exclusiveArea", "address",
+            "visitAt", "status", "version", "askingPrice", "askingPrices"};
 
     @Autowired
     MockMvc mvc;
@@ -45,6 +57,8 @@ class AskingPriceTest {
     MutableClock clock;
 
     World world;
+    Complexes complexes;
+    long complex;
     long id;
     String today;
 
@@ -52,7 +66,9 @@ class AskingPriceTest {
     void setUp() throws Exception {
         today = clock.freezeToday().toString();
         world = new Households(mvc, jdbc, sessions).world();
-        id = ListingWrite.register(mvc, world.ownerA().cookie(), new Complexes(jdbc).complex("예시마을 1단지"), "예시동 123-4");
+        complexes = new Complexes(jdbc);
+        complex = complexes.complex("예시마을 1단지");
+        id = ListingWrite.register(mvc, world.ownerA().cookie(), complex, "예시동 123-4");
     }
 
     @Test
@@ -136,6 +152,95 @@ class AskingPriceTest {
 
             assertThat(ListingWrite.rows(jdbc)).hasSize(before.size() + 1).startsWith(before.toArray(String[]::new));
         }
+    }
+
+    @Test
+    @DisplayName("006/US2-1 006/FR-008: 매물 조회는 매물의 필드를 맨 위에 펼친 채 recentTrades를 더하고, 같은 단지, 같은 면적의 거래를 계약일이 늦은 것부터 번호, 계약일, 층, 금액, 건수로 준다")
+    void readsRecentTradesLatestFirst() throws Exception {
+        // 번호 순서가 계약일의 오름차순, 내림차순 어느 쪽과도 다르게 넣는다
+        long middle = trade(complex, 60, 7, "84.97", 90500, false, 2);
+        long latest = trade(complex, 20, 12, "84.97", 92000, false, 1);
+        long earliest = trade(complex, 100, 3, "84.97", 89000, false, 1);
+
+        JsonNode listing = read();
+
+        assertThat(listing.propertyNames()).containsExactlyInAnyOrder(Stream.concat(Stream.of(LISTING_FIELDS), Stream.of("recentTrades"))
+                .toArray(String[]::new));
+        assertThat(listing.path("recentTrades")).isEqualTo(JSON.readTree("""
+                [{"tradeId": %d, "dealDate": "%s", "floor": 12, "amount": 92000, "sameKeyCount": 1},
+                 {"tradeId": %d, "dealDate": "%s", "floor": 7, "amount": 90500, "sameKeyCount": 2},
+                 {"tradeId": %d, "dealDate": "%s", "floor": 3, "amount": 89000, "sameKeyCount": 1}]"""
+                .formatted(latest, daysAgo(20), middle, daysAgo(60), earliest, daysAgo(100))));
+    }
+
+    @Test
+    @DisplayName("006/US2-4 006/FR-009: 가장 늦은 계약이 해제되었으면 해제된 거래와 해제 전 행이 모두 없고 그다음 거래부터 온다")
+    void skipsCanceledTradeAndItsOriginal() throws Exception {
+        long next = trade(complex, 40, 7, "84.97", 90500, false, 1);
+        trade(complex, 10, 12, "84.97", 92000, false, 1);
+        trade(complex, 10, 12, "84.97", 92000, true, 1);
+
+        assertThat(recentTradeIds(read())).containsExactly(next);
+    }
+
+    @Test
+    @DisplayName("006/US2-5 006/FR-008: 같은 단지의 다른 면적과 다른 단지의 거래뿐이면 recentTrades가 빈 배열이고 현재 호가와 이력은 있으며, 같은 단지, 같은 면적의 거래가 생기면 그 거래만 온다")
+    void otherAreaAndOtherComplexAreNotCompared() throws Exception {
+        trade(complex, 10, 5, "59.98", 70000, false, 1);
+        trade(complexes.complex("예시마을 2단지"), 10, 6, "84.97", 91000, false, 1);
+
+        JsonNode listing = read();
+
+        assertThat(listing.path("recentTrades")).isEqualTo(JSON.createArrayNode());
+        assertThat(listing.path("askingPrice").path("amount").longValue()).isEqualTo(92000);
+        assertThat(listing.path("askingPrices")).extracting(p -> p.path("amount").longValue()).containsExactly(92000L);
+
+        long same = trade(complex, 30, 7, "84.97", 90500, false, 1);
+        assertThat(recentTradeIds(read())).containsExactly(same);
+    }
+
+    @Test
+    @DisplayName("006/FR-008: 매물의 전용면적을 수정하면 recentTrades가 새 면적의 거래로 바뀐다")
+    void comparesWithEditedArea() throws Exception {
+        long before = trade(complex, 10, 7, "84.97", 90500, false, 1);
+        long after = trade(complex, 20, 5, "59.98", 70000, false, 1);
+        assertThat(recentTradeIds(read())).containsExactly(before);
+
+        MvcResult updated = mvc.perform(ListingWrite.UPDATE.mock(Long.toString(id), ListingWrite.UPDATE.validBody(0))
+                .cookie(world.ownerA().cookie())).andReturn();
+
+        assertThat(updated.getResponse().getStatus()).isEqualTo(204);
+        assertThat(recentTradeIds(read())).containsExactly(after);
+    }
+
+    @Test
+    @DisplayName("006/FR-008: 비교할 거래가 있는 단지와 면적이어도 매물 등록의 201 응답은 매물의 필드뿐이고 recentTrades가 없다")
+    void registerResponseHasNoRecentTrades() throws Exception {
+        trade(complex, 10, 7, "84.97", 90500, false, 1);
+
+        MvcResult result = mvc.perform(https(post("/api/v1/household/listings")).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .cookie(world.ownerA().cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(ListingWrite.createBody(complex)))).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(201);
+        assertThat(JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).propertyNames())
+                .containsExactlyInAnyOrder(LISTING_FIELDS);
+    }
+
+    private JsonNode read() throws Exception {
+        return ListingWrite.read(mvc, world.ownerA().cookie(), id);
+    }
+
+    private LocalDate daysAgo(int days) {
+        return LocalDate.parse(today).minusDays(days);
+    }
+
+    private long trade(long complexId, int daysAgo, int floor, String area, long amount, boolean canceled, int sameKeyCount) {
+        return complexes.trade(complexId, daysAgo(daysAgo), floor, area, amount, canceled, sameKeyCount);
+    }
+
+    private static List<Long> recentTradeIds(JsonNode listing) {
+        return listing.path("recentTrades").valueStream().map(t -> t.path("tradeId").longValue()).toList();
     }
 
     /** 호가 추가가 201이고 그 본문을 준다. */

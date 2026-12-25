@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import estate.support.Complexes;
 import estate.support.Households;
@@ -838,7 +839,7 @@ class ListingBodySecurityTest {
         return stripped.isEmpty() ? null : stripped;
     }
 
-    /** 201 응답과 조회 응답, 저장된 행이 보낸 본문의 값(앞뒤 공백을 뺀 문자열, 비운 호는 null, 반올림한 면적)과 같다. */
+    /** 201 응답과 조회 응답(recentTrades를 뺀 나머지), 저장된 행이 보낸 본문의 값(앞뒤 공백을 뺀 문자열, 비운 호는 null, 반올림한 면적)과 같다. */
     private void expectStored(String label, Map<String, String> body, String storedArea, MvcResult result) throws Exception {
         assertThat(result.getResponse().getStatus()).as(label + " 상태").isEqualTo(201);
         JsonNode created = JSON.readTree(text(result));
@@ -902,7 +903,11 @@ class ListingBodySecurityTest {
 
         MvcResult read = mvc.perform(https(get(PATH + "/" + id)).cookie(person.cookie())).andReturn();
         assertThat(read.getResponse().getStatus()).as(label + " 조회").isEqualTo(200);
-        assertThat(JSON.readTree(text(read))).as(label + " 조회 응답이 등록 응답과 같다").isEqualTo(created);
+        ObjectNode found = (ObjectNode) JSON.readTree(text(read));
+        assertThat(created.has("recentTrades")).as(label + " 등록 응답의 recentTrades").isFalse();
+        assertThat(found.has("recentTrades")).as(label + " 조회 응답의 recentTrades").isTrue();
+        found.remove("recentTrades");
+        assertThat(found).as(label + " recentTrades를 뺀 조회 응답이 등록 응답과 같다").isEqualTo(created);
     }
 
     private static int cipherLength(String plain) {
