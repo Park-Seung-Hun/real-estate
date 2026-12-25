@@ -26,8 +26,8 @@
 
 **Purpose**: constitution IV의 순서 조건(설계 문서를 먼저 수정)과 CLAUDE.md 구현 절의 점검
 
-- [ ] T001 005가 `develop/v1`에 머지된 뒤, `docs/*` 브랜치(`develop/v1`에서 만든 워크트리)에서 [research의 "설계 문서와 달라진 것"](research.md#설계-문서와-달라진-것) 표 열다섯 행을 모두 수정하고, 마지막 커밋에서 `scripts/verify/pre-review --branch`를 통과시켜 `develop/v1`에 `--no-ff` 머지한 뒤, 이 브랜치를 `git rebase develop/v1`로 그 위에 올린다. 대상: `docs/design/wireframes.md`(단지 상세, 매물 상세, 정하지 않은 것 절. 정하지 않은 것 절은 표만 삭제하고 절은 남김), `docs/design/wireframes/complex-detail.wireloom`, `complex-detail-not-interest.wireloom`, `listing-detail.wireloom`, `listing-detail-add-price.wireloom`과 각 `.svg`(`npm run render`로 다시 만듦), `docs/architecture/api-conventions.md`(생성 응답 행, 목록 형식 절, 넘겨받은 항목 표 두 행. 결정 기록 0007 행에서 004가 정한 앞부분은 남김), `docs/adr/0007-change-history.md`(결과 절, 상태 절), `docs/architecture/c4-component.md`(실거래 추이 조회 행), `docs/architecture/data-model.md`(앱에서 확인하는 규칙 표), `docs/README.md`(용어 표), `docs/improvement-candidates.md`(P3). 그림에서도 005가 추가한 지도 영역은 그대로 둔다
-- [ ] T002 `specs/006-asking-price-compare/checklists/requirements.md`의 미완료 항목이 없는지 확인한다(CLAUDE.md 구현 절)
+- [X] T001 005가 `develop/v1`에 머지된 뒤, `docs/*` 브랜치(`develop/v1`에서 만든 워크트리)에서 [research의 "설계 문서와 달라진 것"](research.md#설계-문서와-달라진-것) 표 열다섯 행을 모두 수정하고, 마지막 커밋에서 `scripts/verify/pre-review --branch`를 통과시켜 `develop/v1`에 `--no-ff` 머지한 뒤, 이 브랜치를 `git rebase develop/v1`로 그 위에 올린다. 대상: `docs/design/wireframes.md`(단지 상세, 매물 상세, 정하지 않은 것 절. 정하지 않은 것 절은 표만 삭제하고 절은 남김), `docs/design/wireframes/complex-detail.wireloom`, `complex-detail-not-interest.wireloom`, `listing-detail.wireloom`, `listing-detail-add-price.wireloom`과 각 `.svg`(`npm run render`로 다시 만듦), `docs/architecture/api-conventions.md`(생성 응답 행, 목록 형식 절, 넘겨받은 항목 표 두 행. 결정 기록 0007 행에서 004가 정한 앞부분은 남김), `docs/adr/0007-change-history.md`(결과 절, 상태 절), `docs/architecture/c4-component.md`(실거래 추이 조회 행), `docs/architecture/data-model.md`(앱에서 확인하는 규칙 표), `docs/README.md`(용어 표), `docs/improvement-candidates.md`(P3). 그림에서도 005가 추가한 지도 영역은 그대로 둔다
+- [X] T002 `specs/006-asking-price-compare/checklists/requirements.md`의 미완료 항목이 없는지 확인한다(CLAUDE.md 구현 절)
 
 ---
 
