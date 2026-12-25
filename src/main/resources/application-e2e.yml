@@ -1,4 +1,4 @@
-# Playwright용. compose.yaml의 가짜 구글 서버(호스트 9090)를 가리킨다
+# Playwright용. compose.yaml의 가짜 구글 서버(호스트 9090)와 web/tests/e2e/fake-geocoder.mjs의 가짜 지오코더(호스트 9091)를 가리킨다
 spring:
   security:
     oauth2:
@@ -13,3 +13,7 @@ estate:
       - http://localhost:9090/google
   web:
     allowed-origins: http://localhost:8081
+  geocoder:
+    base-url: http://localhost:9091/req/address
+    key: e2e-geocoder-key
+    map-key: e2e-map-key

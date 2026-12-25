@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Playwright e2e: 테스트 키 생성, postgres와 가짜 구글 서버 컨테이너, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
+# Playwright e2e: 테스트 키 생성, postgres와 가짜 구글 서버 컨테이너, 가짜 지오코더, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
 # 키와 구글 값은 파일에 쓰지 않고 이 프로세스의 환경 변수로만 앱에 넘긴다.
 set -euo pipefail
 
@@ -7,11 +7,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WEB="$ROOT/web"
 PORT=8081
 MOCK_PORT=9090
+GEOCODER_PORT=9091
 LOG_DIR="$WEB/test-results"
 APP_LOG="$LOG_DIR/app.log"
 dc() { docker compose -f "$ROOT/compose.yaml" "$@"; }
 
 APP_PID=""
+GEOCODER_PID=""
 POSTGRES_STARTED=0
 STARTED=0
 
@@ -22,6 +24,10 @@ cleanup() {
   if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
     kill "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
+  fi
+  if [ -n "$GEOCODER_PID" ] && kill -0 "$GEOCODER_PID" 2>/dev/null; then
+    kill "$GEOCODER_PID" 2>/dev/null || true
+    wait "$GEOCODER_PID" 2>/dev/null || true
   fi
   dc --profile e2e rm -sf mock-oauth2 >/dev/null || echo "mock-oauth2 정리 실패" >&2
   if [ "$POSTGRES_STARTED" = 1 ]; then dc stop postgres >/dev/null || echo "postgres 정리 실패" >&2; fi
@@ -35,7 +41,7 @@ fail() { echo "e2e: $*" >&2; exit 1; }
 # 아무것도 띄우기 전에 준비물부터 확인한다
 JAR="$(ls "$ROOT"/build/libs/*.jar 2>/dev/null | grep -v -- '-plain\.jar$' | head -n 1 || true)"
 [ -n "$JAR" ] || fail "앱 jar가 없습니다. 저장소 루트에서 ./gradlew bootJar 를 먼저 실행하세요."
-for p in "$PORT" "$MOCK_PORT"; do
+for p in "$PORT" "$MOCK_PORT" "$GEOCODER_PORT"; do
   if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then fail "포트 $p 를 이미 쓰고 있어 아무것도 띄우지 않았습니다."; fi
 done
 (cd "$WEB" && node -e "import('@playwright/test').then(m => process.exit(require('fs').existsSync(m.chromium.executablePath()) ? 0 : 1))") \
@@ -62,6 +68,15 @@ for _ in $(seq 60); do
   sleep 1
 done
 curl -fs -o /dev/null "http://localhost:$MOCK_PORT/google/.well-known/openid-configuration" || fail "가짜 구글 서버가 60초 안에 뜨지 않았습니다."
+
+node "$WEB/tests/e2e/fake-geocoder.mjs" &
+GEOCODER_PID=$!
+for _ in $(seq 60); do
+  kill -0 "$GEOCODER_PID" 2>/dev/null || break
+  curl -fs -o /dev/null "http://localhost:$GEOCODER_PORT/req/address" && break
+  sleep 1
+done
+curl -fs -o /dev/null "http://localhost:$GEOCODER_PORT/req/address" || fail "가짜 지오코더가 60초 안에 뜨지 않았습니다."
 
 ESTATE_COLUMN_KEYS="1:$(openssl rand -base64 32)" \
 ESTATE_COLUMN_KEY_ACTIVE=1 \
