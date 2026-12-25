@@ -229,6 +229,18 @@ class JpegMetadataTest {
         assertRejected(BASELINE, broken);
     }
 
+    @Test
+    @DisplayName("008/FR-006: 확장 순차 부호화(SOF1)의 그림 크기 구간은 거절하지 않고 그대로 옮기며 메타데이터만 없앤다")
+    void keepsExtendedSequentialFrame() {
+        byte[] extended = BASELINE.clone();
+        extended[first(BASELINE, SOF0).start() + 1] = (byte) 0xC1;
+
+        byte[] result = stripped(insertAfterSoi(extended, segment(COM, ascii(MARKER))));
+
+        assertThat(parts(result)).extracting(Part::marker).contains(0xC1).doesNotContain(SOF0);
+        assertThat(result).isEqualTo(without(extended, 0xE0));
+    }
+
     static Stream<Arguments> forbiddenMarkers() {
         return Stream.of(
                 Arguments.of("DAC", segment(0xCC, bytes(0x00, 0x10))),

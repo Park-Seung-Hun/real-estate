@@ -22,7 +22,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -165,6 +167,35 @@ class S3PhotoStoreTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    @DisplayName("008/SC-005: 파일 1,001개의 삭제는 1,000개와 1개의 두 요청으로 나뉘고 빠지거나 겹치는 키가 없다")
+    void splitsDeletionIntoRequestsOfOneThousand() throws IOException {
+        // Garage는 키가 1,000개를 넘는 요청도 받아 주어, 요청마다 든 키를 직접 센다
+        List<String> keys = IntStream.rangeClosed(1, 1001).mapToObj(i -> newKey()).toList();
+        List<List<String>> requests = new CopyOnWriteArrayList<>();
+        byte[] body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><DeleteResult/>".getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            requests.add(Pattern.compile("<Key>([^<]*)</Key>").matcher(request).results()
+                    .map(match -> match.group(1)).toList());
+            exchange.getResponseHeaders().set("Content-Type", "application/xml");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try (S3PhotoStore counted = store("http://127.0.0.1:" + server.getAddress().getPort(),
+                GarageContainer.PHOTO_BUCKET, TIMEOUT)) {
+            counted.deleteAll(keys);
+        } finally {
+            server.stop(0);
+        }
+
+        assertThat(requests).extracting(List::size).containsExactlyInAnyOrder(1000, 1);
+        assertThat(requests.stream().flatMap(List::stream)).containsExactlyInAnyOrderElementsOf(keys);
     }
 
     @Test
