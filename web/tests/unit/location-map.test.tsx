@@ -1,19 +1,21 @@
 /**
  * T021 US1 매물 상세의 지도(005 spec US1-1, US1-3~US1-6, FR-003, FR-005, FR-007, research R1, R8).
  * T030 US2 매물 등록 화면과 수정 모드의 지도(005 spec US2-1~US2-5, US2-7, US2-10, FR-002, FR-006, FR-016, research R8).
+ * T035 US3 상한과 오류의 안내, 그때의 매물 관리(005 spec US3-1, US3-5, US3-7, US3-8, SC-002, Edge Cases).
  * 위치 요청의 401, 403, 404, 409와 앞 주소의 늦은 응답, 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
  * jsdom은 이미지를 불러오지 않으므로 이미지는 요소와 주소만 본다.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getListingLocation } from '../../src/api/client'
 import { LocationMap } from '../../src/pages/LocationMap'
-import { callsOf, holdNext, me, members, mockApi, noContent, press, type Reply, settle } from './api-mock'
+import { callsOf, holdNext, me, members, mockApi, networkError, noContent, press, type Reply, serverError, settle } from './api-mock'
 import {
   ADDRESS,
   addressOf,
   complexBody,
+  DELETE,
   detailReady,
   EDIT,
   EDIT_PAGE,
@@ -28,6 +30,8 @@ import {
   LOCATE_PATH,
   LOCATION_PATH,
   MAP_ALT,
+  MAP_FAILED,
+  MAP_LIMIT,
   MAP_NOT_FOUND,
   MAP_SOURCE,
   mapCells,
@@ -65,9 +69,9 @@ afterEach(() => {
 
 /**
  * 저장된 매물 하나를 갖는 서버 흉내. 저장된 매물의 위치는 요청을 받은 순간의 저장된 주소로, 입력한 주소의 위치는 본문의 주소로 답한다.
- * 등록과 수정은 저장된 매물을 바꾼다. saved를 고치면 다른 구성원이 고친 것이고, 읽은 version이 다르면 수정은 409 LISTING_MODIFIED다.
+ * 등록과 수정은 저장된 매물을 바꾸고 삭제는 204다. saved를 고치면 다른 구성원이 고친 것이고, 읽은 version이 다르면 수정은 409 LISTING_MODIFIED다.
  */
-function server(locate: (address: string) => Reply = mapFound) {
+function server(locate: (address: string) => Reply | typeof networkError = mapFound) {
   const saved = { ...listingBody }
   api = mockApi((call) => {
     if (call.method === 'PUT' && call.path === STATUS_PATH) {
@@ -85,12 +89,14 @@ function server(locate: (address: string) => Reply = mapFound) {
       Object.assign(saved, body, { version: saved.version + 1 })
       return noContent
     }
+    if (call.method === 'DELETE' && call.path === LISTING_PATH) return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === '/api/v1/me') return me
     if (call.path === '/api/v1/household') return members
     if (call.path === LISTING_PATH) return { status: 200, body: { ...saved } }
     if (call.path === LOCATION_PATH) return locate(saved.address)
     if (call.path === `/api/v1/complexes/${ID}`) return { status: 200, body: complexBody }
+    if (call.path === `/api/v1/complexes/${ID}/trades`) return { status: 200, body: { items: [], nextCursor: null } }
     return undefined
   })
   return saved
@@ -581,5 +587,95 @@ describe('수정 모드의 지도(005/US2-7)', () => {
     await expectNextMap(hold)
     expect(field('주소').value).toBe(NEXT)
     expect(located()).toEqual([ADDRESS, NEXT])
+  })
+})
+
+describe('상한과 오류의 안내(005/US3-1, 005/US3-5, 005/US3-7, 005/US3-8, 005/SC-002)', () => {
+  /** page를 열면 그림 칸에 안내만 보이고, 화면이 스스로 다시 요청하지 않아 위치 요청이 하나다. */
+  async function expectOnlyNotice(page: string, notice: string) {
+    openAt(page)
+    await screen.findByText(notice)
+    await settle()
+    expect(cellTexts()).toEqual([[notice], []])
+    expect([...locations(), ...located()]).toHaveLength(1)
+  }
+
+  it('005/US3-1, 005/FR-009, 005/SC-002: 상한 안내가 보여도 매물 등록이 저장되어 매물 상세가 열리고, 매물 상세에도 상한 안내가 보인다', async () => {
+    server(() => mapResult('LIMIT_EXCEEDED'))
+    await expectOnlyNotice(NEW_PAGE, MAP_LIMIT)
+    fillRequired()
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, ADDRESS)
+    expect(cellTexts()).toEqual([[MAP_LIMIT], []])
+  })
+
+  it('005/US3-1, 005/FR-009, 005/SC-002: 상한 안내가 보여도 매물 수정이 저장되어 매물 상세가 열린다', async () => {
+    server(() => mapResult('LIMIT_EXCEEDED'))
+    await expectOnlyNotice(EDIT_PAGE, MAP_LIMIT)
+    press(SAVE)
+    await expectSaved('PUT', LISTING_PATH, ADDRESS)
+  })
+
+  it('005/US3-5, 005/FR-010, 005/SC-002: 호출 오류 안내가 보여도 매물 등록이 저장되어 매물 상세가 열린다', async () => {
+    server(() => mapResult('UNAVAILABLE'))
+    await expectOnlyNotice(NEW_PAGE, MAP_FAILED)
+    fillRequired()
+    press(SUBMIT)
+    await expectSaved('POST', CREATE_PATH, ADDRESS)
+  })
+
+  it('005/US3-5, 005/FR-010, 005/SC-002: 호출 오류 안내가 보여도 매물 수정이 저장되어 매물 상세가 열린다', async () => {
+    server(() => mapResult('UNAVAILABLE'))
+    await expectOnlyNotice(EDIT_PAGE, MAP_FAILED)
+    press(SAVE)
+    await expectSaved('PUT', LISTING_PATH, ADDRESS)
+  })
+
+  it('005/US3-5, 005/FR-010: 매물 상세의 위치 요청이 500이면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
+    server(() => serverError)
+    await expectOnlyNotice(LISTING_PAGE, MAP_FAILED)
+  })
+
+  it('005/US3-5, 005/FR-010: 매물 상세의 위치 요청이 네트워크 오류면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
+    server(() => networkError)
+    await expectOnlyNotice(LISTING_PAGE, MAP_FAILED)
+  })
+
+  it('005/US3-5, 005/FR-010: 매물 등록 화면의 위치 요청이 500이면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
+    server(() => serverError)
+    await expectOnlyNotice(NEW_PAGE, MAP_FAILED)
+  })
+
+  it('005/US3-5, 005/FR-010: 매물 등록 화면의 위치 요청이 네트워크 오류면 호출 오류 안내가 보이고 스스로 다시 요청하지 않는다', async () => {
+    server(() => networkError)
+    await expectOnlyNotice(NEW_PAGE, MAP_FAILED)
+  })
+
+  it('005/US3-8, 005/FR-006: 키 없는 서버의 응답에서도 상태 바꾸기와 매물 삭제가 된다', async () => {
+    server(() => mapResult('UNAVAILABLE'))
+    await expectOnlyNotice(LISTING_PAGE, MAP_FAILED)
+    await changeStatus('보류')
+    expect(cellTexts()).toEqual([[MAP_FAILED], []])
+
+    press(EDIT)
+    await editReady()
+    press(DELETE)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(window.location.pathname).toBe(PAGE))
+    await settle()
+    expect(callsOf(api, 'DELETE', LISTING_PATH)).toHaveLength(1)
+  })
+
+  it('005/US3-7, 005/FR-010: 지도 이미지를 불러오지 못하면 그림 대신 호출 오류 안내가 보이고 출처와 찾은 주소가 사라지며 스스로 다시 요청하지 않는다', async () => {
+    server()
+    openAt(LISTING_PAGE)
+    const image = await findMap()
+    expect(cellTexts()).toEqual([[''], [MAP_SOURCE, MATCHED_LINE]])
+
+    fireEvent.error(image)
+    expect(cellTexts()).toEqual([[MAP_FAILED], []])
+    await settle()
+    expect(cellTexts()).toEqual([[MAP_FAILED], []])
+    expect(locations()).toHaveLength(1)
   })
 })

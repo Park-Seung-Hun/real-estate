@@ -132,7 +132,7 @@
 ### 시나리오 테스트
 
 - [X] T034 [P] [US3] 서버 `src/test/java/estate/listing/ListingLocationTest.java`에 추가: US3-5(지오코더 `ERROR`와 시간 초과는 200 `UNAVAILABLE`), US3-6(`OVER_REQUEST_LIMIT`는 200 `LIMIT_EXCEEDED`), US3-3(`MutableClock.freezeToday()`로 시각을 멈춘 뒤 상한 3을 채우고 `advance`로 다음 날로 옮기면 다시 `FOUND`). 사례마다 새 사용자로 나눈다. US3-8은 키 하나가 빈 설정으로 서비스를 직접 만들어(`ListingService`는 컨텍스트의 것) 저장된 매물의 위치를 상한보다 많은 네 번 요청해도 모두 `UNAVAILABLE`이고 `LIMIT_EXCEEDED`가 아니며 가짜 지오코더가 받은 요청이 0회인지 확인한다(키 없음은 세지 않음). 키가 빈 기본값으로 서버가 시작하는 것은 `TestSupportConfiguration`을 사용하지 않는 기존 `@IntegrationTest`(`src/test/java/estate/skeleton/FlywayMigrationTest.java` 등)의 통과로 확인하고, 애플리케이션을 새로 띄우지 않는다 (HTTP, US3-8은 서비스, 기존 파일)
-- [ ] T035 [P] [US3] 화면 `web/tests/unit/location-map.test.tsx`에 추가(SC-002): US3-1(`LIMIT_EXCEEDED` 안내가 보이고 등록과 수정이 저장됨), US3-5(`UNAVAILABLE`과 500과 네트워크 오류의 안내. `UNAVAILABLE`에서 등록과 수정이 저장됨), US3-8(키 없는 서버의 응답인 `UNAVAILABLE`에서 상태 바꾸기와 삭제도 됨), US3-7(이미지의 `error` 이벤트 뒤 안내가 보이고 출처와 찾은 주소가 사라짐), 실패 뒤 화면이 스스로 다시 요청하지 않음 (웹 화면, 기존 파일)
+- [X] T035 [P] [US3] 화면 `web/tests/unit/location-map.test.tsx`에 추가(SC-002): US3-1(`LIMIT_EXCEEDED` 안내가 보이고 등록과 수정이 저장됨), US3-5(`UNAVAILABLE`과 500과 네트워크 오류의 안내. `UNAVAILABLE`에서 등록과 수정이 저장됨), US3-8(키 없는 서버의 응답인 `UNAVAILABLE`에서 상태 바꾸기와 삭제도 됨), US3-7(이미지의 `error` 이벤트 뒤 안내가 보이고 출처와 찾은 주소가 사라짐), 실패 뒤 화면이 스스로 다시 요청하지 않음 (웹 화면, 기존 파일)
 
 **Checkpoint**: 세 스토리가 모두 동작합니다. quickstart "하루 상한" 10~12와 "키가 없을 때" 13~14의 동작이 완성됩니다.
 
