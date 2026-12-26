@@ -175,7 +175,7 @@ export function VisitLogFormPage({
     else navigate(detailPath, { replace: true })
   }
 
-  // 수정과 삭제와 업로드의 404는 매물이 아니라 기록이 삭제된 것이다(research R11).
+  // 기록 수정과 기록 삭제와 업로드의 404는 매물이 아니라 기록이 삭제된 것이다(research R11).
   const changeFailed = (same: () => boolean, error: unknown, show: () => void) =>
     onError(same, error, () => {
       if (isNotFound(error)) setLogGone(true)
