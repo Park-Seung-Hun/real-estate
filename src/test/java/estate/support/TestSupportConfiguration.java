@@ -51,6 +51,20 @@ public class TestSupportConfiguration {
         };
     }
 
+    /** 메일 설정을 한 곳에서 채워 테스트 클래스마다 컨텍스트를 새로 띄우지 않는다(009 research R11). */
+    @Bean
+    static DynamicPropertyRegistrar fakeMailProperties() {
+        return registry -> {
+            registry.add("estate.mail.host", () -> "localhost");
+            registry.add("spring.mail.port", FakeMailServer::port);
+            registry.add("estate.mail.from", () -> "alerts@example.com");
+            registry.add("estate.mail.link-origin", () -> "https://example.com");
+            registry.add("spring.mail.properties.mail.smtp.starttls.enable", () -> "false");
+            registry.add("spring.mail.properties.mail.smtp.starttls.required", () -> "false");
+            registry.add("spring.mail.properties.mail.smtp.timeout", () -> "1000");
+        };
+    }
+
     @Bean
     SessionRows sessionRows(JdbcClient jdbc) {
         return new SessionRows(jdbc);

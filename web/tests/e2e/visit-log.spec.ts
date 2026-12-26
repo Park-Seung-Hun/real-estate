@@ -62,7 +62,7 @@ async function expectLogs(page: Page, expected: Log[]) {
   await expect(logs(page).first().getByRole('button', { name: '수정', exact: true })).toBeVisible()
 }
 
-test('007/SC-001 007/SC-003 007/SC-005 007/SC-007 007/SC-010 007/FR-016 007/FR-025 두 사람이 임장 기록을 남기고 체크리스트 편집, 매물 삭제 거절, 가구 나가기를 거쳐도 기록이 남음(360px)', async ({
+test('007/SC-001 007/SC-003 007/SC-005 007/SC-007 007/SC-010 007/FR-016 007/FR-025 009/US2-9 009/FR-020 두 사람이 임장 기록을 남기고 체크리스트 편집, 매물 삭제 거절, 가구 나가기를 거쳐도 기록이 남음(360px)', async ({
   browser,
 }) => {
   test.setTimeout(180_000)
@@ -201,7 +201,7 @@ test('007/SC-001 007/SC-003 007/SC-005 007/SC-007 007/SC-010 007/FR-016 007/FR-0
   await test.step('owner: 관심 단지에서 빼면 남은 기록 안내, 다시 추가하면 기록이 그대로', async () => {
     await button(owner, '<').click()
     await button(owner, '관심 단지에서 빼기').click()
-    await expect(owner.getByRole('status')).toHaveText('매물과 임장 기록은 남고, 다시 추가하면 보입니다.')
+    await expect(owner.getByRole('status')).toHaveText('매물과 임장 기록은 남고, 다시 추가하면 보입니다. 이 단지의 거래 알림은 멈춥니다.')
     const remaining = owner.getByText(
       '등록한 매물 1건과 임장 기록 2개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.',
       { exact: true },

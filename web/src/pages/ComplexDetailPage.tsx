@@ -16,7 +16,7 @@ import { TradeTrend } from './TradeTrend'
 type Handlers = { snapshot: () => () => boolean; onNoHousehold: () => void; onUnauthenticated: () => void }
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
-const REMOVED = '매물과 임장 기록은 남고, 다시 추가하면 보입니다.'
+const REMOVED = '매물과 임장 기록은 남고, 다시 추가하면 보입니다. 이 단지의 거래 알림은 멈춥니다.'
 const TOAST_MS = 4000
 const PAGE_SIZE = 20
 

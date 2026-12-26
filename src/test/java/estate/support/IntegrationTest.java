@@ -28,6 +28,8 @@ import org.springframework.test.context.TestPropertySource;
         "estate.web.allowed-origins=https://localhost",
         // 테스트에서는 예약이 돌지 않는다. 수집 테스트는 실행 메서드를 직접 부른다
         "estate.collector.cron=-",
+        // 알림 발송은 끄는 값이 없어 간격을 길게 둔다. 알림 테스트도 실행 메서드를 직접 부른다
+        "estate.notification.interval=1000d",
         // 사진 저장소 설정이 비면 앱이 시작하지 않으므로 가짜 값을 둔다
         "estate.photos.endpoint=http://127.0.0.1:1",
         "estate.photos.region=garage",

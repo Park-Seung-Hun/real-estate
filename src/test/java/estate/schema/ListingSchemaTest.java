@@ -1,6 +1,7 @@
 package estate.schema;
 
 import static estate.support.Constraints.assertConstraint;
+import static estate.support.Constraints.assertNotNullViolation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -325,15 +326,6 @@ class ListingSchemaTest {
 
         assertThat(delete("visit_photo", photo)).isEqualTo(1);
         assertThat(delete("visit_log", visitLog)).isEqualTo(1);
-    }
-
-    /** not null 위반은 서버 오류에 제약 이름이 없어 열 이름으로 확인한다. */
-    private static void assertNotNullViolation(Throwable e, String column) {
-        assertThat(e).isInstanceOf(DataIntegrityViolationException.class)
-                .rootCause().isInstanceOfSatisfying(PSQLException.class, cause -> {
-                    assertThat(cause.getSQLState()).isEqualTo("23502");
-                    assertThat(cause.getServerErrorMessage().getColumn()).isEqualTo(column);
-                });
     }
 
     private long insertHousehold() {

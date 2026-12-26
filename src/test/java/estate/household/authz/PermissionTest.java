@@ -30,11 +30,13 @@ class PermissionTest {
         TABLE.put("listing:write", new boolean[] {true, true});
         TABLE.put("visit_log:write", new boolean[] {true, true});
         TABLE.put("checklist_item:write", new boolean[] {true, true});
+        TABLE.put("notification_setting:read", new boolean[] {true, true});
+        TABLE.put("notification_setting:write", new boolean[] {true, true});
         TABLE.put("none", new boolean[] {true, true});
     }
 
     @Test
-    @DisplayName("007/FR-022: 0011 권한 키 표의 상수는 열넷이고 키마다 owner와 member 허용이 표와 같다")
+    @DisplayName("009/FR-019 007/FR-022: 0011 권한 키 표의 상수는 열여섯이고 키마다 owner와 member 허용이 표와 같다")
     void allowsMatchTheDecisionRecordTable() {
         assertThat(Permission.values()).hasSize(TABLE.size());
         assertThat(Arrays.stream(Permission.values()).map(Permission::key)).containsExactlyInAnyOrderElementsOf(TABLE.keySet());

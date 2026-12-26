@@ -226,6 +226,8 @@ class MeAccessSecurityTest {
     void sessionWithoutUserRowIs401(String method) throws Exception {
         GoogleAccount account = account("no-row");
         Cookie cookie = login.login(account).requireSessionCookie();
+        jdbc.sql("delete from notification_setting where user_id = (select id from \"user\" where provider = 'google' and provider_subject = :sub)")
+                .param("sub", account.sub()).update();
         assertThat(jdbc.sql("delete from \"user\" where provider = 'google' and provider_subject = :sub")
                 .param("sub", account.sub()).update()).isEqualTo(1);
         assertThat(sessions.exists(SessionRows.idOfCookie(cookie.getValue()))).as("세션 행은 남아 있다").isTrue();

@@ -18,7 +18,7 @@ const EMPTY_LIST = '아직 관심 단지가 없습니다. 단지 추가를 눌�
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const OWNER = '김집주'
 
-test('004/US1~US4, 004/FR-028, 004/SC-009 관심 단지 추가부터 가구 삭제까지 두 사람이 한 바퀴(360px)', async ({ browser }) => {
+test('004/US1~US4, 004/FR-028, 004/SC-009, 009/US2-9 009/FR-020 관심 단지 추가부터 가구 삭제까지 두 사람이 한 바퀴(360px)', async ({ browser }) => {
   test.setTimeout(180_000)
   const ownerContext = await browser.newContext()
   const memberContext = await browser.newContext()
@@ -142,7 +142,7 @@ test('004/US1~US4, 004/FR-028, 004/SC-009 관심 단지 추가부터 가구 삭�
 
   await test.step('owner: 관심 단지 빼기와 다시 추가, 남은 매물은 그대로(US2)', async () => {
     await button(owner, '관심 단지에서 빼기').click()
-    await expect(owner.getByRole('status')).toHaveText('매물과 임장 기록은 남고, 다시 추가하면 보입니다.')
+    await expect(owner.getByRole('status')).toHaveText('매물과 임장 기록은 남고, 다시 추가하면 보입니다. 이 단지의 거래 알림은 멈춥니다.')
     await expect(owner.getByText('등록한 매물 1건이 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')).toBeVisible()
     await expect(item(owner, '102동')).toHaveCount(0)
     await expectMobileLayout(owner)

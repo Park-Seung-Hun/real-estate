@@ -1,5 +1,11 @@
 # Playwright용. compose.yaml의 가짜 구글 서버(호스트 9090)와 web/tests/e2e/fake-geocoder.mjs의 가짜 지오코더(호스트 9091)를 가리킨다
 spring:
+  mail:
+    # compose.yaml의 mailpit. TLS를 사용하지 않는다
+    port: 1025
+    properties:
+      mail.smtp.starttls.enable: false
+      mail.smtp.starttls.required: false
   security:
     oauth2:
       client:
@@ -23,3 +29,9 @@ estate:
     region: ${ESTATE_PHOTO_S3_REGION:garage}
     # 개발용 버킷에 가짜 사진이 섞이지 않게 ESTATE_PHOTO_S3_BUCKET으로는 바꿀 수 없다
     bucket: estate-photos-e2e
+  mail:
+    host: localhost
+    from: alerts@example.com
+    link-origin: http://localhost:8081
+  notification:
+    interval: 5s

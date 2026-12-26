@@ -124,6 +124,11 @@ export const complexBody = {
   remainingListingCount: 0,
   remainingVisitLogCount: 0,
 }
+/** 관심 단지 목록의 응답(단지 하나, 매물과 거래는 없음) */
+export const interestList: Reply = {
+  status: 200,
+  body: { interestComplexes: [{ complexId: ID, name: NAME, listingCount: 0, latestTrade: null }] },
+}
 
 // 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값. visitPhotoIds는 specs/008-visit-photos/contracts/openapi.yaml
 export const checklistBody = {

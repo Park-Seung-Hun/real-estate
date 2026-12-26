@@ -40,6 +40,13 @@ public final class MutableClock extends Clock {
         state.set(new State(t, Duration.ZERO));
     }
 
+    /** 지금을 마이크로초로 자른 시각에 멈추고 그 시각을 준다(데이터베이스에 저장한 값과 비교할 수 있게). */
+    public Instant freezeNow() {
+        Instant now = instant().truncatedTo(ChronoUnit.MICROS);
+        freezeAt(now);
+        return now;
+    }
+
     /** 지금 시각에 멈추고 그 한국 날짜를 준다(테스트 도중 날짜가 넘어가지 않게). */
     public LocalDate freezeToday() {
         Instant now = instant();

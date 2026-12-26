@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { addSeedComplexToInterest, button, expectMobileLayout, field, heading, watchCspViolations } from './support'
+import { addSeedComplexToInterest, button, expectAllButtonsClickable, field, heading, watchCspViolations } from './support'
 
 const NOT_FOUND = '주소의 위치를 찾지 못했습니다. 주소를 확인하세요.'
 const FAILED = '지도를 불러오지 못했습니다. 잠시 후 다시 시도하세요.'
@@ -22,11 +22,6 @@ async function expectMap(page: Page, address: string) {
   await expect.poll(() => mapImage(page).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
   // 그림 칸은 안에서 스크롤해, 넓게 그려진 그림이 문서의 가로 스크롤에 드러나지 않는다.
   expect((await mapImage(page).boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
-}
-
-async function expectAllButtonsClickable(page: Page) {
-  await expectMobileLayout(page)
-  for (const target of await page.locator('button, a.button').all()) await target.click({ trial: true })
 }
 
 // 저장된 주소가 보이는 매물 상세

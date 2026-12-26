@@ -13,12 +13,19 @@ import org.springframework.boot.test.system.CapturedOutput;
 /** 로그 유출 테스트 도우미. {@code OutputCaptureExtension}이 붙잡은 출력을 본다. */
 public final class LogCapture {
 
+    /** 알림 발송 실패 로그의 문구. */
+    public static final String DELIVERY_FAILED = "알림 발송 실패";
+
     private LogCapture() {
     }
 
     /** estate와 HTTP 클라이언트 로거를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
     public static void atDebugLevel(CapturedOutput output, Executable scenario) throws Throwable {
-        List<String> loggers = List.of("estate", "org.springframework.web.client");
+        atDebugLevel(output, List.of("estate", "org.springframework.web.client"), scenario);
+    }
+
+    /** loggers를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
+    public static void atDebugLevel(CapturedOutput output, List<String> loggers, Executable scenario) throws Throwable {
         LoggingSystem logging = LoggingSystem.get(LogCapture.class.getClassLoader());
         loggers.forEach(logger -> logging.setLogLevel(logger, LogLevel.DEBUG));
         try {
@@ -38,5 +45,24 @@ public final class LogCapture {
         String log = output.getAll().substring(logStart);
         assertThat(log).as("로그 출력을 붙잡고 있다").contains("log-capture-marker");
         return log;
+    }
+
+    /** 알림 발송 실패의 로그는 WARN 한 줄이고 그 문장 뒤에 발송 기록 번호와 예외 클래스 이름이 있다. */
+    public static void expectDeliveryFailure(String log, long deliveryId) {
+        expectDeliveryFailure(log, deliveryId, "\\w+Exception");
+    }
+
+    /** {@link #expectDeliveryFailure(String, long)}에서 예외 클래스 이름까지 정한다. exceptionName은 정규식이다. */
+    public static void expectDeliveryFailure(String log, long deliveryId, String exceptionName) {
+        assertThat(log.lines().filter(line -> line.contains(DELIVERY_FAILED))).singleElement().asString()
+                .contains("WARN")
+                .containsPattern(DELIVERY_FAILED + ".*(?<!\\d)" + deliveryId + "(?!\\d)")
+                .containsPattern(DELIVERY_FAILED + ".*\\b" + exceptionName + "\\b");
+    }
+
+    /** 알림 실행 끝의 로그는 INFO 한 줄이고 그 문장은 summary다. */
+    public static void expectRunSummary(String log, String summary) {
+        assertThat(log.lines().filter(line -> line.contains("알림 발송:"))).singleElement().asString()
+                .contains("INFO").endsWith(summary);
     }
 }

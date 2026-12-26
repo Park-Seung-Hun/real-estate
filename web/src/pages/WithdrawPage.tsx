@@ -28,7 +28,7 @@ export function WithdrawPage({ onGone }: { onGone: () => void }) {
 
   return (
     <>
-      <p>탈퇴하면 계정, 로그인 이메일, 표시 이름과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.</p>
+      <p>탈퇴하면 계정, 로그인 이메일, 표시 이름, 알림 설정, 알림 발송 기록과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.</p>
       {notice === 'retry' && <p>잠시 후 다시 시도해 주세요.</p>}
       {notice === 'hasHousehold' && <p>가구를 나가거나 삭제한 뒤 탈퇴할 수 있습니다.</p>}
       {notice === 'reauth' && (

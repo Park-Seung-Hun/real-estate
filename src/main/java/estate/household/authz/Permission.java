@@ -17,6 +17,8 @@ public enum Permission {
     LISTING_WRITE("listing:write", true, true),
     VISIT_LOG_WRITE("visit_log:write", true, true),
     CHECKLIST_ITEM_WRITE("checklist_item:write", true, true),
+    NOTIFICATION_SETTING_READ("notification_setting:read", true, true),
+    NOTIFICATION_SETTING_WRITE("notification_setting:write", true, true),
     /** 계약의 {@code x-permission: none}. 3단계는 통과한다. */
     NONE("none", true, true);
 

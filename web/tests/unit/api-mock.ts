@@ -83,6 +83,11 @@ export const emptyTrend: Reply = { status: 200, body: { from: '2021-12-25', to: 
 // 계약(specs/007-visit-log/contracts/openapi.yaml)의 임장 기록 목록. 빈 목록이다.
 export const noVisitLogs: Reply = { status: 200, body: { visitLogs: [] } }
 
+// 계약(specs/009-trade-alerts/contracts/openapi.yaml)의 NotificationSettings. 저장(PUT)의 응답은 noContent다.
+// 부르는 화면이 하나뿐이라 mockApi의 기본 응답에 넣지 않는다. 다른 화면이 잘못 부르면 unmatched에 남는다.
+export const SETTINGS_PATH = '/api/v1/me/notification-settings'
+export const settingsReply = (tradeAlertOn = true, emailVerified = true): Reply => ({ status: 200, body: { tradeAlertOn, emailVerified } })
+
 export const originRejected: Reply = {
   status: 403,
   body: {

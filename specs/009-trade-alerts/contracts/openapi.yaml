@@ -1,0 +1,179 @@
+openapi: 3.1.0
+info:
+  title: 009 거래 알림
+  version: 0.1.0
+  description: >
+    로그인한 사람이 자기 알림 설정을 보고 저장하는 계약입니다. 형식과 권한 표기는 docs/architecture/api-conventions.md를 따릅니다.
+    경로와 본문에 사용자 번호가 없고 대상은 늘 세션의 사용자입니다.
+    요청은 401, 403 ORIGIN_REJECTED(PUT만), 멤버십(403 NO_HOUSEHOLD), 권한 키(403 PERMISSION_DENIED), 입력 검증(400) 순서로 확인하고
+    처음 걸린 것으로 응답합니다. 재인증은 요구하지 않습니다.
+    거래 알림 메일은 API 응답이 아니라 서비스가 보내는 메일이라 이 계약에 없습니다(research R7).
+    DELETE /api/v1/me(탈퇴, 001과 002 계약)는 응답이 바뀌지 않고, 그 사람의 알림 설정과 발송 기록을 함께 삭제합니다.
+    방문 알림 필드는 010이 추가합니다.
+    각 경로에 적지 않은 오류(없는 경로 404, 405, 415, 500)는 001과 같이 Problem 형식이지만 code가 없습니다.
+paths:
+  /api/v1/me/notification-settings:
+    get:
+      summary: 내 알림 설정
+      description: >
+        화면 API가 알림 설정과 로그인 이메일의 검증 여부를 합칩니다. 로그인 이메일 자체와 켠 시각은 담지 않습니다.
+        설정 행이 없으면 만들지 않고 기본값(켜짐)을 반환합니다. 조회는 상태를 바꾸지 않습니다.
+      security:
+        - sessionCookie: []
+      x-permission: notification_setting:read
+      x-household-scope: false
+      x-owner-only: true
+      x-reauth: false
+      responses:
+        "200":
+          description: 지금 설정입니다.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+              example:
+                tradeAlertOn: true
+                emailVerified: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NoHousehold"
+    put:
+      summary: 내 알림 설정 저장
+      description: >
+        거래 알림을 켜거나 끕니다. 꺼진 상태에서 켤 때만 켠 시각이 지금으로 바뀌고, 켜진 채로 저장하면 그대로입니다.
+        같은 사람의 저장이 겹치면 나중에 처리한 것이 남습니다. 설정 행이 없으면 켜진 기본값으로 만든 뒤 저장합니다.
+      security:
+        - sessionCookie: []
+      x-permission: notification_setting:write
+      x-household-scope: false
+      x-owner-only: true
+      x-reauth: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNotificationSettings"
+      responses:
+        "204":
+          description: 저장했습니다.
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-Http-session
+  schemas:
+    NotificationSettings:
+      type: object
+      required: [tradeAlertOn, emailVerified]
+      properties:
+        tradeAlertOn:
+          type: boolean
+          description: 거래 알림이 켜져 있으면 true입니다.
+        emailVerified:
+          type: boolean
+          description: 로그인 이메일을 구글이 검증했으면 true입니다. false면 켜져 있어도 알림을 보내지 않습니다.
+    UpdateNotificationSettings:
+      type: object
+      additionalProperties: false
+      required: [tradeAlertOn]
+      properties:
+        tradeAlertOn:
+          type: boolean
+          description: JSON의 true나 false만 받습니다. 글자 "true", 숫자, null은 400입니다.
+    Problem:
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                type: string
+              detail:
+                type: string
+  responses:
+    Unauthenticated:
+      description: 로그인 상태가 없거나 만료되었습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/unauthenticated
+            title: 로그인이 필요합니다
+            status: 401
+            detail: 다시 로그인해 주세요.
+            code: UNAUTHENTICATED
+    NoHousehold:
+      description: 멤버십이 없습니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/no-household
+            title: 가구가 없습니다
+            status: 403
+            detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+            code: NO_HOUSEHOLD
+    Forbidden:
+      description: Origin이 다르거나(ORIGIN_REJECTED) 멤버십이 없습니다(NO_HOUSEHOLD).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            originRejected:
+              value:
+                type: https://example.com/problems/origin-rejected
+                title: 허용하지 않은 요청입니다
+                status: 403
+                detail: 서비스 화면에서 다시 시도해 주세요.
+                code: ORIGIN_REJECTED
+            noHousehold:
+              value:
+                type: https://example.com/problems/no-household
+                title: 가구가 없습니다
+                status: 403
+                detail: 가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.
+                code: NO_HOUSEHOLD
+    ValidationFailed:
+      description: >
+        입력 검증에 실패했습니다. 본문을 읽을 수 없으면 pointer는 "#"이고 detail은 "요청 본문을 읽을 수 없습니다.",
+        알 수 없는 필드가 있으면 pointer는 "#"이고 detail은 "알 수 없는 필드가 있습니다."입니다. 아래 예시는 tradeAlertOn이 없거나 참거짓이 아닌 경우 하나의 값입니다.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://example.com/problems/validation-failed
+            title: 입력값이 올바르지 않습니다
+            status: 400
+            detail: 입력값 하나를 확인해 주세요.
+            code: VALIDATION_FAILED
+            errors:
+              - pointer: "#/tradeAlertOn"
+                detail: 거래 알림을 켤지 끌지 골라 주세요.
