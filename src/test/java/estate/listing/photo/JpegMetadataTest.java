@@ -338,11 +338,11 @@ class JpegMetadataTest {
     // ---- 확인
 
     private static void assertMetadataRemoved(byte[] dirty, byte[] original) {
-        assertThat(text(dirty)).contains(MARKER);
+        assertThat(Jpegs.text(dirty)).contains(MARKER);
 
         byte[] result = stripped(dirty);
 
-        assertThat(text(result)).doesNotContain(MARKER);
+        assertThat(Jpegs.text(result)).doesNotContain(MARKER);
         assertThat(parts(result)).extracting(Part::marker).noneMatch(marker -> marker >= 0xE0);
         assertThat(pixels(result)).isEqualTo(pixels(original));
     }
@@ -451,9 +451,5 @@ class JpegMetadataTest {
 
     private static byte[] ascii(String text) {
         return text.getBytes(StandardCharsets.US_ASCII);
-    }
-
-    private static String text(byte[] bytes) {
-        return new String(bytes, StandardCharsets.ISO_8859_1);
     }
 }

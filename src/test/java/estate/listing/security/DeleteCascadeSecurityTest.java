@@ -453,7 +453,7 @@ class DeleteCascadeSecurityTest {
     }
 
     private long createLog(Person author, long listingId, LocalDate visitedOn) throws Exception {
-        return VisitLogs.create(mvc, author.cookie(), listingId, VisitLogs.body(visitedOn, List.of(), null, null));
+        return VisitLogs.create(mvc, author.cookie(), listingId, visitedOn);
     }
 
     /** 가구 A의 매물에 author의 기록과 다른 사람의 기록을 하나씩 둔다. other가 null이면 작성자가 비워진 기록이다. */

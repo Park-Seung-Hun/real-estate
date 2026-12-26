@@ -129,11 +129,6 @@ public class FakePhotoStore implements PhotoStore {
         return stored(key).content().clone();
     }
 
-    /** 없는 키면 예외. */
-    public synchronized Instant uploadedAt(String key) {
-        return stored(key).uploadedAt();
-    }
-
     private Stored stored(String key) {
         return Optional.ofNullable(files.get(key)).orElseThrow(() -> new AssertionError("저장된 파일이 없음: " + key));
     }

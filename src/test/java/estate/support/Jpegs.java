@@ -80,6 +80,11 @@ public final class Jpegs {
         }
     }
 
+    /** 바이트 하나를 글자 하나로. 바이트열이 들어 있는지를 글자로 찾는다. */
+    public static String text(byte[] bytes) {
+        return new String(bytes, StandardCharsets.ISO_8859_1);
+    }
+
     private static BufferedImage image(int width, int height, int type) {
         BufferedImage image = new BufferedImage(width, height, type);
         for (int y = 0; y < height; y++) {

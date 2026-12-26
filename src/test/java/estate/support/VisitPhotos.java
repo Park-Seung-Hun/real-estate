@@ -113,9 +113,9 @@ public class VisitPhotos {
     /** 사진 행의 번호와 저장소의 파일 키가 넘긴 사진들과 정확히 같음을 확인하고 행 전체를 번호 오름차순으로 준다. */
     public List<Map<String, Object>> expectExactly(List<Photo> photos) {
         List<Map<String, Object>> rows = allRows();
-        assertThat(rows).as("삭제 전의 사진 행").extracting(row -> row.get("id"))
+        assertThat(rows).as("지금 있는 사진 행").extracting(row -> row.get("id"))
                 .containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::id).toList());
-        assertThat(store.keys()).as("삭제 전의 파일").containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::key).toList());
+        assertThat(store.keys()).as("지금 있는 파일").containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::key).toList());
         return rows;
     }
 
@@ -251,6 +251,11 @@ public class VisitPhotos {
         return result.getResponse().getContentAsByteArray();
     }
 
+    /** 이 사람이 보기로 받은 그림의 픽셀이 원래 그림과 같다. */
+    public static void expectPicture(MockMvc mvc, Cookie cookie, long visitPhotoId, byte[] original) throws Exception {
+        assertThat(Jpegs.pixels(view(mvc, cookie, visitPhotoId))).isEqualTo(Jpegs.pixels(original));
+    }
+
     /** Origin을 붙인 사진 삭제(DELETE) 요청. 쿠키는 부르는 쪽이 붙인다. */
     public static MockHttpServletRequestBuilder deleteRequest(String visitPhotoId) {
         return Https.https(MockMvcRequestBuilders.delete(photoPath(visitPhotoId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN);
@@ -259,5 +264,10 @@ public class VisitPhotos {
     /** {@link #deleteRequest}를 이 사람의 쿠키로 보낸다. 상태 코드는 확인하지 않는다. */
     public static MvcResult delete(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
         return mvc.perform(deleteRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
+    }
+
+    /** 이 사람이 보낸 사진 삭제(DELETE)가 204임을 확인한다. */
+    public static void expectDeleted(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
+        assertThat(delete(mvc, cookie, visitPhotoId).getResponse().getStatus()).as("사진 삭제").isEqualTo(204);
     }
 }

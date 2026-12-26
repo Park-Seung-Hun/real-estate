@@ -61,6 +61,7 @@ import estate.support.SessionRows;
 import estate.support.VisitLogs;
 import estate.support.VisitPhotos;
 import estate.support.VisitPhotos.Photo;
+import estate.support.VisitPhotos.StoreTrouble;
 
 /**
  * 008 B1: 다른 가구의 사진과 기록은 없는 것과 같은 404다(FR-012).
@@ -152,7 +153,7 @@ class VisitPhotoSecurityTest {
     void otherHouseholdIsTheSameNotFound() throws Exception {
         long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
         long uploaded = VisitPhotos.create(mvc, owner.cookie(), log, PHOTO);
-        expectViewed(owner, uploaded, PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), uploaded, PHOTO);
         List<Photo> kept = photos.rows(log);
         List<Map<String, Object>> before = photos.expectExactly(kept);
 
@@ -229,7 +230,7 @@ class VisitPhotoSecurityTest {
         assertThat(kept).hasSize(2);
         List<Map<String, Object>> before = photos.expectExactly(kept);
         for (Photo photo : kept) {
-            expectViewed(owner, photo.id(), PHOTO);
+            VisitPhotos.expectPicture(mvc, owner.cookie(), photo.id(), PHOTO);
         }
 
         for (String type : MULTIPART_TYPES) {
@@ -258,8 +259,8 @@ class VisitPhotoSecurityTest {
         photos.expectOnly(before, kept);
 
         for (Photo photo : kept) {
-            expectViewed(owner, photo.id(), PHOTO);
-            expectViewed(member, photo.id(), PHOTO);
+            VisitPhotos.expectPicture(mvc, owner.cookie(), photo.id(), PHOTO);
+            VisitPhotos.expectPicture(mvc, member.cookie(), photo.id(), PHOTO);
         }
         // 짝: 작성자가 보낸 같은 본문은 저장된다
         VisitPhotos.create(mvc, owner.cookie(), ownerLog, PHOTO);
@@ -303,7 +304,7 @@ class VisitPhotoSecurityTest {
 
         expectExactProblem(mvc.perform(withoutLogin).andReturn(), 401, ResponseOrderSecurityTest.UNAUTHENTICATED);
         expectExactProblem(view(world.loner(), photo), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
-        expectViewed(member, photo, PHOTO);
+        VisitPhotos.expectPicture(mvc, member.cookie(), photo, PHOTO);
     }
 
     @Test
@@ -331,7 +332,7 @@ class VisitPhotoSecurityTest {
     @DisplayName("008/FR-004 008/FR-014 008/SC-002: 업로드한 사진은 가구 번호와 UUID의 키에 저장되고, 저장된 바이트에는 업로드한 사진도 메타데이터를 삭제한 사진도 없으며, 그 키로 복호화한 내용과 다운로드한 사진에 메타데이터가 없고 그림은 같다")
     void storedFileIsEncryptedWithoutMetadata() throws Exception {
         long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
-        assertThat(text(PHOTO)).as("전제: 업로드하는 사진에는 메타데이터가 있다").contains(Jpegs.MARKER);
+        assertThat(Jpegs.text(PHOTO)).as("전제: 업로드하는 사진에는 메타데이터가 있다").contains(Jpegs.MARKER);
 
         long uploaded = VisitPhotos.create(mvc, owner.cookie(), log, PHOTO);
 
@@ -340,9 +341,9 @@ class VisitPhotoSecurityTest {
         assertThat(photo.id()).isEqualTo(uploaded);
         assertThat(photo.key()).matches(world.householdA() + "/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
         byte[] stored = store.bytes(photo.key());
-        assertThat(text(stored)).doesNotContain(text(PHOTO), text(JpegMetadata.strip(PHOTO).orElseThrow()), Jpegs.MARKER);
+        assertThat(Jpegs.text(stored)).doesNotContain(Jpegs.text(PHOTO), Jpegs.text(JpegMetadata.strip(PHOTO).orElseThrow()), Jpegs.MARKER);
         for (byte[] opened : List.of(cipher.decryptBytes(stored, photo.key()), VisitPhotos.view(mvc, member.cookie(), uploaded))) {
-            assertThat(text(opened)).doesNotContain(Jpegs.MARKER);
+            assertThat(Jpegs.text(opened)).doesNotContain(Jpegs.MARKER);
             assertThat(Jpegs.pixels(opened)).isEqualTo(Jpegs.pixels(PHOTO));
         }
     }
@@ -353,12 +354,12 @@ class VisitPhotoSecurityTest {
         long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
         Photo target = photos.insert(log, PHOTO);
         Photo source = photos.insert(log, OTHER_PHOTO);
-        expectViewed(owner, target.id(), PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), target.id(), PHOTO);
 
         store.put(target.key(), store.bytes(source.key()), clock.instant());
 
         expectExactProblem(viewOnServer(owner, target.id()), 500, SERVER_ERROR);
-        expectViewed(owner, source.id(), OTHER_PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), source.id(), OTHER_PHOTO);
     }
 
     @Test
@@ -368,8 +369,8 @@ class VisitPhotoSecurityTest {
         long otherListing = ListingWrite.register(mvc, other.cookie(), complex, "예시동 234-5");
         Photo photoA = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
         Photo photoB = photos.insert(VisitLogs.create(mvc, other.cookie(), otherListing, today), OTHER_PHOTO);
-        expectViewed(owner, photoA.id(), PHOTO);
-        expectViewed(other, photoB.id(), OTHER_PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photoA.id(), PHOTO);
+        VisitPhotos.expectPicture(mvc, other.cookie(), photoB.id(), OTHER_PHOTO);
 
         // storage_key가 유니크라 임시 값을 거친다
         moveKey(photoA.id(), "swapping");
@@ -437,7 +438,7 @@ class VisitPhotoSecurityTest {
         expectExactProblem(viewOnServer(owner, kept.getFirst().id()), 500, SERVER_ERROR);
         photos.expectOnly(before, kept);
 
-        expectViewed(owner, kept.getFirst().id(), PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), kept.getFirst().id(), PHOTO);
         VisitPhotos.create(mvc, owner.cookie(), log, PHOTO);
     }
 
@@ -459,7 +460,7 @@ class VisitPhotoSecurityTest {
         expectExactProblem(rejected, 500, SERVER_ERROR);
         photos.expectOnly(before, kept);
         assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
-        expectViewed(owner, uploaded, PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), uploaded, PHOTO);
         expectExactProblem(upload(owner, log, NOT_A_PHOTO), 400, INVALID_PHOTO);
         expectExactProblem(upload(owner, othersLog, PHOTO), 403, VisitLogSecurityTest.PERMISSION_DENIED);
 
@@ -510,7 +511,7 @@ class VisitPhotoSecurityTest {
 
         assertThat(bodies).as("모든 404 본문이 글자까지 같다").hasSize(5).containsOnly(bodies.getFirst());
         photos.expectOnly(before, kept);
-        expectDeleted(owner, kept.getFirst());
+        VisitPhotos.expectDeleted(mvc, owner.cookie(), kept.getFirst().id());
         photos.expectOnly(before, List.of());
     }
 
@@ -531,8 +532,8 @@ class VisitPhotoSecurityTest {
         }
         photos.expectOnly(before, kept);
 
-        expectDeleted(owner, ownerPhoto);
-        expectDeleted(member, memberPhoto);
+        VisitPhotos.expectDeleted(mvc, owner.cookie(), ownerPhoto.id());
+        VisitPhotos.expectDeleted(mvc, member.cookie(), memberPhoto.id());
         photos.expectOnly(before, List.of(left));
     }
 
@@ -571,9 +572,9 @@ class VisitPhotoSecurityTest {
     @DisplayName("008/FR-008: 200으로 보이던 내 사진을 삭제하면 그 사진의 보기가 404 NOT_FOUND다")
     void deletedPhotoIsNotFound() throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
-        expectViewed(owner, photo.id(), PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo.id(), PHOTO);
 
-        expectDeleted(owner, photo);
+        VisitPhotos.expectDeleted(mvc, owner.cookie(), photo.id());
 
         expectExactProblem(view(owner, photo.id()), 404, ResponseOrderSecurityTest.NOT_FOUND);
     }
@@ -582,51 +583,41 @@ class VisitPhotoSecurityTest {
     @DisplayName("008/FR-024 008/US1-19: 표식이 다른 fingerprint면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일과 표식은 그대로이고 저장소에 삭제를 요청하지 않는다. 짝이 다르다는 WARN이 한 줄이고 파일 1개를 삭제하지 못했다는 경고가 있으며 두 fingerprint와 오브젝트 키가 로그에 없다")
     void mismatchedBucketKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
-        store.putMarker(OTHER_FINGERPRINT);
         int logStart = output.getAll().length();
 
-        expectDeletedWithoutFile(photo);
+        photos.expectFilesKept(mvc, StoreTrouble.OTHER_MARKER, VisitPhotos.deleteRequest(String.valueOf(photo.id())).cookie(owner.cookie()),
+                List.of(photo), output);
 
-        assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
         String logged = logSince(logStart, output);
         assertThat(logged.lines().filter(line -> line.contains(MISMATCH_WARNING))).hasSize(1).allMatch(line -> line.contains("WARN"));
-        expectKeptWarning(logged, List.of(photo));
         assertThat(logged).doesNotContain(photos.fingerprint(), OTHER_FINGERPRINT);
     }
 
     @Test
     @DisplayName("008/FR-024: 표식이 없으면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않으며 표식이 만들어지지 않는다")
-    void unpairedBucketKeepsFileOfDeletedPhoto() throws Exception {
+    void unpairedBucketKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
-        store.removeMarker();
 
-        expectDeletedWithoutFile(photo);
-
-        assertThat(store.marker()).as("표식을 만들지 않는다").isEmpty();
+        photos.expectFilesKept(mvc, StoreTrouble.NO_MARKER, VisitPhotos.deleteRequest(String.valueOf(photo.id())).cookie(owner.cookie()),
+                List.of(photo), output);
     }
 
     @Test
     @DisplayName("008/FR-019 008/FR-024: 표식 읽기만 실패하면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않는다. 파일 1개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 로그에 없다")
     void unreadableMarkerKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
-        store.failMarkerReads();
-        int logStart = output.getAll().length();
 
-        expectDeletedWithoutFile(photo);
-
-        expectKeptWarning(logSince(logStart, output), List.of(photo));
+        photos.expectFilesKept(mvc, StoreTrouble.MARKER_READ_FAILS, VisitPhotos.deleteRequest(String.valueOf(photo.id())).cookie(owner.cookie()),
+                List.of(photo), output);
     }
 
     @Test
     @DisplayName("008/FR-019 008/SC-007 008/US3-5: 저장소의 모든 호출이 실패하면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않는다. 파일 1개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 로그에 없다")
     void stoppedStoreKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
-        store.failAlways();
-        int logStart = output.getAll().length();
 
-        expectDeletedWithoutFile(photo);
-
-        expectKeptWarning(logSince(logStart, output), List.of(photo));
+        photos.expectFilesKept(mvc, StoreTrouble.EVERY_CALL_FAILS, VisitPhotos.deleteRequest(String.valueOf(photo.id())).cookie(owner.cookie()),
+                List.of(photo), output);
     }
 
     @Test
@@ -638,10 +629,10 @@ class VisitPhotoSecurityTest {
         int logStart = output.getAll().length();
 
         atDebugLevel(output, () -> {
-            expectDeleted(owner, deleted);
+            VisitPhotos.expectDeleted(mvc, owner.cookie(), deleted.id());
             assertThat(store.keys()).as("성공한 삭제").containsExactly(fileKept.key());
             store.failNext();
-            expectDeleted(owner, fileKept);
+            VisitPhotos.expectDeleted(mvc, owner.cookie(), fileKept.id());
         });
 
         assertThat(store.deleteCalls()).as("전제: 두 번 모두 파일 삭제를 요청했다").containsExactly(List.of(deleted.key()), List.of(fileKept.key()));
@@ -649,19 +640,6 @@ class VisitPhotoSecurityTest {
         String logged = logSince(logStart, output);
         expectKeptWarning(logged, List.of(fileKept));
         assertThat(logged).doesNotContain(deleted.uuid());
-    }
-
-    /** 작성자 owner의 삭제가 204이고 사진 행이 없으며, 파일은 그대로이고 저장소가 삭제 요청을 받지 않았다. */
-    private void expectDeletedWithoutFile(Photo photo) throws Exception {
-        photos.expectExactly(List.of(photo));
-        expectDeleted(owner, photo);
-        assertThat(jdbc.sql("select count(*) from visit_photo").query(Long.class).single()).as("사진 행").isZero();
-        assertThat(store.keys()).as("파일이 그대로").containsExactly(photo.key());
-        assertThat(store.deleteCalls()).as("저장소가 받은 삭제").isEmpty();
-    }
-
-    private void expectDeleted(Person author, Photo photo) throws Exception {
-        assertThat(delete(author, photo).getResponse().getStatus()).as("사진 삭제").isEqualTo(204);
     }
 
     private MvcResult delete(Person person, Photo photo) throws Exception {
@@ -675,12 +653,12 @@ class VisitPhotoSecurityTest {
     /** member가 사진이 있는 기록을 남기고 가구를 떠나면 403 NO_HOUSEHOLD, 다른 가구에 들어간 뒤에는 404이고 남은 owner는 그대로 본다. */
     private void expectNotViewableAfter(MockHttpServletRequestBuilder departure) throws Exception {
         long photo = photos.insert(VisitLogs.create(mvc, member.cookie(), listing, today), PHOTO).id();
-        expectViewed(member, photo, PHOTO);
+        VisitPhotos.expectPicture(mvc, member.cookie(), photo, PHOTO);
 
         mvc.perform(departure).andExpect(status().isNoContent());
 
         expectExactProblem(view(member, photo), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
-        expectViewed(owner, photo, PHOTO);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, PHOTO);
         households.accept(member, households.invite(world.ownerB(), 3));
         expectExactProblem(view(member, photo), 404, ResponseOrderSecurityTest.NOT_FOUND);
     }
@@ -754,10 +732,6 @@ class VisitPhotoSecurityTest {
         return ids;
     }
 
-    private void expectViewed(Person person, long photoId, byte[] original) throws Exception {
-        assertThat(Jpegs.pixels(VisitPhotos.view(mvc, person.cookie(), photoId))).isEqualTo(Jpegs.pixels(original));
-    }
-
     private static void expectHeader(MvcResult result, String name, String value) {
         assertThat(result.getResponse().getHeaders(name)).as(name).containsExactly(value);
     }
@@ -794,7 +768,7 @@ class VisitPhotoSecurityTest {
     private static byte[] multipart(byte[] file) {
         String head = "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n"
                 + "Content-Type: image/jpeg\r\n\r\n";
-        return (head + text(file) + "\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        return (head + Jpegs.text(file) + "\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.ISO_8859_1);
     }
 
     private HttpResponse<String> viewOnServer(Person person, long photoId) throws Exception {
@@ -812,15 +786,10 @@ class VisitPhotoSecurityTest {
         for (String name : result.getResponse().getHeaderNames()) {
             whole.append(name).append(": ").append(result.getResponse().getHeaders(name)).append('\n');
         }
-        return whole.append(text(result.getResponse().getContentAsByteArray())).toString();
+        return whole.append(Jpegs.text(result.getResponse().getContentAsByteArray())).toString();
     }
 
     private static String wholeOf(HttpResponse<String> response) {
         return response.headers().map() + "\n" + response.body();
-    }
-
-    /** 바이트 하나를 글자 하나로. 바이트열이 들어 있는지를 글자로 찾는다. */
-    private static String text(byte[] bytes) {
-        return new String(bytes, StandardCharsets.ISO_8859_1);
     }
 }

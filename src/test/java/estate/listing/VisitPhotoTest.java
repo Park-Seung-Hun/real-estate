@@ -21,7 +21,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 
 import estate.common.crypto.ColumnCipher;
@@ -115,19 +114,9 @@ class VisitPhotoTest {
             assertThat(photoIds(logIn(viewer, log))).containsExactly(ownerPhoto);
             assertThat(photoIds(logIn(viewer, memberLog))).containsExactly(memberPhoto);
             assertThat(photoIds(logIn(viewer, withoutPhoto))).isEmpty();
-            expectPicture(viewer, ownerPhoto, ownerJpeg);
-            expectPicture(viewer, memberPhoto, memberJpeg);
+            VisitPhotos.expectPicture(mvc, viewer.cookie(), ownerPhoto, ownerJpeg);
+            VisitPhotos.expectPicture(mvc, viewer.cookie(), memberPhoto, memberJpeg);
         }
-    }
-
-    @Test
-    @DisplayName("008/FR-007 008/US1-4: 사진이 이미 두 장인 기록에 한 장을 더 업로드하면 먼저 있던 두 장 뒤에 붙는다")
-    void newPhotoFollowsTheSavedOnes() throws Exception {
-        List<Long> expected = new ArrayList<>(List.of(photos.insert(log).id(), photos.insert(log).id()));
-
-        expected.add(VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.baseline(16, 8)));
-
-        assertThat(photoIds(logIn(owner, log))).isEqualTo(expected);
     }
 
     @Test
@@ -167,7 +156,7 @@ class VisitPhotoTest {
         Complexes.addInterest(mvc, owner, complex);
 
         assertThat(photoIds(logIn(owner, log))).containsExactly(photo);
-        expectPicture(owner, photo, jpeg);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
     }
 
     @Test
@@ -186,12 +175,12 @@ class VisitPhotoTest {
         byte[] jpeg = Jpegs.baseline(16, 8);
         Photo lost = photos.insert(log, jpeg);
         Photo other = photos.insert(log, jpeg);
-        expectPicture(owner, lost.id(), jpeg);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), lost.id(), jpeg);
 
         store.deleteAll(List.of(lost.key()));
 
         expectProblem(view(lost.id()), 404, "NOT_FOUND");
-        expectPicture(owner, other.id(), jpeg);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), other.id(), jpeg);
     }
 
     @Test
@@ -204,7 +193,7 @@ class VisitPhotoTest {
         clock.freezeLater(600);
         expectProblem(mvc.perform(write(delete("/api/v1/household"), owner)).andReturn(), 401, "REAUTH_REQUIRED");
 
-        expectDeleted(saved.get(1));
+        VisitPhotos.expectDeleted(mvc, owner.cookie(), saved.get(1).id());
 
         photos.expectOnly(before, kept);
         JsonNode logAfter = logIn(owner, log);
@@ -214,10 +203,10 @@ class VisitPhotoTest {
     }
 
     @Test
-    @DisplayName("008/FR-007 008/FR-008: 사진 세 장 가운데 둘째를 삭제하고 한 장을 업로드하면 새 사진이 삭제한 자리가 아니라 맨 뒤에 붙는다")
+    @DisplayName("008/FR-007 008/FR-008 008/US1-4: 사진 세 장 가운데 둘째를 삭제하고 한 장을 업로드하면 새 사진이 삭제한 자리가 아니라 맨 뒤에 붙는다")
     void photoUploadedAfterDeletionIsLast() throws Exception {
         List<Photo> saved = List.of(photos.insert(log), photos.insert(log), photos.insert(log));
-        expectDeleted(saved.get(1));
+        VisitPhotos.expectDeleted(mvc, owner.cookie(), saved.get(1).id());
 
         long uploaded = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.baseline(16, 8));
 
@@ -227,13 +216,15 @@ class VisitPhotoTest {
     @Test
     @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 가구를 나가도 owner의 목록에 그 사진 번호가 있고 같은 그림으로 보인다")
     void photoStaysAfterMemberLeaves() throws Exception {
-        expectPhotoStaysAfter(write(delete("/api/v1/household/membership"), member));
-    }
+        long memberLog = VisitLogs.create(mvc, member.cookie(), listing, today);
+        byte[] jpeg = Jpegs.baseline(16, 8);
+        long photo = photos.insert(memberLog, jpeg).id();
 
-    @Test
-    @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 제거되어도 owner의 목록에 그 사진 번호가 있고 같은 그림으로 보인다")
-    void photoStaysAfterMemberRemoval() throws Exception {
-        expectPhotoStaysAfter(write(delete("/api/v1/household/members/" + member.userId()), owner));
+        assertThat(mvc.perform(write(delete("/api/v1/household/membership"), member)).andReturn().getResponse().getStatus())
+                .as("떠나기").isEqualTo(204);
+
+        assertThat(photoIds(logIn(owner, memberLog))).containsExactly(photo);
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
     }
 
     @Test
@@ -252,18 +243,6 @@ class VisitPhotoTest {
                 .as("기록 삭제").isEqualTo(204);
     }
 
-    /** member가 사진이 있는 기록을 남기고 가구를 떠나도(204) owner가 목록과 보기로 그 사진을 본다. */
-    private void expectPhotoStaysAfter(MockHttpServletRequestBuilder departure) throws Exception {
-        long memberLog = VisitLogs.create(mvc, member.cookie(), listing, today);
-        byte[] jpeg = Jpegs.baseline(16, 8);
-        long photo = photos.insert(memberLog, jpeg).id();
-
-        assertThat(mvc.perform(departure).andReturn().getResponse().getStatus()).as("떠나기").isEqualTo(204);
-
-        assertThat(photoIds(logIn(owner, memberLog))).containsExactly(photo);
-        expectPicture(owner, photo, jpeg);
-    }
-
     /** 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */
     private static byte[] jpegOf(int size) {
         byte[] small = Jpegs.baseline(8, 8);
@@ -277,10 +256,6 @@ class VisitPhotoTest {
         return VisitPhotos.upload(mvc, owner.cookie(), log, body);
     }
 
-    private void expectDeleted(Photo photo) throws Exception {
-        assertThat(VisitPhotos.delete(mvc, owner.cookie(), photo.id()).getResponse().getStatus()).as("사진 삭제").isEqualTo(204);
-    }
-
     private MvcResult view(long photoId) throws Exception {
         return mvc.perform(VisitPhotos.viewRequest(String.valueOf(photoId)).cookie(owner.cookie())).andReturn();
     }
@@ -288,10 +263,6 @@ class VisitPhotoTest {
     private static void expectProblem(MvcResult result, int status, String code) throws Exception {
         status().is(status).match(result);
         jsonPath("$.code").value(code).match(result);
-    }
-
-    private void expectPicture(Person viewer, long photoId, byte[] original) throws Exception {
-        assertThat(Jpegs.pixels(VisitPhotos.view(mvc, viewer.cookie(), photoId))).isEqualTo(Jpegs.pixels(original));
     }
 
     /** 이 사람이 받은 목록에서 이 기록의 항목. */

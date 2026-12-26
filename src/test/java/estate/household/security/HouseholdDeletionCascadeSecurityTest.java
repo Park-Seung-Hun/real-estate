@@ -246,8 +246,7 @@ class HouseholdDeletionCascadeSecurityTest {
         long listingA = ListingWrite.register(mvc, world.ownerA().cookie(), kept, "예시동 1-1");
         long removedListingA = ListingWrite.register(mvc, world.memberA().cookie(), removed, "예시동 2-2");
         long listingB = ListingWrite.register(mvc, world.ownerB().cookie(), kept, "예시동 3-3");
-        mvc.perform(https(delete("/api/v1/household/interest-complexes/" + removed)).header(HttpHeaders.ORIGIN, ORIGIN)
-                .cookie(world.ownerA().cookie())).andExpect(status().isNoContent());
+        Complexes.removeInterest(mvc, world.ownerA(), removed);
         assertThat(complexes.addedAt(world.householdA(), removed)).as("관심 단지에서 뺀 단지").isEmpty();
 
         VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
