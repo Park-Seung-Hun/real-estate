@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import estate.common.crypto.ColumnCipher;
+import estate.notification.application.NotificationSettings;
 import estate.user.domain.DisplayName;
 import estate.user.domain.User;
 import estate.user.domain.UserRepository;
@@ -21,15 +22,18 @@ public class LoginService {
     private final UserRepository users;
     private final JdbcClient jdbc;
     private final ColumnCipher cipher;
+    private final NotificationSettings notificationSettings;
 
-    public LoginService(UserRepository users, JdbcClient jdbc, ColumnCipher cipher) {
+    public LoginService(UserRepository users, JdbcClient jdbc, ColumnCipher cipher,
+            NotificationSettings notificationSettings) {
         this.users = users;
         this.jdbc = jdbc;
         this.cipher = cipher;
+        this.notificationSettings = notificationSettings;
     }
 
     /**
-     * 사용자 행을 잠그고 없으면 만들고 있으면 이메일과 검증 여부를 맞춘 뒤 사용자 번호를 돌려준다.
+     * 사용자 행을 잠그고 없으면 만들고 있으면 이메일과 검증 여부를 맞추고, 알림 설정 행이 없으면 만든 뒤 사용자 번호를 돌려준다.
      * 처음 로그인이 동시에 둘이면 유니크 위반이 그대로 나가고, 부르는 쪽이 트랜잭션 전체를 다시 한다(T035).
      */
     // 잠금과 세션 저장이 한 트랜잭션이어야 하므로 부르는 쪽 트랜잭션 안에서만 돈다
@@ -42,9 +46,11 @@ public class LoginService {
             // 유니크 위반이 커밋 때가 아니라 여기서 나게 바로 flush한다
             users.saveAndFlush(new User(id, PROVIDER, subject, cipher.encrypt(email, User.loginEmailAad(id)), verified,
                     DisplayName.fromGoogle(googleName).orElse(null)));
+            notificationSettings.ensure(id);
             return id;
         }
         syncEmail(found.get(), email, verified);
+        notificationSettings.ensure(found.get().getId());
         return found.get().getId();
     }
 

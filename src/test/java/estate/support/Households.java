@@ -11,6 +11,7 @@ import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.servlet.http.Cookie;
@@ -61,7 +62,12 @@ public final class Households {
     /** 새 sub의 가짜 계정으로 로그인한다. 초대 발급은 재인증 대상이라 로그인 직후(5분 안)에 호출한다. */
     public Person newPerson() throws Exception {
         String id = UUID.randomUUID().toString();
-        Cookie cookie = login.login(GoogleAccount.of("household-" + id, "household-" + id + "@example.com")).requireSessionCookie();
+        return newPerson(GoogleAccount.of("household-" + id, "household-" + id + "@example.com"));
+    }
+
+    /** 이 계정으로 로그인한 사람. */
+    public Person newPerson(GoogleAccount account) throws Exception {
+        Cookie cookie = login.login(account).requireSessionCookie();
         return new Person(cookie, Long.parseLong(sessions.rowOf(SessionRows.idOfCookie(cookie.getValue())).principalName()));
     }
 
@@ -126,6 +132,31 @@ public final class Households {
                 .query(Long.class).single();
     }
 
+    /** 알림 설정 행. tradeAlertOnAt이 null이면 거래 알림이 꺼진 것이다. */
+    public record AlertSetting(Instant tradeAlertOnAt) {
+    }
+
+    /** 이 사용자의 알림 설정 행. 행이 없으면 빈 값. */
+    public Optional<AlertSetting> alertSetting(long userId) {
+        return jdbc.sql("select trade_alert_on_at from notification_setting where user_id = :u").param("u", userId)
+                .query((rs, n) -> {
+                    Timestamp at = rs.getTimestamp("trade_alert_on_at");
+                    return new AlertSetting(at == null ? null : at.toInstant());
+                }).optional();
+    }
+
+    /** 이 사람의 거래 알림을 켠 시각을 SQL로 바꾼다. null이면 꺼짐. 바뀐 행이 하나가 아니면 예외. */
+    public void tradeAlertOnAt(Person person, Instant at) {
+        requireOne(jdbc.sql("update notification_setting set trade_alert_on_at = :at where user_id = :u")
+                .param("at", Complexes.timestamp(at)).param("u", person.userId()).update());
+    }
+
+    /** 이 사람이 가구에 들어온 시각을 SQL로 바꾼다. 바뀐 행이 하나가 아니면 예외. */
+    public void joinedAt(Person person, Instant at) {
+        requireOne(jdbc.sql("update household_member set joined_at = :at where user_id = :u")
+                .param("at", Complexes.timestamp(at)).param("u", person.userId()).update());
+    }
+
     /** HTTPS 요청에 이 사람의 세션 쿠키를 붙인다. */
     public static MockHttpServletRequestBuilder secure(MockHttpServletRequestBuilder builder, Person person) {
         return Https.https(builder).cookie(person.cookie());
@@ -134,6 +165,12 @@ public final class Households {
     /** 상태를 바꾸는 요청: {@link #secure}에 Origin을 더한다. */
     public static MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder builder, Person person) {
         return secure(builder, person).header(HttpHeaders.ORIGIN, ORIGIN);
+    }
+
+    private static void requireOne(int updated) {
+        if (updated != 1) {
+            throw new IllegalStateException("바뀐 행이 하나가 아니다: " + updated);
+        }
     }
 
     private static byte[] sha256(String token) {

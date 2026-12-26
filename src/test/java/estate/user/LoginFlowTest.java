@@ -4,9 +4,13 @@ import static estate.support.Https.https;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.servlet.http.Cookie;
@@ -14,10 +18,15 @@ import jakarta.servlet.http.Cookie;
 import estate.common.crypto.ColumnCipher;
 import estate.support.FakeGoogleServer;
 import estate.support.GoogleAccount;
+import estate.support.Households;
+import estate.support.Households.AlertSetting;
+import estate.support.Households.Person;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
+import estate.support.MutableClock;
 import estate.support.SessionRows;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -47,12 +56,16 @@ class LoginFlowTest {
     JdbcClient jdbc;
     @Autowired
     ColumnCipher cipher;
+    @Autowired
+    MutableClock clock;
 
     LoginClient login;
+    Households households;
 
     @BeforeEach
     void setUp() {
         login = new LoginClient(mvc);
+        households = new Households(mvc, jdbc, sessions);
     }
 
     @Test
@@ -203,6 +216,62 @@ class LoginFlowTest {
         login.login(account);
 
         assertThat(userOf(account.sub()).displayName()).isEqualTo(twentyOne.substring(0, 20));
+    }
+
+    @Test
+    @DisplayName("009/FR-015 009/US1-9: 처음 로그인하면 켠 시각이 로그인 시각인 알림 설정 행이 하나 생기고, 다시 로그인해도 켠 시각이 바뀌지 않는다")
+    void 처음_로그인하면_알림_설정이_켜진_상태로_생기고_다시_로그인해도_그대로다() throws Exception {
+        GoogleAccount google = account("alert-first");
+        Instant firstLogin = freezeNow();
+
+        login.login(google);
+
+        long id = userOf(google.sub()).id();
+        assertThat(households.alertSetting(id)).isEqualTo(Optional.of(new AlertSetting(firstLogin)));
+
+        clock.advance(Duration.ofMinutes(2));
+        login.login(google);
+
+        assertThat(households.alertSetting(id)).isEqualTo(Optional.of(new AlertSetting(firstLogin)));
+    }
+
+    @Test
+    @DisplayName("009/FR-015: 거래 알림을 끈 사람이 다시 로그인해도 꺼진 그대로다")
+    void 거래_알림을_끈_사람이_다시_로그인해도_꺼진_그대로다() throws Exception {
+        GoogleAccount google = account("alert-off");
+        freezeNow();
+        Person person = households.newPerson(google);
+        assertThat(households.alertSetting(person.userId())).as("로그인이 만든 설정 행").isPresent();
+        households.tradeAlertOnAt(person, null);
+
+        clock.advance(Duration.ofMinutes(2));
+        login.login(google);
+
+        assertThat(households.alertSetting(person.userId())).isEqualTo(Optional.of(new AlertSetting(null)));
+    }
+
+    @Test
+    @DisplayName("009/FR-015: 사용자 행만 있고 알림 설정 행이 없는 사람이 다시 로그인하면 켠 시각이 그 로그인 시각인 행이 생긴다")
+    void 알림_설정_행이_없는_사람이_다시_로그인하면_켜진_상태로_생긴다() throws Exception {
+        GoogleAccount google = account("alert-missing");
+        Instant firstLogin = freezeNow();
+        login.login(google);
+        long id = userOf(google.sub()).id();
+        jdbc.sql("delete from notification_setting where user_id = :id").param("id", id).update();
+        assertThat(households.alertSetting(id)).as("설정 행이 없는 상태").isEmpty();
+
+        clock.advance(Duration.ofMinutes(2));
+        login.login(google);
+
+        assertThat(userOf(google.sub()).id()).as("같은 사용자 행").isEqualTo(id);
+        assertThat(households.alertSetting(id)).isEqualTo(Optional.of(new AlertSetting(firstLogin.plus(Duration.ofMinutes(2)))));
+    }
+
+    /** 지금(마이크로초까지)에 Clock을 멈추고 그 시각을 준다. */
+    private Instant freezeNow() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        clock.freezeAt(now);
+        return now;
     }
 
     record UserRow(long id, String provider, byte[] loginEmail, boolean emailVerified, String displayName) {

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -62,14 +63,39 @@ public final class Complexes {
     /** 거래 하나. 식별 키(단지, 계약일, 층, 면적, 금액, 해제 여부)가 같은 거래는 둘 넣을 수 없다. */
     public long trade(long complexId, LocalDate dealDate, int floor, String area, long amount, boolean canceled,
             int sameKeyCount) {
+        return trade(complexId, dealDate, floor, area, amount, canceled, sameKeyCount, null);
+    }
+
+    /** 처음 발견한 시각을 정하는 거래 하나. firstSeenAt이 null이면 DB의 now(). */
+    public long trade(long complexId, LocalDate dealDate, int floor, String area, long amount, boolean canceled,
+            int sameKeyCount, Instant firstSeenAt) {
         long id = jdbc.sql("select nextval('trade_id_seq')").query(Long.class).single();
         jdbc.sql("insert into trade (id, complex_id, deal_date, floor, exclusive_area, amount, canceled,"
                         + " same_key_count, first_seen_at)"
-                        + " values (:id, :c, :date, :floor, cast(:area as numeric), :amount, :canceled, :n, now())")
+                        + " values (:id, :c, :date, :floor, cast(:area as numeric), :amount, :canceled, :n,"
+                        + " coalesce(cast(:seen as timestamptz), now()))")
                 .param("id", id).param("c", complexId).param("date", dealDate).param("floor", floor)
                 .param("area", area).param("amount", amount).param("canceled", canceled).param("n", sameKeyCount)
-                .update();
+                .param("seen", timestamp(firstSeenAt)).update();
         TRADE_IDS.add(id);
+        return id;
+    }
+
+    /** 거래 이력 하나(observedAt은 수집 시각). 이력 번호를 준다. */
+    public long history(long tradeId, String changeType, Instant observedAt) {
+        long id = jdbc.sql("select nextval('trade_history_id_seq')").query(Long.class).single();
+        jdbc.sql("insert into trade_history (id, trade_id, change_type, observed_at) values (:id, :t, :type, :at)")
+                .param("id", id).param("t", tradeId).param("type", changeType).param("at", timestamp(observedAt)).update();
+        return id;
+    }
+
+    /**
+     * 처음 발견한 시각과 수집 시각이 모두 at인 거래와 이력 하나. 거래 번호를 준다. changeType이 "해제"면 해제 거래다.
+     * 계약일, 층, 면적이 정해져 있어 한 단지에 여러 건 넣을 때는 금액을 다르게 한다.
+     */
+    public long changedTrade(long complexId, String changeType, long amount, Instant at) {
+        long id = trade(complexId, LocalDate.of(2026, 12, 10), 7, "84.97", amount, changeType.equals("해제"), 1, at);
+        history(id, changeType, at);
         return id;
     }
 
@@ -115,8 +141,38 @@ public final class Complexes {
 
     /** 관심 단지 행 하나(added_at은 DB의 now()). */
     public void interest(long householdId, long complexId) {
-        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at) values (:h, :c, now())")
-                .param("h", householdId).param("c", complexId).update();
+        interest(householdId, complexId, null);
+    }
+
+    /** 추가한 시각을 정하는 관심 단지 행 하나. addedAt이 null이면 DB의 now(). */
+    public void interest(long householdId, long complexId, Instant addedAt) {
+        jdbc.sql("insert into interest_complex (household_id, complex_id, added_at)"
+                        + " values (:h, :c, coalesce(cast(:at as timestamptz), now()))")
+                .param("h", householdId).param("c", complexId).param("at", timestamp(addedAt)).update();
+    }
+
+    /** 발송 기록 행. sentAt이 null이면 보내지 못한 것이다. */
+    public record Delivery(long id, long userId, long tradeId, String kind, Instant createdAt, Instant sentAt) {
+    }
+
+    /** 발송 기록 하나(SQL 삽입). 발송 기록 번호를 준다. */
+    public long delivery(long userId, long tradeId, String kind, Instant createdAt, Instant sentAt) {
+        long id = jdbc.sql("select nextval('notification_delivery_id_seq')").query(Long.class).single();
+        jdbc.sql("insert into notification_delivery (id, user_id, kind, trade_id, created_at, sent_at)"
+                        + " values (:id, :u, :kind, :t, :created, :sent)")
+                .param("id", id).param("u", userId).param("kind", kind).param("t", tradeId)
+                .param("created", timestamp(createdAt)).param("sent", timestamp(sentAt)).update();
+        return id;
+    }
+
+    /** 모든 발송 기록(번호 순서). */
+    public List<Delivery> deliveries() {
+        return jdbc.sql("select id, user_id, trade_id, kind, created_at, sent_at from notification_delivery order by id")
+                .query((rs, n) -> {
+                    Timestamp sentAt = rs.getTimestamp("sent_at");
+                    return new Delivery(rs.getLong("id"), rs.getLong("user_id"), rs.getLong("trade_id"), rs.getString("kind"),
+                            rs.getTimestamp("created_at").toInstant(), sentAt == null ? null : sentAt.toInstant());
+                }).list();
     }
 
     /** 이 가구와 단지의 관심 단지 행의 added_at(없으면 빈 목록). */
@@ -147,9 +203,17 @@ public final class Complexes {
         }
     }
 
-    /** 기록한 거래와 기록한 단지의 거래, 단지 순서로 지운다. 매물 테이블을 먼저 비운 뒤 부른다. */
+    /** PostgreSQL의 정밀도인 마이크로초로 자른다. null은 그대로 둔다. */
+    static Timestamp timestamp(Instant at) {
+        return at == null ? null : Timestamp.from(at.truncatedTo(ChronoUnit.MICROS));
+    }
+
+    /** 기록한 거래와 기록한 단지의 거래의 이력, 그 거래, 단지 순서로 삭제한다. 발송 기록과 매물 테이블을 먼저 비운 뒤 부른다. */
     static void deleteRecorded(JdbcClient jdbc) {
         try {
+            TRADE_IDS.forEach(id -> jdbc.sql("delete from trade_history where trade_id = :id").param("id", id).update());
+            COMPLEX_IDS.forEach(id -> jdbc.sql("delete from trade_history where trade_id in (select id from trade where complex_id = :id)")
+                    .param("id", id).update());
             TRADE_IDS.forEach(id -> jdbc.sql("delete from trade where id = :id").param("id", id).update());
             // 테스트가 도우미 단지에 SQL로 직접 넣은 거래
             COMPLEX_IDS.forEach(id -> jdbc.sql("delete from trade where complex_id = :id").param("id", id).update());
