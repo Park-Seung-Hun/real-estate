@@ -1,8 +1,10 @@
 package estate.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,7 +18,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import tools.jackson.databind.ObjectMapper;
 
 import estate.common.crypto.ColumnCipher;
 
@@ -29,6 +33,8 @@ public class VisitPhotos {
     /** 사진 행의 번호와 오브젝트 키. */
     public record Photo(long id, String key) {
     }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcClient jdbc;
     private final FakePhotoStore store;
@@ -93,16 +99,49 @@ public class VisitPhotos {
         return system + "/" + jdbc.sql("select current_database()").query(String.class).single();
     }
 
-    /** Origin을 붙인 사진 업로드(POST). 상태 코드는 확인하지 않는다. */
+    /** 사진 업로드의 경로. visitLogId는 번호가 아닌 값일 수 있다. */
+    public static String uploadPath(String visitLogId) {
+        return VisitLogs.logPath(visitLogId) + "/photos";
+    }
+
+    /** 사진 하나의 경로. visitPhotoId는 번호가 아닌 값일 수 있다. */
+    public static String photoPath(String visitPhotoId) {
+        return "/api/v1/household/visit-photos/" + visitPhotoId;
+    }
+
+    /** Origin을 붙인 사진 업로드(POST) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder uploadRequest(String visitLogId, byte[] body) {
+        return Https.https(post(uploadPath(visitLogId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .contentType(MediaType.IMAGE_JPEG).content(body);
+    }
+
+    /** {@link #uploadRequest}를 이 사람의 쿠키로 보낸다. 상태 코드는 확인하지 않는다. */
     public static MvcResult upload(MockMvc mvc, Cookie cookie, long visitLogId, byte[] body) throws Exception {
-        return mvc.perform(Https.https(post(VisitLogs.logPath(String.valueOf(visitLogId)) + "/photos"))
-                .header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN).cookie(cookie)
-                .contentType(MediaType.IMAGE_JPEG).content(body)).andReturn();
+        return mvc.perform(uploadRequest(String.valueOf(visitLogId), body).cookie(cookie)).andReturn();
+    }
+
+    /** 사진 업로드(POST)가 201임을 확인하고 번호를 준다. */
+    public static long create(MockMvc mvc, Cookie cookie, long visitLogId, byte[] body) throws Exception {
+        MvcResult result = upload(mvc, cookie, visitLogId, body);
+        assertThat(result.getResponse().getStatus()).as("사진 업로드").isEqualTo(201);
+        return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("visitPhotoId").longValue();
+    }
+
+    /** 사진 보기(GET) 요청. 브라우저의 그림 요청처럼 그림만 받는다고 보내므로, 오류 본문도 이 Accept로 온다. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder viewRequest(String visitPhotoId) {
+        return Https.https(get(photoPath(visitPhotoId))).header(HttpHeaders.ACCEPT, "image/*");
+    }
+
+    /** 사진 보기(GET)가 200임을 확인하고 그 바이트를 준다. */
+    public static byte[] view(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
+        MvcResult result = mvc.perform(viewRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("사진 보기").isEqualTo(200);
+        return result.getResponse().getContentAsByteArray();
     }
 
     /** Origin을 붙인 사진 삭제(DELETE). 상태 코드는 확인하지 않는다. */
     public static MvcResult delete(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
-        return mvc.perform(Https.https(MockMvcRequestBuilders.delete("/api/v1/household/visit-photos/" + visitPhotoId))
+        return mvc.perform(Https.https(MockMvcRequestBuilders.delete(photoPath(String.valueOf(visitPhotoId))))
                 .header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN).cookie(cookie)).andReturn();
     }
 }

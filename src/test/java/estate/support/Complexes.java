@@ -1,6 +1,7 @@
 package estate.support;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.sql.Timestamp;
@@ -128,6 +129,11 @@ public final class Complexes {
     /** 이 사람이 관심 단지에서 빼는 요청(DELETE)이 204임을 확인한다. */
     public static void removeInterest(MockMvc mvc, Person person, long complexId) throws Exception {
         mvc.perform(Households.write(delete("/api/v1/household/interest-complexes/" + complexId), person)).andExpect(status().isNoContent());
+    }
+
+    /** 이 사람이 관심 단지로 추가하는 요청(PUT)이 204임을 확인한다. */
+    public static void addInterest(MockMvc mvc, Person person, long complexId) throws Exception {
+        mvc.perform(Households.write(put("/api/v1/household/interest-complexes/" + complexId), person)).andExpect(status().isNoContent());
     }
 
     /** 매물 n건. 네 상태를 돌려 가며 넣는다. 동과 주소는 복호화하지 않는 경로용 가짜 바이트다. */

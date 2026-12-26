@@ -1,0 +1,42 @@
+package estate.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+
+import org.junit.jupiter.api.function.Executable;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.logging.LogLevel;
+import org.springframework.boot.logging.LoggingSystem;
+import org.springframework.boot.test.system.CapturedOutput;
+
+/** 로그 유출 테스트 도우미. {@code OutputCaptureExtension}이 붙잡은 출력을 본다. */
+public final class LogCapture {
+
+    private LogCapture() {
+    }
+
+    /** estate와 HTTP 클라이언트 로거를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
+    public static void atDebugLevel(CapturedOutput output, Executable scenario) throws Throwable {
+        List<String> loggers = List.of("estate", "org.springframework.web.client");
+        LoggingSystem logging = LoggingSystem.get(LogCapture.class.getClassLoader());
+        loggers.forEach(logger -> logging.setLogLevel(logger, LogLevel.DEBUG));
+        try {
+            scenario.execute();
+            for (String logger : loggers) {
+                LoggerFactory.getLogger(logger + ".LeakTest").debug("debug-marker-{}", logger);
+                assertThat(output.getAll()).as("전제: DEBUG 로그가 남음").contains("debug-marker-" + logger);
+            }
+        } finally {
+            loggers.forEach(logger -> logging.setLogLevel(logger, null));
+        }
+    }
+
+    /** logStart 뒤의 출력. 표시 한 줄을 남겨 출력을 붙잡고 있는지 확인한다. */
+    public static String logSince(int logStart, CapturedOutput output) {
+        LoggerFactory.getLogger(LogCapture.class).warn("log-capture-marker");
+        String log = output.getAll().substring(logStart);
+        assertThat(log).as("로그 출력을 붙잡고 있다").contains("log-capture-marker");
+        return log;
+    }
+}
