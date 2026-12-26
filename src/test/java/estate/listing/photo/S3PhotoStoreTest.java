@@ -307,12 +307,13 @@ class S3PhotoStoreTest {
                 GarageContainer.PHOTO_BUCKET, Duration.ofSeconds(1))) {
             long start = System.nanoTime();
 
-            // 45초는 끝나지 않는 구현에서 테스트가 멈추지 않게 하는 상한이고, 확인하는 상한은 아래의 3초다
+            // 45초는 끝나지 않는 구현에서 테스트가 멈추지 않게 하는 상한이고, 확인하는 상한은 아래의 10초다.
+            // 멈춘 연결을 끊을 때 JDK가 남은 본문을 5초까지 기다리는 일이 드물게 있고, 소켓 상한이 없으면 30초가 걸린다
             assertTimeoutPreemptively(Duration.ofSeconds(45), () -> assertThatThrownBy(() -> waiting.read(KEY))
                     .isInstanceOf(StoreException.class).hasNoCause());
 
             assertThat(Duration.ofNanos(System.nanoTime() - start))
-                    .isBetween(Duration.ofMillis(900), Duration.ofSeconds(3));
+                    .isBetween(Duration.ofMillis(900), Duration.ofSeconds(10));
         } finally {
             server.stop(0);
         }
