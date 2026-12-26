@@ -10,6 +10,6 @@ public interface AlertLookup {
     /** 없으면 예외. */
     TradeDetail trade(long tradeId);
 
-    /** 암호문. */
+    /** 암호문. 사용자가 없거나 로그인 이메일이 검증되지 않았으면 예외. */
     byte[] loginEmail(long userId);
 }

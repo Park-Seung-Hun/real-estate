@@ -10,7 +10,7 @@
 
 | 항목 | 기준 |
 |---|---|
-| 사진 버킷과 API 서버용 키 | 008부터 이 두 값이 없으면 앱이 시작하지 않습니다. [008 quickstart의 준비물](../008-visit-photos/quickstart.md#준비물)대로 만듭니다. 가짜 로그인으로 확인할 때는 아래 절의 명령으로 e2e용 키를 만듭니다 |
+| 사진 버킷과 API 서버용 키 | 008부터 `ESTATE_PHOTO_S3_ACCESS_KEY`와 `ESTATE_PHOTO_S3_SECRET_KEY`가 없으면 앱이 시작하지 않습니다. [008 quickstart의 준비물](../008-visit-photos/quickstart.md#준비물)대로 만듭니다. 가짜 로그인으로 확인할 때는 아래 절의 명령으로 e2e용 키를 만듭니다 |
 | 가짜 메일 서버 | `compose.yaml`의 `mailpit`입니다. 받은 메일은 밖으로 나가지 않고 `http://localhost:8025`에서 봅니다 |
 | 실제 메일 서버(마지막 확인에만) | SMTP 587 포트와 STARTTLS를 지원하는 메일 계정. 구글 계정을 사용하면 앱 비밀번호가 필요합니다. 값은 `.env`에만 넣습니다 |
 
@@ -18,7 +18,7 @@
 
 ## 가짜 로그인으로 확인하기
 
-구글 계정 없이 앱을 띄웁니다. e2e 스크립트(`web/scripts/e2e.sh`)가 하는 일을 손으로 나눈 것입니다. e2e 프로필은 메일 서버를 Mailpit으로, 실행 간격을 5초로 둡니다. 데이터베이스 컨테이너를 다른 compose 프로젝트 이름으로 띄웠으면 아래 `docker compose` 명령에 그 이름을 `COMPOSE_PROJECT_NAME`으로 줍니다.
+구글 계정 없이 앱을 띄웁니다. e2e 스크립트(`web/scripts/e2e.sh`)가 하는 일을 손으로 나눈 것입니다. e2e 프로필은 메일 서버를 Mailpit으로, 실행 간격을 5초로 둡니다. 데이터베이스나 Garage 컨테이너를 다른 compose 프로젝트 이름으로 띄웠으면 아래 `docker compose` 명령과 `scripts/garage-init.sh`에 그 이름을 `COMPOSE_PROJECT_NAME`으로 줍니다. 스크립트도 안에서 `docker compose`를 실행하므로, 주지 않으면 Garage를 하나 더 띄우려다 포트가 겹쳐 실패할 수 있습니다.
 
 ```bash
 docker compose --profile e2e up -d --wait postgres
@@ -78,7 +78,7 @@ select nextval('trade_history_id_seq'), id, '신규', first_seen_at from t;
 | 11 | 사람 가가 단지 상세에서 "관심 단지에서 빼기" | 잠깐 보이는 알림 끝에 "이 단지의 거래 알림은 멈춥니다."가 있습니다. 새 거래를 넣어도 메일이 오지 않습니다 |
 | 12 | 사람 나가 가구를 나간 뒤 가구 없음 화면에서 "탈퇴" | 확인 화면의 삭제되는 자료에 "알림 설정, 알림 발송 기록"이 있고 탈퇴됩니다 |
 
-끝나면 앱을 멈추고 `estate_manual` 데이터베이스와 `mock-oauth2`, `mailpit` 컨테이너를 삭제합니다.
+끝나면 앱을 멈추고 `estate_manual` 데이터베이스와 `mock-oauth2`, `mailpit` 컨테이너를 삭제합니다. Garage는 `docker compose stop garage`로 멈추거나, 계속 사용하면 그대로 둡니다.
 
 ## 실제 구글 계정으로 확인하기
 

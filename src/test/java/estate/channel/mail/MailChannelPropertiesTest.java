@@ -60,7 +60,7 @@ class MailChannelPropertiesTest {
     }
 
     @Test
-    @DisplayName("009/FR-014: application.yml만으로 푼 메일 서버의 시간 제한은 접속 5초, 읽기 10초, 쓰기 10초이고, STARTTLS를 사용하고 요구하며 서버 인증서의 이름을 확인한다")
+    @DisplayName("009/FR-014 research R1: application.yml만으로 푼 메일 서버의 시간 제한은 접속 5초, 읽기 10초, 쓰기 10초이고, STARTTLS를 사용하고 요구하며 서버 인증서의 이름을 확인한다")
     void defaultTimeoutsAndEncryption() {
         Map.of("connectiontimeout", "5000", "timeout", "10000", "writetimeout", "10000",
                 "starttls.enable", "true", "starttls.required", "true", "ssl.checkserveridentity", "true")

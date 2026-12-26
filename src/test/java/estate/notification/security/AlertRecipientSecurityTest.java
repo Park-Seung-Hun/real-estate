@@ -292,7 +292,7 @@ class AlertRecipientSecurityTest {
     @DisplayName("009/FR-005 009/FR-010 009/SC-004: 보내기 직전의 확인을 통과한 뒤 이메일이 바뀌고 검증되지 않은 상태로 다시 로그인한 사람에게는 새 주소로도 옛 주소로도 메일이 가지 않고 채널은 보내지 못한 것으로 답한다")
     void changedToUnverifiedEmailAfterTheCheck() throws Exception {
         Recipient member = login("changed", true);
-        // 확인과 발송 사이에는 끼어들 수 없어, 확인이 끝난 메일을 채널에 바로 넘긴다
+        // 보내기 전의 확인이 끝난 상태를 만들려고 채널을 바로 부른다
         NotificationMessage checked = new NotificationMessage(4201, member.person().userId(), AlertKind.TRADE_NEW, complex,
                 "예시마을 1단지", LocalDate.of(2026, 12, 10), new BigDecimal("84.97"), 7, 90000);
         assertThat(channel.send(checked)).as("검증된 상태의 발송").isTrue();
