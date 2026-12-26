@@ -887,17 +887,22 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/FR-008 010/FR-002: 보내지 못한 방문 일시를 바꿨다가 되돌리면 다음 실행에서 한 통 온다")
+    @DisplayName("010/FR-008 010/FR-002: 보내지 못한 방문 일시를 바꾼 채 실행한 뒤 되돌리면 다음 실행에서 같은 발송 기록으로 한 통 온다")
     void restoredUnsentVisitIsSent() {
         Instant visitAt = visitTime(20);
         long listing = visit(visitAt);
         leaveVisitsUnsent();
-        complexes.visitAt(listing, visitTime(22));
-        complexes.visitAt(listing, visitAt);
+        List<Long> unsent = complexes.visitDeliveries().stream().map(VisitDelivery::id).toList();
+        // 바꾼 일시는 고른 시점 전이라, 이 실행은 처음 일시의 행을 건너뛰기만 한다
+        complexes.visitAt(listing, visitTime(40));
+        run();
+        expectVisitMails();
 
+        complexes.visitAt(listing, visitAt);
         run();
 
         expectVisitMails(visitAt);
+        assertThat(complexes.visitDeliveries()).extracting(VisitDelivery::id).containsExactlyElementsOf(unsent);
     }
 
     @Test
