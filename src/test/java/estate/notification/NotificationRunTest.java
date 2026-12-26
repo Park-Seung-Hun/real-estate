@@ -164,10 +164,10 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("009/FR-009 009/FR-011: 한 사람의 메일이 거절되면 다른 사람에게는 가고 다음 실행이 거절된 사람에게만 다시 보내며, 실행마다 만든 수와 보낸 수와 실패한 수가 INFO 한 줄로 남고 할 일이 없으면 남지 않는다")
+    @DisplayName("009/FR-009 009/FR-011: 먼저 보내는 사람의 메일이 거절되어도 뒤 사람에게는 가고 다음 실행이 거절된 사람에게만 다시 보내며, 실행마다 만든 수와 보낸 수와 실패한 수가 INFO 한 줄로 남고 할 일이 없으면 남지 않는다")
     void rejectedMailIsRetriedAndEachRunIsLogged(CapturedOutput output) {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
-        FakeMailServer.willDo(MEMBER_EMAIL, Behavior.REJECT);
+        FakeMailServer.willDo(OWNER_EMAIL, Behavior.REJECT);
 
         expectSummary(runSummaries(output), "알림 발송: 만듦 2, 보냄 1, 실패 1");
         expectMailsAndSent(0, false);
@@ -175,7 +175,7 @@ class NotificationRunTest {
         expectSummary(runSummaries(output), "알림 발송: 만듦 0, 보냄 0, 실패 1");
         expectMailsAndSent(0, false);
 
-        FakeMailServer.willDo(MEMBER_EMAIL, Behavior.ACCEPT);
+        FakeMailServer.willDo(OWNER_EMAIL, Behavior.ACCEPT);
         expectSummary(runSummaries(output), "알림 발송: 만듦 0, 보냄 1, 실패 0");
         expectMailsAndSent(1, true);
 
@@ -238,12 +238,15 @@ class NotificationRunTest {
         assertThat(summaries).singleElement().asString().contains("INFO").endsWith(expected);
     }
 
-    /** owner는 늘 한 통이고 보낸 시각이 있다. member는 받은 메일의 수와 보낸 시각의 유무를 받는다. 발송 기록은 두 행뿐이다. */
-    private void expectMailsAndSent(int memberMails, boolean memberSent) {
-        assertThat(FakeMailServer.receivedBy(OWNER_EMAIL)).as(OWNER_EMAIL).hasSize(1);
-        assertThat(FakeMailServer.receivedBy(MEMBER_EMAIL)).as(MEMBER_EMAIL).hasSize(memberMails);
+    /**
+     * 먼저 보내는 owner는 받은 메일의 수와 보낸 시각의 유무를 받는다. 뒤에 보내는 member는 늘 한 통이고 보낸 시각이 있다.
+     * 발송 기록은 번호 순서로 owner, member 두 행뿐이다(보내는 순서가 번호 순서다).
+     */
+    private void expectMailsAndSent(int ownerMails, boolean ownerSent) {
+        assertThat(FakeMailServer.receivedBy(OWNER_EMAIL)).as(OWNER_EMAIL).hasSize(ownerMails);
+        assertThat(FakeMailServer.receivedBy(MEMBER_EMAIL)).as(MEMBER_EMAIL).hasSize(1);
         assertThat(complexes.deliveries()).extracting(Delivery::userId, row -> row.sentAt() != null)
-                .containsExactlyInAnyOrder(tuple(owner.userId(), true), tuple(member.userId(), memberSent));
+                .containsExactly(tuple(owner.userId(), ownerSent), tuple(member.userId(), true));
     }
 
     /** 지금 시각에 멈추고 실행한다. 멈춘 시각을 준다. */
