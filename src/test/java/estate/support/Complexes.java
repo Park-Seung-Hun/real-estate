@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -247,6 +249,11 @@ public final class Complexes {
     public void visitAt(long listingId, Instant visitAt) {
         Households.requireOne(jdbc.sql("update listing set visit_at = :at where id = :id")
                 .param("at", timestamp(visitAt)).param("id", listingId).update());
+    }
+
+    /** 메일에 적히는 방문 일시(한국 시간, 분까지. 예: 2026-12-26 14:30). */
+    public static String visitAtText(Instant visitAt) {
+        return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Seoul")).format(visitAt);
     }
 
     /** PostgreSQL의 정밀도인 마이크로초로 자른다. null은 그대로 둔다. */

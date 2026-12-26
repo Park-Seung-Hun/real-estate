@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
@@ -39,6 +40,8 @@ import estate.notification.port.Recipient;
 import estate.notification.port.TradeAlertMessage;
 import estate.notification.port.TradeDetail;
 import estate.notification.port.VisitAlertMessage;
+import estate.notification.port.VisitDetail;
+import estate.notification.port.VisitTarget;
 import estate.support.FakeMailServer;
 import estate.support.FakeMailServer.Mail;
 
@@ -294,6 +297,16 @@ class MailChannelTest {
             @Override
             public byte[] loginEmail(long userId) {
                 return cipher.encrypt(RECIPIENT, aad);
+            }
+
+            @Override
+            public List<VisitTarget> visitTargets(Instant after, Instant until) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Optional<VisitDetail> visit(long listingId, long userId) {
+                throw new UnsupportedOperationException();
             }
         }, cipher);
     }

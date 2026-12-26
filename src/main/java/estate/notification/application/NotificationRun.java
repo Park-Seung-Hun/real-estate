@@ -28,15 +28,17 @@ public class NotificationRun {
     private final NotificationChannel channel;
     private final TradeChangeSource source;
     private final TradeAlertJudge judge;
+    private final VisitAlertJudge visitJudge;
     private final Deliveries deliveries;
     private final Clock clock;
     private final DataSource dataSource;
 
     public NotificationRun(NotificationChannel channel, TradeChangeSource source, TradeAlertJudge judge,
-            Deliveries deliveries, Clock clock, DataSource dataSource) {
+            VisitAlertJudge visitJudge, Deliveries deliveries, Clock clock, DataSource dataSource) {
         this.channel = channel;
         this.source = source;
         this.judge = judge;
+        this.visitJudge = visitJudge;
         this.deliveries = deliveries;
         this.clock = clock;
         this.dataSource = dataSource;
@@ -78,7 +80,7 @@ public class NotificationRun {
 
     private void judgeAndSend() {
         Instant now = clock.instant();
-        int created = judge.judge(source.changes(now), now);
+        int created = judge.judge(source.changes(now), now) + visitJudge.judge(now);
         Deliveries.Sent result = deliveries.sendPending(now);
         if (created > 0 || result.sent() > 0 || result.failed() > 0 || result.skipped() > 0) {
             log.info("알림 발송: 만듦 {}, 보냄 {}, 실패 {}, 건너뜀 {}", created, result.sent(), result.failed(),
