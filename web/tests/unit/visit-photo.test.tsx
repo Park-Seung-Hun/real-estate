@@ -292,6 +292,21 @@ describe('고르기(008/US1-1, 008/US1-7, 008/US1-8, 008/US1-11, 008/FR-001, 008
     expect(notices()).toEqual([LIMIT])
   })
 
+  it('008/FR-001 008/FR-005 008/FR-006 008 research R9: 저장된 여덟 장에 사진 세 장과 읽을 수 없는 파일을 이 순서로 고르면 앞 파일을 다 읽은 뒤 다음을 읽어 고른 순서대로 두 장이 추가되고, 넘친 사진에서 멈춰 나머지를 읽지 않으며 10장 안내만 보인다', async () => {
+    await openEditWith(EIGHT)
+    const finish = holdPhoto()
+    pick(1, 2, 3, 0)
+    await settle()
+    expect(toPhoto).toHaveBeenCalledTimes(1)
+
+    act(() => finish())
+    await screen.findByText(LIMIT)
+    await settle()
+    await expectPhotos(EIGHT, [1, 2])
+    expect(notices()).toEqual([LIMIT])
+    expect(toPhoto).toHaveBeenCalledTimes(3)
+  })
+
   it('008/FR-006 008 research R9: 사진 안내는 다음에 사진을 고르거나 빼거나 저장하면 사라진다', async () => {
     server()
     await openForm()
@@ -531,6 +546,7 @@ describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008/FR-003, 008
     const finish = holdPhoto()
     pick(2)
     await waitFor(() => expect(disabled()).toEqual(every))
+    expect(inputsDisabled()).toEqual(all(false))
     press(SAVE_LOG)
     await settle()
     expect(changes()).toEqual([])
@@ -544,14 +560,15 @@ describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008/FR-003, 008
     await waitFor(() => expect(saving.held).toBe(true))
     await settle()
     expect(disabled()).toEqual([...every, true])
+    expect(inputsDisabled()).toEqual(all(true))
     expect(changes()).toEqual([`${method} ${path}`])
 
-    expect(inputsDisabled()).toEqual(all(false))
     const upload = holdNext('POST', PHOTOS_PATH)
     act(() => saving.release())
     await waitFor(() => expect(upload.held).toBe(true))
     await settle()
     expect(disabled()).toEqual([...every, true])
+    expect(inputsDisabled()).toEqual(all(true))
     press(SAVE_LOG)
     await settle()
     expect(changes()).toEqual([`${method} ${path}`, UPLOAD])
@@ -560,7 +577,6 @@ describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008/FR-003, 008
     await savedToDetail()
     expect(changes()).toEqual([`${method} ${path}`, UPLOAD, UPLOAD])
   }
-    expect(inputsDisabled()).toEqual(all(true))
 
   it('008/FR-021 008/FR-003 008 research R9: 새 기록에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "항목 편집"이 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
     server()
@@ -568,7 +584,6 @@ describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008/FR-003, 008
     await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, EDIT_ITEMS], 'POST', LOGS_PATH, [])
   })
 
-    expect(inputsDisabled()).toEqual(all(true))
   it('008/FR-021 008/FR-003 008 research R9: 수정 화면에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "기록 삭제"가 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
     await openEditWith([11])
     await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, DELETE_LOG], 'PUT', LOG_PATH, [11])
@@ -625,9 +640,10 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
     await openDetailWithPhotos()
     const [mine, others] = logCards()
     const memo = mine.querySelector('.memo')?.textContent
+    expect(mine.querySelectorAll('img.photo')).toHaveLength(3)
     fireEvent.error(mine.querySelectorAll('img')[1])
     const broken = await screen.findByText(BROKEN)
-    // 그림과 같은 크기의 자리다
+    // 그림과 같은 .photo 클래스를 쓴다. jsdom은 크기를 계산하지 않아 실제 크기는 여기서 볼 수 없다
     expect(broken.closest('.photo')).not.toBeNull()
     expectInOrder(screen.getAllByRole('img', { name: '1번 사진' })[0], broken, screen.getByRole('img', { name: '3번 사진' }))
     expectLinks(mine, [9, 21])

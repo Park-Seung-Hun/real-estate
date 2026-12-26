@@ -1321,15 +1321,17 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
       expectOneUpload()
     })
 
+    const openNewLog = async () => {
+      press(WRITE_LOG)
+      await logFormReady()
+    }
+
     /** 사진 세 장 가운데 첫 업로드의 응답이 첫 화면으로 돌아간 뒤 온다. */
     async function expectHomeKeptAfterUpload(reply: Reply) {
       api = mockApi(server({ upload: () => reply }).handler)
       await expectHomeKept(
         'upload',
-        async () => {
-          press(WRITE_LOG)
-          await logFormReady()
-        },
+        openNewLog,
         async () => {
           await pickPhotos(1, 2, 3)
           press(SAVE_LOG)
@@ -1343,6 +1345,15 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
       expectHomeKeptAfterUpload({ status: 201, body: { visitPhotoId: 31 } }))
     it('008/FR-021: 첫 업로드의 응답 전에 첫 화면으로 돌아가면 늦게 온 500은 문구를 보이지 않고 남은 두 장을 보내지 않는다', () =>
       expectHomeKeptAfterUpload(serverError))
+
+    it('008/FR-021: 사진을 고르고 누른 기록 저장의 응답 전에 첫 화면으로 돌아가면 늦게 온 201은 화면을 옮기지 않고 고른 사진을 한 장도 보내지 않는다', async () => {
+      api = mockApi(server().handler)
+      await expectHomeKept('saveLog', openNewLog, async () => {
+        await pickPhotos(1, 2)
+        press(SAVE_LOG)
+      })
+      expect(callsTo('upload')).toEqual([])
+    })
 
     it('008/FR-004 008/FR-021: 고른 파일의 이름과 내용은 주소, localStorage, sessionStorage, 방문 기록의 state, 요청의 주소와 머리글과 본문에 없고, 업로드의 본문은 줄인 사진이다', async () => {
       api = mockApi(server().handler)
