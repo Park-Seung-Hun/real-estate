@@ -95,11 +95,12 @@ src/main/java/estate/
 src/main/resources/db/migration/V10__visit_alerts.sql
 
 src/test/java/estate/
-├── support/                                   # Complexes에 방문 일시가 있는 매물, HouseholdLock에 방문 알림 행
+├── support/                                   # Complexes에 방문 일시가 있는 매물, HouseholdLock에 방문 알림 행, Households와 FakeMailServer에 방문 알림, ProblemExpectations에 입력 오류의 기대 본문
 ├── notification/                              # VisitAlertRuleTest(새 파일), 009의 실행과 설정 테스트에 추가
 │   └── security/                              # 009의 보안 경계 B1~B4에 추가
 ├── channel/mail/MailChannelTest.java          # 방문 알림의 제목과 본문
 ├── schema/NotificationSchemaTest.java         # 제약과 이미 있는 행 채우기
+├── listing/security/                          # VisitLogSecurityTest, ListingLocationSecurityTest가 공유 기대 본문을 사용
 ├── screen/NotificationSettingsApiTest.java    # 필드 둘
 └── user/LoginFlowTest.java                    # 첫 로그인의 기본값
 
@@ -113,7 +114,8 @@ web/
     ├── unit/                                  # 알림 설정 화면, 메일 링크, 빼기 문구
     └── e2e/
         ├── interest-listings.spec.ts          # 빼기 알림 문구
-        ├── visit-log.spec.ts                  # 빼기 알림 문구
+        ├── trade-alerts.spec.ts               # 공유 도우미로 교체
+        ├── visit-log.spec.ts                  # 빼기 알림 문구, 공유 도우미로 교체
         ├── support.ts                         # 몇 시간 뒤의 방문 일시로 매물 등록
         └── visit-alerts.spec.ts               # 새 파일. 대표 흐름과 360px
 ```

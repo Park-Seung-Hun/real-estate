@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import estate.notification.domain.NotificationSetting;
 import estate.notification.domain.NotificationSettingRepository;
 
-/** 사용자의 알림 설정 행 만들기, 조회, 저장과 탈퇴 때의 삭제(research R8, R9). */
+/** 사용자의 알림 설정 행 만들기, 조회, 저장과 탈퇴 때의 삭제(research R8, R9), 매물이나 가구를 삭제할 때의 방문 알림 발송 기록 삭제(010 research R9). */
 @Service
 public class NotificationSettings {
 
