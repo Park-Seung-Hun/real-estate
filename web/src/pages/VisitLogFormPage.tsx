@@ -5,6 +5,7 @@ import {
   ApiError,
   createVisitLog,
   deleteVisitLog,
+  deleteVisitPhoto,
   getChecklist,
   getListing,
   isComplexNotInterest,
@@ -45,6 +46,36 @@ const toggled = <T,>(set: ReadonlySet<T>, value: T) => {
   return next
 }
 
+// 기록 삭제와 사진 삭제의 확인 창
+function DeleteDialog({
+  label,
+  warning,
+  disabled,
+  onDelete,
+  onCancel,
+}: {
+  label: string
+  warning: string
+  disabled: boolean
+  onDelete: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="sheet-backdrop">
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={label}>
+        <p>{warning}</p>
+        <button className="button" type="button" disabled={disabled} onClick={onDelete}>
+          삭제
+        </button>
+        {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
+        <button className="button" type="button" disabled={disabled} onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // 매물이나 기록이 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다. visitLogId가 있으면 수정 모드다.
 export function VisitLogFormPage({
   complexId,
@@ -78,6 +109,8 @@ export function VisitLogFormPage({
   const [savedId, setSavedId] = useState<number | null>(null)
   const [photoIds, setPhotoIds] = useState<number[]>([])
   const [picked, setPicked] = useState<PickedPhoto[]>([])
+  // 삭제 확인 창을 연 저장된 사진의 번호
+  const [confirmingPhotoId, setConfirmingPhotoId] = useState<number | null>(null)
   const [photoNotice, setPhotoNotice] = useState<string | null>(null)
   const [progress, setProgress] = useState<string | null>(null)
   const [uploadFailed, setUploadFailed] = useState(false)
@@ -288,6 +321,34 @@ export function VisitLogFormPage({
     )
   }
 
+  // 여기의 404는 기록이 아니라 사진이 이미 삭제된 것이라 changeFailed로 보내지 않는다(research R10).
+  const removePhoto = (id: number) => {
+    if (sending.current) return
+    sending.current = true
+    setSaving(true)
+    setPhotoNotice(null)
+    const same = handlers.snapshot()
+    const finish = () => {
+      sending.current = false
+      setSaving(false)
+      setConfirmingPhotoId(null)
+    }
+    const removed = () => {
+      finish()
+      setPhotoIds((previous) => previous.filter((photoId) => photoId !== id))
+    }
+    deleteVisitPhoto(id).then(removed, (error) =>
+      onError(same, error, () => {
+        if (isNotFound(error)) removed()
+        else if (isComplexNotInterest(error)) navigate(`/complexes/${complexId}`, { replace: true })
+        else {
+          finish()
+          setPhotoNotice(RETRY)
+        }
+      }),
+    )
+  }
+
   // 수정 모드는 지금 가구의 항목이 아니라 기록에 저장된 이름과 순서다.
   const boxes = editing
     ? saved?.checks.map(({ label }) => ({
@@ -376,6 +437,7 @@ export function VisitLogFormPage({
                   notice={photoNotice}
                   onPick={pick}
                   onRemove={unpick}
+                  onDelete={setConfirmingPhotoId}
                 />
                 <label htmlFor="memo">메모</label>
                 <textarea {...control('memo')} className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
@@ -403,18 +465,22 @@ export function VisitLogFormPage({
                 </button>
               )}
               {editing && confirming && (
-                <div className="sheet-backdrop">
-                  <div className="sheet" role="dialog" aria-modal="true" aria-label="기록 삭제">
-                    <p>임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
-                    <button className="button" type="button" disabled={saving || reading} onClick={() => remove(visitLogId)}>
-                      삭제
-                    </button>
-                    {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
-                    <button className="button" type="button" disabled={saving || reading} onClick={() => setConfirming(false)}>
-                      취소
-                    </button>
-                  </div>
-                </div>
+                <DeleteDialog
+                  label="기록 삭제"
+                  warning="임장 기록이 삭제되고 되돌릴 수 없습니다."
+                  disabled={saving || reading}
+                  onDelete={() => remove(visitLogId)}
+                  onCancel={() => setConfirming(false)}
+                />
+              )}
+              {confirmingPhotoId !== null && (
+                <DeleteDialog
+                  label="사진 삭제"
+                  warning="사진이 삭제되고 되돌릴 수 없습니다."
+                  disabled={saving || reading}
+                  onDelete={() => removePhoto(confirmingPhotoId)}
+                  onCancel={() => setConfirmingPhotoId(null)}
+                />
               )}
             </>
           )}

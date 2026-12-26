@@ -28,6 +28,8 @@
  * 008 B8(업로드 몫, 008 FR-021, research R10): 기록을 저장한 뒤 한 장씩 보내는 업로드(`POST /api/v1/household/visit-logs/{번호}/photos`)는 2, 4, 5번과 같고,
  * 404는 새 기록에서도 기록 수정의 404와 같다. 첫 응답 전에 화면을 떠나면 다음 사진을 보내지 않는다. 고른 파일의 이름과 원본은 어디에도 나가거나 남지 않는다.
  * 고른 파일을 줄이는 `web/src/photo.ts`는 모의로 바꾼다.
+ * 008 B8(삭제 몫, 008 FR-021, US2-5, research R10): 수정 화면에서 저장된 사진의 "삭제"가 연 확인 창의 "삭제"를 누르면 보내는
+ * 사진 삭제(`DELETE /api/v1/household/visit-photos/{번호}`)는 2, 4, 5번과 같다. 404는 visit-photo.test.tsx가 확인한다.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -103,8 +105,10 @@ import {
   openAt,
   openEditor,
   openLogDialog,
+  openPhotoDialog,
   openPriceSheet,
   PAGE,
+  photoDialogButton,
   photos,
   PHOTOS_PATH,
   pickPhotos,
@@ -118,6 +122,7 @@ import {
   STATUS_PATH,
   statusSelect,
   submitPrice,
+  viewPath,
   visitLogOf,
   wait,
   WRITE_LOG,
@@ -137,6 +142,8 @@ const LIST_PATH = '/api/v1/household/interest-complexes'
 // 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
 const OTHER_ID = 12
 const OTHER_NAME = '예시마을 2단지'
+/** 사진 삭제가 지우는 저장된 사진의 번호 */
+const PHOTO_ID = 21
 const NAMES: Record<number, string> = { [ID]: NAME, [OTHER_ID]: OTHER_NAME }
 
 const listingOf = (complexId: number): Reply => ({
@@ -187,6 +194,7 @@ type Target =
   | 'saveEdit'
   | 'deleteLog'
   | 'upload'
+  | 'deletePhoto'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
@@ -203,6 +211,7 @@ const REQUESTS: Record<Target, [string, string]> = {
   saveEdit: ['PUT', LOG_PATH],
   deleteLog: ['DELETE', LOG_PATH],
   upload: ['POST', PHOTOS_PATH],
+  deletePhoto: ['DELETE', viewPath(PHOTO_ID)],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -234,7 +243,7 @@ type State = { session: boolean; household: Reply; interest: boolean }
 
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
- * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제(기록의 수정과 삭제 포함)가 204,
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제(기록의 수정과 삭제, 사진의 삭제 포함)가 204,
  * 호가 추가와 기록 작성과 사진 업로드가 201, 체크리스트 조회가 항목 넷, 체크리스트 저장이 같은 항목과 새 version이다.
  * 두 위치 요청은 mockApi의 기본 응답이다. 기록 목록도 route가 없으면 가구가 없어도 mockApi의 기본 응답(빈 목록)이다.
  */
@@ -320,6 +329,10 @@ async function reach({ target, page, editor }: Case) {
     await logFormReady(EDIT_LOG_TITLE)
     await openLogDialog()
     fireEvent.click(logDialogButton('삭제'))
+  } else if (target === 'deletePhoto') {
+    await logFormReady(EDIT_LOG_TITLE)
+    await openPhotoDialog(1)
+    fireEvent.click(photoDialogButton('삭제'))
   } else if (target === 'upload') {
     await logFormReady(page === EDIT_LOG_PAGE ? EDIT_LOG_TITLE : WRITE_LOG)
     await pickPhotos(1, 2, 3)
@@ -872,10 +885,10 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
   const deleteLog: Case = { label: '기록 삭제', target: 'deleteLog', page: EDIT_LOG_PAGE }
 
   const logsReply = (...visitLogs: object[]): Reply => ({ status: 200, body: { visitLogs } })
-  /** 대상 요청만 route로 답하는 서버. 수정 화면이면 기록 목록이 내 기록 하나다. 다시 불러오기면 완료가 409이고 처음 조회는 기본 응답이다. */
+  /** 대상 요청만 route로 답하는 서버. 수정 화면이면 기록 목록이 내 기록 하나다(사진 삭제면 사진도 하나 있다). 다시 불러오기면 완료가 409이고 처음 조회는 기본 응답이다. */
   const serverFor = (c: Case, route: (s: State) => Outcome) =>
     server({
-      ...(c.page === EDIT_LOG_PAGE ? { logs: () => logsReply(visitLogOf()) } : {}),
+      ...(c.page === EDIT_LOG_PAGE ? { logs: () => logsReply(visitLogOf(c.target === 'deletePhoto' ? { visitPhotoIds: [PHOTO_ID] } : {})) } : {}),
       ...(c === reload ? { saveChecklist: () => checklistModified } : {}),
       [c.target]: c === reload ? (s: State) => (callsTo('checklist').length > 1 ? route(s) : undefined) : route,
     })
@@ -1038,6 +1051,9 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
       async () => {
         if (c.target === 'saveEdit') {
           press(SAVE_LOG)
+        } else if (c.target === 'deletePhoto') {
+          await openPhotoDialog(1)
+          fireEvent.click(photoDialogButton('삭제'))
         } else {
           await openLogDialog()
           fireEvent.click(logDialogButton('삭제'))
@@ -1376,5 +1392,21 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
         }
       }
     })
+  })
+
+  describe('사진 삭제의 응답(008/FR-021, 008/US2-5, 008 research R10)', () => {
+    const deletePhoto: Case = { label: '사진 삭제', target: 'deletePhoto', page: EDIT_LOG_PAGE }
+
+    it('008/FR-021: 사진 삭제의 401이면 로그인 화면이다', () => expectLoginAfter401(deletePhoto))
+    it('008/FR-021: 사진 삭제의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(deletePhoto))
+    it('008/FR-021: 사진 삭제의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(deletePhoto))
+    it('008/FR-021: 사진 삭제의 403 NO_HOUSEHOLD가 첫 화면으로 돌아간 뒤 와도 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(deletePhoto, true))
+    it('008/FR-021: 로그아웃 뒤 늦게 온 사진 삭제의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deletePhoto, noHousehold))
+    it('008/FR-021: 로그아웃 뒤 늦게 온 사진 삭제의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deletePhoto, unauthenticated))
+
+    it('008/US2-5: 사진 삭제의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(deletePhoto))
+
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 204는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, noContent))
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 500은 문구를 보이지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, serverError))
   })
 })

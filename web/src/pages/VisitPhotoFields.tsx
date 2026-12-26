@@ -10,6 +10,7 @@ export function VisitPhotoFields({
   notice,
   onPick,
   onRemove,
+  onDelete,
 }: {
   saved: number[]
   picked: PickedPhoto[]
@@ -17,6 +18,7 @@ export function VisitPhotoFields({
   notice: string | null
   onPick: (files: File[]) => void
   onRemove: (index: number) => void
+  onDelete: (visitPhotoId: number) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   return (
@@ -24,7 +26,18 @@ export function VisitPhotoFields({
       <h2>사진</h2>
       <div className="photos">
         {saved.map((id, index) => (
-          <VisitPhoto key={id} visitPhotoId={id} order={index + 1} />
+          <div key={id}>
+            <VisitPhoto visitPhotoId={id} order={index + 1} />
+            <button
+              className="button"
+              type="button"
+              aria-label={`${index + 1}번 사진 삭제`}
+              disabled={disabled}
+              onClick={() => onDelete(id)}
+            >
+              삭제
+            </button>
+          </div>
         ))}
         {picked.map(({ preview }, index) => {
           const name = `${saved.length + index + 1}번 사진`

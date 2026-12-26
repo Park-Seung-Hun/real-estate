@@ -68,12 +68,15 @@ export const NEW_LOG_PAGE = `${LISTING_PAGE}/visit-logs/new`
 export const LOG_ID = 901
 export const LOG_PATH = `/api/v1/household/visit-logs/${LOG_ID}`
 export const PHOTOS_PATH = `${LOG_PATH}/photos`
+/** 저장된 사진의 보기와 삭제 경로 */
+export const viewPath = (id: number) => `/api/v1/household/visit-photos/${id}`
 export const EDIT_LOG_PAGE = `${LISTING_PAGE}/visit-logs/${LOG_ID}/edit`
 export const WRITE_LOG = '임장 기록 작성'
 export const EDIT_LOG_TITLE = '임장 기록 수정'
 export const EDIT_LOG = '수정'
 export const SAVE_LOG = '기록 저장'
 export const DELETE_LOG = '기록 삭제'
+export const DELETE_PHOTO = '사진 삭제'
 export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
 export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
 export const EDIT_ITEMS = '항목 편집'
@@ -346,6 +349,14 @@ export const logDialogButton = (name: string) =>
 export async function openLogDialog() {
   press(DELETE_LOG)
   await screen.findByRole('dialog', { name: DELETE_LOG })
+}
+/** 사진 삭제 확인 창의 버튼 */
+export const photoDialogButton = (name: string) =>
+  within(screen.getByRole('dialog', { name: DELETE_PHOTO })).getByRole('button', { name }) as HTMLButtonElement
+/** 저장된 order번째(1부터) 사진의 "삭제"를 눌러 확인 창을 연다. */
+export async function openPhotoDialog(order: number) {
+  press(`${order}번 사진 삭제`)
+  await screen.findByRole('dialog', { name: DELETE_PHOTO })
 }
 
 export const notFound: Reply = {

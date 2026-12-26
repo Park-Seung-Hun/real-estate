@@ -4,6 +4,9 @@
  * 매물 상세의 기록 카드(.visit-log)와 작성 화면이 저장된 사진을 `GET /api/v1/household/visit-photos/{번호}`를 가리키는 링크와 그림으로 보인다.
  * 고른 파일을 줄이는 `web/src/photo.ts`는 모의로 바꾼다(jsdom에는 그림을 읽는 함수가 없다). 401, 403 NO_HOUSEHOLD, 404, 409 COMPLEX_NOT_INTEREST와
  * 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
+ * 008 T039 US2 저장된 사진의 삭제(008 spec US2-1~US2-3, US2-6, FR-008, FR-021, research R9, R10).
+ * 공개 표면: 작성 화면의 저장된 사진마다 있는 "삭제"(aria-label "1번 사진 삭제")가 role="dialog" "사진 삭제" 확인 창을 열고, 창의 "삭제"가
+ * `DELETE /api/v1/household/visit-photos/{번호}`를 보낸다. 사진 삭제의 404는 여기서 확인한다.
  */
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +36,7 @@ import {
   checklistBody,
   controls,
   DELETE_LOG,
+  DELETE_PHOTO,
   EDIT_ITEMS,
   fakeToPhoto,
   field,
@@ -40,17 +44,21 @@ import {
   invalidAt,
   LISTING_PATH,
   listingBody,
+  LOG_DELETED,
   LOG_ID,
   LOG_PATH,
   logCards,
   logFormReady,
   LOGS_PATH,
+  notFound,
   NOW,
   openDetail,
   openEdit,
   openEditor,
   openForm,
+  openPhotoDialog,
   permissionDenied,
+  photoDialogButton,
   photos,
   PHOTOS_PATH,
   pick,
@@ -64,6 +72,7 @@ import {
   SERVER_DETAIL,
   TYPED_BODY,
   values,
+  viewPath,
   visitLogOf,
   WRITE_LOG,
 } from './listing-page'
@@ -73,6 +82,7 @@ vi.mock('../../src/photo', () => ({ toPhoto: vi.fn() }))
 const ADD_PHOTO = '사진 추가'
 const LIMIT = '사진은 기록 하나에 10장까지 추가할 수 있습니다.'
 const UNUSABLE = '사용할 수 없는 사진입니다. 다른 사진을 골라 주세요.'
+const DELETE_WARNING = '사진이 삭제되고 되돌릴 수 없습니다.'
 const BROKEN = '사진을 불러오지 못했습니다.'
 const uploadFailed = (left: number) => `기록은 저장했습니다. 사진 ${left}장을 업로드하지 못했습니다. 다시 시도하세요.`
 const uploading = (nth: number, total: number) => `사진을 업로드하고 있습니다. (${nth}/${total})`
@@ -101,6 +111,8 @@ type Options = {
   save?: Outcome
   /** 업로드가 차례로 쓰는 응답. undefined이거나 다 쓰면 저장한다. */
   uploads?: Outcome[]
+  /** 사진 삭제가 차례로 쓰는 응답. 다 쓰면 삭제한다. */
+  deletes?: Outcome[]
 }
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -123,7 +135,7 @@ afterEach(async () => {
 })
 
 /** 기록과 그 사진 번호를 갖는 서버 흉내. 새 기록의 번호는 LOG_ID이고, 업로드한 사진은 31번부터 LOG_ID 기록의 맨 뒤에 붙는다. */
-function server({ logs = [], save, uploads = [] }: Options = {}) {
+function server({ logs = [], save, uploads = [], deletes = [] }: Options = {}) {
   let saved = logs as Log[]
   let nextPhotoId = 31
   api = mockApi((call): Outcome => {
@@ -141,6 +153,12 @@ function server({ logs = [], save, uploads = [] }: Options = {}) {
       const visitPhotoId = nextPhotoId++
       saved = saved.map((log) => (log.visitLogId === LOG_ID ? { ...log, visitPhotoIds: [...log.visitPhotoIds, visitPhotoId] } : log))
       return { status: 201, body: { visitPhotoId } }
+    }
+    if (saved.some((log) => log.visitPhotoIds.some((id) => is(call, 'DELETE', viewPath(id))))) {
+      const reply = deletes.shift()
+      if (reply) return reply
+      saved = saved.map((log) => ({ ...log, visitPhotoIds: log.visitPhotoIds.filter((id) => viewPath(id) !== call.path) }))
+      return noContent
     }
     if (call.method !== 'GET') return undefined
     if (call.path === LOGS_PATH) return { status: 200, body: { visitLogs: saved } }
@@ -167,17 +185,20 @@ const uploads = () => callsOf(api, 'POST', PHOTOS_PATH)
 /** 업로드한 사진의 photos 번호. toPhoto가 준 Blob이 그대로 본문이 아니면 -1이다. */
 const uploaded = () => uploads().map((call) => photos.findIndex((photo) => photo.picked !== null && photo.picked.blob === call.blob))
 
-const viewPath = (id: number) => `/api/v1/household/visit-photos/${id}`
+const deletion = (id: number) => `DELETE ${viewPath(id)}`
 /** 요소 안 그림의 alt와 주소 */
 const imagesIn = (element: Element) => Array.from(element.querySelectorAll('img'), (img) => [img.alt, img.getAttribute('src')])
 /** 저장된 사진의 그림. 1번부터 센다. */
 const savedImages = (ids: number[]) => ids.map((id, index) => [`${index + 1}번 사진`, viewPath(id)])
-/** "빼기" 버튼의 이름 */
-const removeNames = () =>
+/** 보이는 글자가 text인 버튼의 이름 */
+const namesOf = (text: string) =>
   screen
     .queryAllByRole('button')
-    .filter((element) => element.textContent === '빼기')
+    .filter((element) => element.textContent === text)
     .map((element) => element.getAttribute('aria-label'))
+const removeNames = () => namesOf('빼기')
+/** 저장된 사진의 "삭제" 버튼의 이름. 확인 창이 닫혀 있을 때 부른다. */
+const deleteNames = () => namesOf('삭제')
 
 /** 저장된 사진(saved는 사진 번호) 다음에 고른 사진(picked는 photos의 번호)이 이어지는 순서로 보이고, "빼기"는 고른 사진에만 있다. */
 async function expectPhotos(saved: number[], picked: number[]) {
@@ -584,9 +605,9 @@ describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008 research R9
     await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, EDIT_ITEMS], 'POST', LOGS_PATH, [])
   })
 
-  it('008/FR-021 008 research R9: 수정 화면에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "기록 삭제"가 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
+  it('008/FR-021 008 research R9: 수정 화면에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "삭제", "기록 삭제"가 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
     await openEditWith([11])
-    await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, DELETE_LOG], 'PUT', LOG_PATH, [11])
+    await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, '1번 사진 삭제', DELETE_LOG], 'PUT', LOG_PATH, [11])
   })
 })
 
@@ -662,5 +683,157 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
       ['2번 사진', viewPath(10)],
       ['3번 사진', previewOf(1)],
     ])
+  })
+})
+
+describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6, 008/FR-008, 008/FR-021)', () => {
+  const dialog = () => screen.queryByRole('dialog')
+  /** order번째 사진의 "삭제"를 누르고 확인 창의 "삭제"를 누른다. */
+  async function confirmDelete(order: number) {
+    await openPhotoDialog(order)
+    fireEvent.click(photoDialogButton('삭제'))
+  }
+
+  it('008/US2-1 008/FR-008: 저장된 사진의 "삭제"가 확인 창을 열고, 취소하면 요청이 없으며, 확인하면 그 사진만 없어져 남은 사진의 순서를 다시 세고 입력한 값과 고른 사진은 그대로다', async () => {
+    await openEditWith([11, 12, 13])
+    fillTyped()
+    await pickPhotos(1)
+    const typed = values()
+    // 고른 사진에는 "삭제"가 없다
+    expect(deleteNames()).toEqual(['1번 사진 삭제', '2번 사진 삭제', '3번 사진 삭제'])
+
+    await openPhotoDialog(2)
+    expect(dialog()?.textContent).toContain(DELETE_WARNING)
+    fireEvent.click(photoDialogButton('취소'))
+    await waitFor(() => expect(dialog()).toBeNull())
+    await settle()
+    expect(changes()).toEqual([])
+    await expectPhotos([11, 12, 13], [1])
+
+    await confirmDelete(2)
+    await expectPhotos([11, 13], [1])
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(deleteNames()).toEqual(['1번 사진 삭제', '2번 사진 삭제'])
+    expect(changes()).toEqual([deletion(12)])
+    expect(notices()).toEqual([])
+    expect(values()).toEqual(typed)
+  })
+
+  it('008/US2-2 008/FR-008: 고른 사진의 "빼기"는 확인 창 없이 그 사진을 없애고, 저장해도 업로드되지 않는다', async () => {
+    await openEditWith([11])
+    await pickPhotos(1, 2)
+    press('2번 사진 빼기')
+    expect(dialog()).toBeNull()
+    await expectPhotos([11], [2])
+    expect(changes()).toEqual([])
+
+    press(SAVE_LOG)
+    await savedToDetail()
+    expect(changes()).toEqual([UPDATE, UPLOAD])
+    expect(uploaded()).toEqual([2])
+  })
+
+  it('008/US2-3 008/FR-008: 이미 삭제된 사진이라 404면 확인 창이 닫히고 안내 없이 그 사진만 화면에서 없어진다', async () => {
+    await openEditWith([11, 12], { deletes: [notFound] })
+    await confirmDelete(1)
+    await expectPhotos([12], [])
+    await settle()
+    expect(changes()).toEqual([deletion(11)])
+    expect(dialog()).toBeNull()
+    expect(notices()).toEqual([])
+    for (const text of [RETRY, LOG_DELETED]) expect(bodyText()).not.toContain(text)
+    expect(inputsDisabled()).toEqual(all(false))
+  })
+
+  /** 삭제가 실패하면 확인 창이 닫히고 사진 아래에 안내가 보이며 사진과 입력한 값이 남는다. 다시 삭제하면 없어진다. */
+  async function deleteFails(reply: Outcome) {
+    await openEditWith([11, 12], { deletes: [reply] })
+    fillTyped()
+    await pickPhotos(1)
+    const typed = values()
+    await confirmDelete(2)
+    await screen.findByText(RETRY)
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(notices()).toEqual([RETRY])
+    expectInOrder(screen.getByRole('img', { name: '3번 사진' }), screen.getByRole('alert'), field('메모'))
+    await expectPhotos([11, 12], [1])
+    expect(values()).toEqual(typed)
+    expect(inputsDisabled()).toEqual(all(false))
+
+    await confirmDelete(2)
+    await expectPhotos([11], [1])
+    expect(changes()).toEqual([deletion(12), deletion(12)])
+  }
+
+  it('008/US2-6: 사진 삭제가 500이면 확인 창이 닫히고 사진 아래에 안내가 보이며 사진과 입력한 값이 남고, 다시 삭제할 수 있다', () =>
+    deleteFails(serverError))
+  it('008/US2-6: 사진 삭제가 네트워크 오류면 확인 창이 닫히고 사진 아래에 안내가 보이며 사진과 입력한 값이 남고, 다시 삭제할 수 있다', () =>
+    deleteFails(networkError))
+
+  it('008/FR-006 008 research R9: 사진 안내는 저장된 사진을 삭제하면 응답 전에 사라진다', async () => {
+    await openEditWith([11, 12])
+    pick(0)
+    await screen.findByText(UNUSABLE)
+    await settle()
+    const hold = holdNext('DELETE', viewPath(11))
+    await confirmDelete(1)
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    expect(notices()).toEqual([])
+    act(() => hold.release())
+    await expectPhotos([12], [])
+  })
+
+  /**
+   * 1번 사진(번호 id)의 삭제를 두 번 눌러도 요청이 하나이고, 응답 전에는 활성이던 names와 이미 비활성인 locked, 확인 창의 두 버튼, 입력란이 비활성이다.
+   * 응답이 오고 확인 창이 닫힐 때까지 기다린다.
+   */
+  async function expectDisabledWhileDeleting(id: number, names: string[], locked: string[] = []) {
+    const disabled = () => [...names, ...locked].map((name) => button(name).disabled)
+    expect(disabled()).toEqual([...names.map(() => false), ...locked.map(() => true)])
+    const at = changes().length
+    const hold = holdNext('DELETE', viewPath(id))
+    await confirmDelete(1)
+    fireEvent.click(photoDialogButton('삭제'))
+    await waitFor(() => expect(hold.held).toBe(true))
+    await settle()
+    expect(disabled()).toEqual([...names, ...locked].map(() => true))
+    expect(['삭제', '취소'].map((name) => photoDialogButton(name).disabled)).toEqual([true, true])
+    expect(inputsDisabled()).toEqual(all(true))
+    press(SAVE_LOG)
+    await settle()
+    expect(changes().slice(at)).toEqual([deletion(id)])
+
+    act(() => hold.release())
+    await waitFor(() => expect(dialog()).toBeNull())
+    await settle()
+  }
+
+  it('008/FR-021 008 research R10: 수정 화면에서 사진 삭제의 응답 전에 두 번 눌러도 요청이 하나이고 "기록 저장", "사진 추가", "빼기", "삭제", "기록 삭제"와 입력란이 비활성이며, 응답이 오면 다시 활성이다', async () => {
+    await openEditWith([11, 12])
+    await pickPhotos(1)
+    await expectDisabledWhileDeleting(11, [SAVE_LOG, ADD_PHOTO, '1번 사진 삭제', '2번 사진 삭제', '3번 사진 빼기', DELETE_LOG])
+    await expectPhotos([12], [1])
+    expect([SAVE_LOG, ADD_PHOTO, '1번 사진 삭제', '2번 사진 빼기', DELETE_LOG].map((name) => button(name).disabled)).toEqual(
+      Array<boolean>(5).fill(false),
+    )
+    expect(inputsDisabled()).toEqual(all(false))
+  })
+
+  it('008/FR-008 008/FR-021 008 research R9: 새 기록의 업로드가 실패하면 이미 업로드한 사진에 "삭제"가 있고, 삭제의 응답 전에 두 번 눌러도 요청이 하나이며 "기록 저장", "사진 추가", "빼기", "삭제", "항목 편집"과 입력란이 비활성이고, 응답이 온 뒤에도 입력란과 "항목 편집"은 비활성이다', async () => {
+    await saveUntilFailed(3, [undefined, undefined, serverError], 1)
+    await expectPhotos([31, 32], [3])
+    expect(deleteNames()).toEqual(['1번 사진 삭제', '2번 사진 삭제'])
+
+    await expectDisabledWhileDeleting(31, [SAVE_LOG, ADD_PHOTO, '1번 사진 삭제', '2번 사진 삭제', '3번 사진 빼기'], [EDIT_ITEMS])
+    await expectPhotos([32], [3])
+    expect([SAVE_LOG, ADD_PHOTO, '1번 사진 삭제', '2번 사진 빼기'].map((name) => button(name).disabled)).toEqual(
+      Array<boolean>(4).fill(false),
+    )
+    expect([...inputsDisabled(), button(EDIT_ITEMS).disabled]).toEqual([...all(true), true])
+    // 삭제는 남은 고른 사진의 안내를 바꾸지 않는다
+    await expectUploadFailed(1)
   })
 })
