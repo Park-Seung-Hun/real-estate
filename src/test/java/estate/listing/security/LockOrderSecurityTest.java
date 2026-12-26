@@ -87,6 +87,7 @@ import estate.support.VisitPhotos.Photo;
  * 두 행이 잠겨 있지 않음(008 research R5). 업로드는 잠그기 전에 파일을 저장하므로 거절되어도 파일은 남는다.
  * 008 B5(사진 삭제 몫): 구성원 제거, 나가기, 가구 삭제와 사진 삭제가 가구 행에서, 같은 사진의 삭제 둘, 기록 삭제, 매물 삭제와 사진 삭제가
  * 매물 행에서 줄 서는 순서(008 research R5).
+ * 008 B5(삭제와 겹치는 업로드 몫): 기록 삭제, 매물 삭제와 사진 업로드가 매물 행에서, 가구 삭제와 사진 업로드가 가구 행에서 줄 서는 두 순서(008 research R5).
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -1247,6 +1248,103 @@ class LockOrderSecurityTest {
         World w = households.world();
         long listing = listingWithInterest(w);
         expectPhotoDeletionNotFoundAfter(w, listing, savedLog(w.memberA(), listing, -1), deleteListing(w.memberA(), listing));
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 매물 행 잠금 뒤에 사진이 있는 기록의 삭제, 그 기록의 사진 업로드가 줄 서면 기록 삭제가 204, 업로드가 404 NOT_FOUND이고 사진 행이 없으며 원래 사진의 파일은 없어지고 업로드한 파일 하나만 남는다(기록 삭제나 업로드의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(1)이나 awaitWaiting(2)에서, 업로드가 잠근 뒤 기록을 다시 읽지 않으면 404가 아니게 되어 실패)")
+    void uploadAfterLogDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        MvcResult upload = uploadQueuedAfter(w, log, () -> HouseholdLock.holdingListing(dataSource, listing), deleteLog(w.memberA(), log));
+
+        expectExactProblem(upload, 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 매물 행 잠금 뒤에 사진 업로드, 그 기록의 삭제가 줄 서면 업로드가 201, 기록 삭제가 204이고 사진 행과 파일이 모두 없다(업로드의 매물 행 for update를 지우면 업로드가 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void logDeletionAfterUploadRemovesPhoto() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        expectUploadedPhotoRemovedBy(w, log, HouseholdLock.holdingListing(dataSource, listing), deleteLog(w.memberA(), log));
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 매물 행 잠금 뒤에 사진이 있는 매물의 삭제, 그 매물의 기록에 사진 업로드가 줄 서면 매물 삭제가 204, 업로드가 404 NOT_FOUND이고 사진 행이 없으며 원래 사진의 파일은 없어지고 업로드한 파일 하나만 남는다(업로드의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(2)에서 실패)")
+    void uploadAfterListingDeletionIsNotFound() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        MvcResult upload = uploadQueuedAfter(w, log, () -> HouseholdLock.holdingListing(dataSource, listing), deleteListing(w.memberA(), listing));
+
+        expectExactProblem(upload, 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 매물 행 잠금 뒤에 사진 업로드, 그 매물의 삭제가 줄 서면 업로드가 201, 매물 삭제가 204이고 사진 행과 파일이 모두 없다(업로드의 매물 행 for update를 지우면 업로드가 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void listingDeletionAfterUploadRemovesPhoto() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        expectUploadedPhotoRemovedBy(w, log, HouseholdLock.holdingListing(dataSource, listing), deleteListing(w.memberA(), listing));
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 가구 행 잠금 뒤에 사진이 있는 가구의 삭제, 구성원의 사진 업로드가 줄 서면 가구 삭제가 204, 업로드가 403 NO_HOUSEHOLD이고 사진 행이 없으며 원래 사진의 파일은 없어지고 업로드한 파일 하나만 남는다(업로드의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서 실패)")
+    void uploadAfterHouseholdDeletionIsForbidden() throws Exception {
+        World w = households.world();
+        long log = savedLog(w.memberA(), listingWithInterest(w), -1);
+
+        MvcResult upload = uploadQueuedAfter(w, log, () -> HouseholdLock.holding(dataSource, w.householdA()),
+                write(delete("/api/v1/household"), w.ownerA()));
+
+        expectNoHousehold(upload);
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US3-7: 가구 행 잠금 뒤에 구성원의 사진 업로드, 가구 삭제가 줄 서면 업로드가 201, 가구 삭제가 204이고 사진 행과 파일이 모두 없다(업로드의 가구 행 공유 잠금을 지우면 업로드가 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void householdDeletionAfterUploadRemovesPhoto() throws Exception {
+        World w = households.world();
+        long log = savedLog(w.memberA(), listingWithInterest(w), -1);
+
+        expectUploadedPhotoRemovedBy(w, log, HouseholdLock.holding(dataSource, w.householdA()), write(delete("/api/v1/household"), w.ownerA()));
+    }
+
+    /**
+     * 사진 한 장이 있는 memberA의 기록이 없어지는 삭제 뒤에 그 기록의 업로드가 이 잠금 뒤에 줄 서면 삭제 204이고, 사진 행이 없으며
+     * 업로드가 잠그기 전에 저장한 파일 하나만 남는다. 업로드의 응답을 준다.
+     */
+    private MvcResult uploadQueuedAfter(World w, long log, Callable<HouseholdLock> lock, MockHttpServletRequestBuilder deletion)
+            throws Exception {
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        Photo original = photos.insert(log);
+        photos.expectExactly(List.of(original));
+
+        List<MvcResult> results = queued(lock.call(), deletion, uploadPhoto(w.memberA(), log));
+
+        expectStatus(results.get(0), 204);
+        assertThat(photos.rows(log)).as("사진 행이 없다").isEmpty();
+        assertThat(store.keys()).as("업로드한 파일만 남아 정리 대상이 된다").hasSize(1).doesNotContain(original.key());
+        return results.get(1);
+    }
+
+    /** memberA의 업로드 뒤에 그 기록이 없어지는 삭제가 이 잠금 뒤에 줄 서면 업로드 201, 삭제 204이고 업로드한 사진의 행과 파일이 없다. */
+    private void expectUploadedPhotoRemovedBy(World w, long log, HouseholdLock held, MockHttpServletRequestBuilder deletion) throws Exception {
+        List<MvcResult> results = queued(held, uploadPhoto(w.memberA(), log), deletion);
+
+        expectStatus(results.get(0), 201);
+        expectStatus(results.get(1), 204);
+        assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("삭제가 업로드한 파일 하나를 삭제했다").hasSize(1);
+        new VisitPhotos(jdbc, store, cipher).expectOnly(List.of(), List.of());
+    }
+
+    private static MockHttpServletRequestBuilder uploadPhoto(Person person, long visitLogId) {
+        return VisitPhotos.uploadRequest(String.valueOf(visitLogId), Jpegs.baseline(8, 8)).cookie(person.cookie());
     }
 
     /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 사진 삭제가 가구 행에서 줄 서면 떠나기 204, 삭제 403이고 사진 행과 파일이 그대로다. */

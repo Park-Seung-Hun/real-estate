@@ -6,6 +6,8 @@ import static estate.support.Https.https;
 import static estate.support.LogCapture.atDebugLevel;
 import static estate.support.LogCapture.logSince;
 import static estate.support.ProblemExpectations.expectExactProblem;
+import static estate.support.VisitPhotos.OTHER_FINGERPRINT;
+import static estate.support.VisitPhotos.expectKeptWarning;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -96,8 +98,6 @@ class VisitPhotoSecurityTest {
     /** 아무 데도 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값. */
     private static final List<String> MISSING = List.of(String.valueOf(Long.MAX_VALUE), "0", "abc", "9223372036854775808");
     private static final String OTHER_ORIGIN = "https://evil.example.com";
-    /** 이 데이터베이스의 것이 아닌 표식. */
-    private static final String OTHER_FINGERPRINT = "1234567890123456789/other_database";
     /** 짝이 다르다는 경고의 글. */
     private static final String MISMATCH_WARNING = "사진 버킷이 다른 데이터베이스와 짝지어져 있습니다";
     private static final String BOUNDARY = "photo-boundary";
@@ -401,7 +401,7 @@ class VisitPhotoSecurityTest {
 
         for (MvcResult result : List.of(uploaded, list, viewed)) {
             assertThat(wholeOf(result)).as(result.getRequest().getMethod() + " " + result.getRequest().getRequestURI())
-                    .doesNotContain(photo.key(), uuidOf(photo), endpoint, bucket);
+                    .doesNotContain(photo.key(), photo.uuid(), endpoint, bucket);
         }
         expectHeader(viewed, HttpHeaders.CONTENT_TYPE, "image/jpeg");
         expectHeader(viewed, "X-Content-Type-Options", "nosniff");
@@ -590,8 +590,8 @@ class VisitPhotoSecurityTest {
         assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
         String logged = logSince(logStart, output);
         assertThat(logged.lines().filter(line -> line.contains(MISMATCH_WARNING))).hasSize(1).allMatch(line -> line.contains("WARN"));
-        assertThat(logged).as("파일을 남겼다는 경고").contains("사진 파일 1개를 삭제하지 못했습니다");
-        assertThat(logged).doesNotContain(photos.fingerprint(), OTHER_FINGERPRINT, photo.key());
+        expectKeptWarning(logged, List.of(photo));
+        assertThat(logged).doesNotContain(photos.fingerprint(), OTHER_FINGERPRINT);
     }
 
     @Test
@@ -603,6 +603,30 @@ class VisitPhotoSecurityTest {
         expectDeletedWithoutFile(photo);
 
         assertThat(store.marker()).as("표식을 만들지 않는다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("008/FR-019 008/FR-024: 표식 읽기만 실패하면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않는다. 파일 1개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 로그에 없다")
+    void unreadableMarkerKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
+        Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        store.failMarkerReads();
+        int logStart = output.getAll().length();
+
+        expectDeletedWithoutFile(photo);
+
+        expectKeptWarning(logSince(logStart, output), List.of(photo));
+    }
+
+    @Test
+    @DisplayName("008/FR-019 008/SC-007 008/US3-5: 저장소의 모든 호출이 실패하면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않는다. 파일 1개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 로그에 없다")
+    void stoppedStoreKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
+        Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        store.failAlways();
+        int logStart = output.getAll().length();
+
+        expectDeletedWithoutFile(photo);
+
+        expectKeptWarning(logSince(logStart, output), List.of(photo));
     }
 
     @Test
@@ -622,7 +646,9 @@ class VisitPhotoSecurityTest {
 
         assertThat(store.deleteCalls()).as("전제: 두 번 모두 파일 삭제를 요청했다").containsExactly(List.of(deleted.key()), List.of(fileKept.key()));
         assertThat(store.keys()).as("전제: 파일 삭제가 실패했다").containsExactly(fileKept.key());
-        assertThat(logSince(logStart, output)).contains("사진 파일 1개를 삭제하지 못했습니다").doesNotContain(uuidOf(deleted), uuidOf(fileKept));
+        String logged = logSince(logStart, output);
+        expectKeptWarning(logged, List.of(fileKept));
+        assertThat(logged).doesNotContain(deleted.uuid());
     }
 
     /** 작성자 owner의 삭제가 204이고 사진 행이 없으며, 파일은 그대로이고 저장소가 삭제 요청을 받지 않았다. */
@@ -644,11 +670,6 @@ class VisitPhotoSecurityTest {
 
     private static MockHttpServletRequestBuilder deleteFromOtherOrigin(Photo photo) {
         return https(MockMvcRequestBuilders.delete(VisitPhotos.photoPath(String.valueOf(photo.id())))).header(HttpHeaders.ORIGIN, OTHER_ORIGIN);
-    }
-
-    /** 오브젝트 키에서 가구 번호를 뺀 부분. */
-    private static String uuidOf(Photo photo) {
-        return photo.key().substring(photo.key().indexOf('/') + 1);
     }
 
     /** member가 사진이 있는 기록을 남기고 가구를 떠나면 403 NO_HOUSEHOLD, 다른 가구에 들어간 뒤에는 404이고 남은 owner는 그대로 본다. */

@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 
 import estate.common.crypto.ColumnCipher;
@@ -39,7 +40,7 @@ import estate.support.VisitPhotos.Photo;
 
 /**
  * 008 US1 사진 추가와 함께 보기의 서버 시나리오(FR-005~FR-007, FR-009, FR-013)와 업로드 용량의 경계(FR-006),
- * US2 사진 하나 삭제의 서버 시나리오(FR-008, FR-009).
+ * US2 사진 하나 삭제의 서버 시나리오(FR-008, FR-009), US3 떠난 사람의 사진 보존과 멈춘 저장소(FR-016, FR-020).
  * 메타데이터와 구조의 경계는 JpegMetadataTest가, 거절되는 순서와 다른 가구는 VisitPhotoSecurityTest가 본다. 용량 상한은 이 클래스에서만 작게 둔다.
  */
 @LoginIntegrationTest
@@ -221,6 +222,46 @@ class VisitPhotoTest {
         long uploaded = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.baseline(16, 8));
 
         assertThat(photoIds(logIn(owner, log))).containsExactly(saved.get(0).id(), saved.get(2).id(), uploaded);
+    }
+
+    @Test
+    @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 가구를 나가도 owner의 목록에 그 사진 번호가 있고 같은 그림으로 보인다")
+    void photoStaysAfterMemberLeaves() throws Exception {
+        expectPhotoStaysAfter(write(delete("/api/v1/household/membership"), member));
+    }
+
+    @Test
+    @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 제거되어도 owner의 목록에 그 사진 번호가 있고 같은 그림으로 보인다")
+    void photoStaysAfterMemberRemoval() throws Exception {
+        expectPhotoStaysAfter(write(delete("/api/v1/household/members/" + member.userId()), owner));
+    }
+
+    @Test
+    @DisplayName("008/FR-020 008/SC-009: 저장소의 모든 호출이 실패하는 동안에도 사진이 있는 매물의 조회와 기록 목록은 200, 사진 없는 기록의 작성은 201, 수정과 삭제는 204다")
+    void stoppedStoreKeepsListingAndVisitLogsUsable() throws Exception {
+        long photo = photos.insert(log).id();
+        store.failAlways();
+
+        ListingWrite.read(mvc, owner.cookie(), listing);
+        assertThat(photoIds(logIn(owner, log))).containsExactly(photo);
+        String withoutPhoto = String.valueOf(VisitLogs.create(mvc, owner.cookie(), listing, today.minusDays(1)));
+        String body = VisitLogs.updateBody(today.minusDays(1), List.of(), "고친 가짜 메모", 3);
+        assertThat(mvc.perform(VisitLogs.updateRequest(withoutPhoto, body).cookie(owner.cookie())).andReturn().getResponse().getStatus())
+                .as("기록 수정").isEqualTo(204);
+        assertThat(mvc.perform(VisitLogs.deleteRequest(withoutPhoto).cookie(owner.cookie())).andReturn().getResponse().getStatus())
+                .as("기록 삭제").isEqualTo(204);
+    }
+
+    /** member가 사진이 있는 기록을 남기고 가구를 떠나도(204) owner가 목록과 보기로 그 사진을 본다. */
+    private void expectPhotoStaysAfter(MockHttpServletRequestBuilder departure) throws Exception {
+        long memberLog = VisitLogs.create(mvc, member.cookie(), listing, today);
+        byte[] jpeg = Jpegs.baseline(16, 8);
+        long photo = photos.insert(memberLog, jpeg).id();
+
+        assertThat(mvc.perform(departure).andReturn().getResponse().getStatus()).as("떠나기").isEqualTo(204);
+
+        assertThat(photoIds(logIn(owner, memberLog))).containsExactly(photo);
+        expectPicture(owner, photo, jpeg);
     }
 
     /** 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */
