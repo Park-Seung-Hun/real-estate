@@ -1,6 +1,7 @@
 package estate.schema;
 
 import static estate.support.Constraints.assertConstraint;
+import static estate.support.Constraints.assertNotNullViolation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -94,10 +95,10 @@ class NotificationSchemaTest {
         assertThat(deliveriesOf(trade)).isEqualTo(2);
         jdbc.sql("delete from notification_delivery where trade_id = :t").param("t", trade).update();
 
-        assertThatThrownBy(() -> insertDelivery(null, "거래 신규", trade, now, null)).satisfies(e -> assertNotNull(e, "user_id"));
-        assertThatThrownBy(() -> insertDelivery(user, null, trade, now, null)).satisfies(e -> assertNotNull(e, "kind"));
-        assertThatThrownBy(() -> insertDelivery(user, "거래 신규", null, now, null)).satisfies(e -> assertNotNull(e, "trade_id"));
-        assertThatThrownBy(() -> insertDelivery(user, "거래 신규", trade, null, null)).satisfies(e -> assertNotNull(e, "created_at"));
+        assertThatThrownBy(() -> insertDelivery(null, "거래 신규", trade, now, null)).satisfies(e -> assertNotNullViolation(e, "user_id"));
+        assertThatThrownBy(() -> insertDelivery(user, null, trade, now, null)).satisfies(e -> assertNotNullViolation(e, "kind"));
+        assertThatThrownBy(() -> insertDelivery(user, "거래 신규", null, now, null)).satisfies(e -> assertNotNullViolation(e, "trade_id"));
+        assertThatThrownBy(() -> insertDelivery(user, "거래 신규", trade, null, null)).satisfies(e -> assertNotNullViolation(e, "created_at"));
     }
 
     @Test
@@ -170,11 +171,6 @@ class NotificationSchemaTest {
 
     private Instant databaseNow() {
         return jdbc.sql("select now()").query(Timestamp.class).single().toInstant();
-    }
-
-    private static void assertNotNull(Throwable e, String column) {
-        assertThat(cause(e).getSQLState()).isEqualTo("23502");
-        assertThat(cause(e).getServerErrorMessage().getColumn()).isEqualTo(column);
     }
 
     /** 무결성 위반의 원인인 드라이버 예외. */

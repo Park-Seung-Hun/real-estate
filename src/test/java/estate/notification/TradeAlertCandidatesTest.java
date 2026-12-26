@@ -139,8 +139,7 @@ class TradeAlertCandidatesTest {
         Person owner = households.newPerson();
         long complex = interestOf(owner, DAY_BEFORE, DAY_BEFORE, DAY_BEFORE);
         Person member = households.addMember(owner);
-        households.joinedAt(member, DAY_BEFORE);
-        households.tradeAlertOnAt(member, DAY_BEFORE);
+        households.receivesSince(member, DAY_BEFORE);
         long trade = change("한 명만 발송 기록이 있음", complex, "신규", OBSERVED);
         long existing = complexes.delivery(owner.userId(), trade, "거래 신규", HOUR_AFTER, HOUR_AFTER);
         clock.freezeAt(NOW);

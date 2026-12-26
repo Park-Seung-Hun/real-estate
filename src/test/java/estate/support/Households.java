@@ -157,6 +157,12 @@ public final class Households {
                 .param("at", Complexes.timestamp(at)).param("u", person.userId()).update());
     }
 
+    /** 이 시각부터 가구에 있고 거래 알림을 켠 사람으로 바꾼다. */
+    public void receivesSince(Person person, Instant at) {
+        joinedAt(person, at);
+        tradeAlertOnAt(person, at);
+    }
+
     /** HTTPS 요청에 이 사람의 세션 쿠키를 붙인다. */
     public static MockHttpServletRequestBuilder secure(MockHttpServletRequestBuilder builder, Person person) {
         return Https.https(builder).cookie(person.cookie());

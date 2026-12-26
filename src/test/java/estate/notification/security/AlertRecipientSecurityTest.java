@@ -363,7 +363,7 @@ class AlertRecipientSecurityTest {
     }
 
     private void run() {
-        clock.freezeAt(clock.instant().truncatedTo(ChronoUnit.MICROS));
+        clock.freezeNow();
         notificationRun.run();
     }
 
@@ -377,7 +377,7 @@ class AlertRecipientSecurityTest {
     private Recipient ownerWatching(long complexId, Instant addedAt) throws Exception {
         Recipient owner = login("owner", true);
         long household = households.createHousehold(owner.person());
-        satisfy(owner);
+        households.receivesSince(owner.person(), dayBefore);
         complexes.interest(household, complexId, addedAt);
         return owner;
     }
@@ -385,13 +385,8 @@ class AlertRecipientSecurityTest {
     /** eligible의 초대로 같은 가구에 들어온다. 들어온 시각과 켠 시각은 이력보다 하루 앞이다. */
     private Recipient joinEligible(Recipient member) throws Exception {
         households.accept(member.person(), households.invite(eligible.person(), 3));
-        satisfy(member);
+        households.receivesSince(member.person(), dayBefore);
         return member;
-    }
-
-    private void satisfy(Recipient recipient) {
-        households.joinedAt(recipient.person(), dayBefore);
-        households.tradeAlertOnAt(recipient.person(), dayBefore);
     }
 
     private void leave(Recipient member) throws Exception {

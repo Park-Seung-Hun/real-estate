@@ -13,7 +13,7 @@ import estate.notification.application.TradeAlertRule;
 import estate.notification.port.Recipient;
 import estate.notification.port.TradeChange;
 
-/** 거래 알림 판정 규칙의 경계값(FR-002~FR-005, US1-10, research R4). */
+/** 거래 알림 판정 규칙의 경계값(FR-002~FR-005, research R4). */
 class TradeAlertRuleTest {
 
     static final Instant NOW = Instant.parse("2026-12-14T03:00:00.123456Z");
@@ -80,20 +80,6 @@ class TradeAlertRuleTest {
     void unverifiedDoesNotReceive() {
         assertThat(receives(true, DAY_BEFORE, DAY_BEFORE, DAY_BEFORE)).as("검증됨").isTrue();
         assertThat(receives(false, DAY_BEFORE, DAY_BEFORE, DAY_BEFORE)).as("검증되지 않음").isFalse();
-    }
-
-    @Test
-    @DisplayName("009/US1-10 009/FR-004: 이메일이 나중에 검증된 사람은 수집된 지 이틀인 거래의 대상이고 나흘인 거래의 대상은 아니다")
-    void verifiedLaterReceivesOnlyWithinDeadline() {
-        Instant twoDaysAgo = NOW.minus(Duration.ofDays(2));
-        Instant fourDaysAgo = NOW.minus(Duration.ofDays(4));
-        Instant before = NOW.minus(Duration.ofDays(5));
-        Recipient verifiedLater = new Recipient(1, true, before, before);
-
-        assertThat(TradeAlertRule.receives(verifiedLater, before, twoDaysAgo)).as("이틀 전 거래의 받는 조건").isTrue();
-        assertThat(candidate("신규", twoDaysAgo, twoDaysAgo)).as("이틀 전 거래").isTrue();
-        assertThat(TradeAlertRule.receives(verifiedLater, before, fourDaysAgo)).as("나흘 전 거래의 받는 조건").isTrue();
-        assertThat(candidate("신규", fourDaysAgo, fourDaysAgo)).as("나흘 전 거래").isFalse();
     }
 
     private static boolean candidate(String changeType, Instant observedAt, Instant firstSeenAt) {

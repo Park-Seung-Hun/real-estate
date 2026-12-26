@@ -241,7 +241,7 @@ class NotificationCascadeSecurityTest {
     private Recipient eligibleOwner(long complex) throws Exception {
         Recipient recipient = login();
         complexes.interest(households.createHousehold(recipient.person()), complex, daysAgo(2));
-        satisfy(recipient);
+        households.receivesSince(recipient.person(), daysAgo(2));
         return recipient;
     }
 
@@ -251,7 +251,7 @@ class NotificationCascadeSecurityTest {
         complexes.interest(households.createHousehold(inviter), complex, daysAgo(2));
         Recipient recipient = login();
         households.accept(recipient.person(), households.invite(inviter, 3));
-        satisfy(recipient);
+        households.receivesSince(recipient.person(), daysAgo(2));
         return recipient;
     }
 
@@ -259,11 +259,6 @@ class NotificationCascadeSecurityTest {
         String id = "overlap-" + UUID.randomUUID();
         String email = id + "@example.com";
         return new Recipient(households.newPerson(GoogleAccount.of(id, email)), email);
-    }
-
-    private void satisfy(Recipient recipient) {
-        households.joinedAt(recipient.person(), daysAgo(2));
-        households.tradeAlertOnAt(recipient.person(), daysAgo(2));
     }
 
     private Instant daysAgo(int days) {

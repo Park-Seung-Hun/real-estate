@@ -1,6 +1,8 @@
 package estate.notification.security;
 
+import static estate.support.LogCapture.DELIVERY_FAILED;
 import static estate.support.LogCapture.atDebugLevel;
+import static estate.support.LogCapture.expectDeliveryFailure;
 import static estate.support.LogCapture.logSince;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,7 +67,6 @@ class NotificationLeakSecurityTest {
     private static final String FROM = "alerts@example.com";
     private static final String PASSWORD = "leak-check-mail-password";
     private static final List<String> LOGGERS = List.of("estate", "org.springframework.mail");
-    private static final String FAILED = "알림 발송 실패";
 
     @Autowired
     MockMvc mvc;
@@ -94,12 +95,11 @@ class NotificationLeakSecurityTest {
         Instant dayBefore = observed.minus(Duration.ofDays(1));
         person = households.newPerson(GoogleAccount.of("leak-check-" + UUID.randomUUID(), RECIPIENT));
         long household = households.createHousehold(person);
-        households.joinedAt(person, dayBefore);
-        households.tradeAlertOnAt(person, dayBefore);
+        households.receivesSince(person, dayBefore);
         complex = complexes.complex("예시마을 1단지");
         complexes.interest(household, complex, dayBefore);
         complexes.changedTrade(complex, "신규", 90000, observed);
-        clock.freezeAt(clock.instant().truncatedTo(ChronoUnit.MICROS));
+        clock.freezeNow();
     }
 
     @Test
@@ -160,9 +160,9 @@ class NotificationLeakSecurityTest {
                 .hasSize(accepted || behavior == Behavior.NO_REPLY ? 1 : 0);
         expectNoSecret(log);
         if (accepted) {
-            assertThat(log).doesNotContain(FAILED);
+            assertThat(log).doesNotContain(DELIVERY_FAILED);
         } else {
-            expectFailure(log, delivery.id(), behavior == Behavior.REJECT ? "MailSendException" : "\\w+Exception");
+            expectDeliveryFailure(log, delivery.id(), behavior == Behavior.REJECT ? "MailSendException" : "\\w+Exception");
         }
     }
 
@@ -173,32 +173,24 @@ class NotificationLeakSecurityTest {
         assertThat(FakeMailServer.receivedBy(RECIPIENT)).hasSize(1);
         String log = logSince(logStart, output);
         expectNoSecret(log);
-        assertThat(log).doesNotContain(FAILED);
+        assertThat(log).doesNotContain(DELIVERY_FAILED);
 
         FakeMailServer.willDo(RECIPIENT, Behavior.REJECT);
         logStart = output.getAll().length();
         assertThat(send(sender(), 4102)).as("거절").isFalse();
         log = logSince(logStart, output);
         expectNoSecret(log);
-        expectFailure(log, 4102, "MailSendException");
+        expectDeliveryFailure(log, 4102, "MailSendException");
 
         logStart = output.getAll().length();
         assertThat(send(failingAuthentication(), 4103)).as("인증 실패").isFalse();
         log = logSince(logStart, output);
         expectNoSecret(log);
-        expectFailure(log, 4103, "\\w+Exception");
+        expectDeliveryFailure(log, 4103);
     }
 
     private static void expectNoSecret(String log) {
         assertThat(log).doesNotContain(RECIPIENT, FROM, PASSWORD);
-    }
-
-    /** 실패의 로그는 WARN 한 줄이고 그 문장 뒤에 발송 기록 번호와 예외 클래스 이름이 있다. */
-    private static void expectFailure(String log, long deliveryId, String exceptionName) {
-        assertThat(log.lines().filter(line -> line.contains(FAILED))).singleElement().asString()
-                .contains("WARN")
-                .containsPattern(FAILED + ".*(?<!\\d)" + deliveryId + "(?!\\d)")
-                .containsPattern(FAILED + ".*\\b" + exceptionName + "\\b");
     }
 
     private boolean send(JavaMailSenderImpl sender, long deliveryId) {

@@ -29,7 +29,7 @@ import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
 
-/** 알림 설정 조회와 저장의 시나리오(009 US2). 확인 순서와 틀린 본문의 pointer는 NotificationSettingSecurityTest가 본다. */
+/** 알림 설정 조회와 저장의 시나리오(009 US2). 확인 순서와 틀린 본문의 pointer와 문구는 NotificationSettingSecurityTest가 본다. */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
 class NotificationSettingsApiTest {
@@ -76,14 +76,6 @@ class NotificationSettingsApiTest {
         save(unverified, false);
 
         expectSettings(unverified, false, false);
-    }
-
-    @Test
-    @DisplayName("009/FR-019: 켬과 끔이 아닌 값의 저장은 400이고 거래 알림을 켤지 끌지 골라 달라는 문구를 준다")
-    void invalidValueMessage() throws Exception {
-        mvc.perform(write(put(PATH), person).contentType(MediaType.APPLICATION_JSON).content("{\"tradeAlertOn\": \"on\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors[0].detail").value("거래 알림을 켤지 끌지 골라 주세요."));
     }
 
     @Test

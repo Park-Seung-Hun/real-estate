@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -222,7 +221,7 @@ class LoginFlowTest {
     @DisplayName("009/FR-015 009/US1-9: 처음 로그인하면 켠 시각이 로그인 시각인 알림 설정 행이 하나 생기고, 다시 로그인해도 켠 시각이 바뀌지 않는다")
     void 처음_로그인하면_알림_설정이_켜진_상태로_생기고_다시_로그인해도_그대로다() throws Exception {
         GoogleAccount google = account("alert-first");
-        Instant firstLogin = freezeNow();
+        Instant firstLogin = clock.freezeNow();
 
         login.login(google);
 
@@ -239,7 +238,7 @@ class LoginFlowTest {
     @DisplayName("009/FR-015: 거래 알림을 끈 사람이 다시 로그인해도 꺼진 그대로다")
     void 거래_알림을_끈_사람이_다시_로그인해도_꺼진_그대로다() throws Exception {
         GoogleAccount google = account("alert-off");
-        freezeNow();
+        clock.freezeNow();
         Person person = households.newPerson(google);
         assertThat(households.alertSetting(person.userId())).as("로그인이 만든 설정 행").isPresent();
         households.tradeAlertOnAt(person, null);
@@ -254,7 +253,7 @@ class LoginFlowTest {
     @DisplayName("009/FR-015: 사용자 행만 있고 알림 설정 행이 없는 사람이 다시 로그인하면 켠 시각이 그 로그인 시각인 행이 생긴다")
     void 알림_설정_행이_없는_사람이_다시_로그인하면_켜진_상태로_생긴다() throws Exception {
         GoogleAccount google = account("alert-missing");
-        Instant firstLogin = freezeNow();
+        Instant firstLogin = clock.freezeNow();
         login.login(google);
         long id = userOf(google.sub()).id();
         jdbc.sql("delete from notification_setting where user_id = :id").param("id", id).update();
@@ -265,13 +264,6 @@ class LoginFlowTest {
 
         assertThat(userOf(google.sub()).id()).as("같은 사용자 행").isEqualTo(id);
         assertThat(households.alertSetting(id)).isEqualTo(Optional.of(new AlertSetting(firstLogin.plus(Duration.ofMinutes(2)))));
-    }
-
-    /** 지금(마이크로초까지)에 Clock을 멈추고 그 시각을 준다. */
-    private Instant freezeNow() {
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        clock.freezeAt(now);
-        return now;
     }
 
     record UserRow(long id, String provider, byte[] loginEmail, boolean emailVerified, String displayName) {

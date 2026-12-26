@@ -120,8 +120,7 @@ class NotificationRunTest {
         member = households.newPerson(memberAccount);
         households.accept(member, households.invite(owner, 3));
         for (Person person : List.of(owner, member)) {
-            households.joinedAt(person, daysAgo(6));
-            households.tradeAlertOnAt(person, daysAgo(6));
+            households.receivesSince(person, daysAgo(6));
         }
         complex = complexes.complex("예시마을 1단지");
         complexes.interest(household, complex, daysAgo(6));
@@ -722,8 +721,7 @@ class NotificationRunTest {
 
     /** 지금 시각에 멈추고 실행한다. 멈춘 시각을 준다. */
     private Instant run() {
-        Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        clock.freezeAt(at);
+        Instant at = clock.freezeNow();
         notificationRun.run();
         return at;
     }

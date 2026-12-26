@@ -1,5 +1,7 @@
 package estate.channel.mail;
 
+import static estate.support.LogCapture.DELIVERY_FAILED;
+import static estate.support.LogCapture.expectDeliveryFailure;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
@@ -47,7 +49,6 @@ class MailChannelTest {
     private static final String COMPLEX_NAME = "예시마을 1단지";
     private static final BigDecimal AREA = new BigDecimal("84.97");
     private static final String NOT_READY = "메일 서버가 설정되지 않아 알림을 보내지 않습니다";
-    private static final String FAILED = "알림 발송 실패";
 
     @BeforeEach
     @AfterEach
@@ -148,10 +149,7 @@ class MailChannelTest {
         assertThat(channel.send(message(AlertKind.TRADE_NEW, COMPLEX_NAME, AREA, 7, 92000))).isFalse();
 
         assertThat(FakeMailServer.received()).isEmpty();
-        assertThat(output.getAll().lines().filter(line -> line.contains(FAILED))).singleElement().asString()
-                .contains("WARN")
-                .containsPattern(FAILED + ".*(?<!\\d)" + DELIVERY_ID + "(?!\\d)")
-                .containsPattern(FAILED + ".*\\b\\w+Exception\\b");
+        expectDeliveryFailure(output.getAll(), DELIVERY_ID);
         assertThat(output.getAll()).doesNotContain(RECIPIENT);
     }
 
@@ -160,7 +158,7 @@ class MailChannelTest {
     void closeFailureAfterAcceptanceIsSent(CapturedOutput output) {
         assertThat(sendThrowing(new MailSendException("닫다 실패", new MessagingException("연결 끊김"), Map.of()))).isTrue();
 
-        assertThat(output.getAll()).doesNotContain(FAILED);
+        assertThat(output.getAll()).doesNotContain(DELIVERY_FAILED);
     }
 
     @Test

@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -58,9 +57,8 @@ class NotificationSettingsTest {
     void setUp() throws Exception {
         households = new Households(mvc, jdbc, sessions);
         person = households.newPerson();
-        now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        now = clock.freezeNow();
         dayBefore = now.minus(Duration.ofDays(1));
-        clock.freezeAt(now);
         executor = Executors.newFixedThreadPool(2);
     }
 
