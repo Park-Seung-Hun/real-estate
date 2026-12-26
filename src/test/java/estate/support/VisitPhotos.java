@@ -1,21 +1,28 @@
 package estate.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.Cookie;
 
+import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -23,6 +30,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.ObjectMapper;
 
 import estate.common.crypto.ColumnCipher;
+import estate.listing.application.VisitPhotoFiles;
+import estate.listing.photo.PhotoBucketPair;
+import estate.listing.photo.PhotoStore;
 
 /**
  * 사진 테스트 도우미: {@code new VisitPhotos(jdbc, store, cipher)}. 업로드가 만드는 것과 같은 모양의 행과 암호화한 파일을 API 없이 넣는다.
@@ -32,8 +42,32 @@ public class VisitPhotos {
 
     /** 사진 행의 번호와 오브젝트 키. */
     public record Photo(long id, String key) {
+
+        /** 오브젝트 키에서 가구 번호를 뺀 부분. */
+        public String uuid() {
+            return key.substring(key.indexOf('/') + 1);
+        }
     }
 
+    /** 이 데이터베이스의 것이 아닌 표식. */
+    public static final String OTHER_FINGERPRINT = "1234567890123456789/other_database";
+
+    /** 사진 행을 삭제한 뒤 파일을 삭제하지 못하는 경우. */
+    public enum StoreTrouble {
+        DELETE_CALL_FAILS(FakePhotoStore::failNext),
+        EVERY_CALL_FAILS(FakePhotoStore::failAlways),
+        OTHER_MARKER(store -> store.putMarker(OTHER_FINGERPRINT)),
+        NO_MARKER(FakePhotoStore::removeMarker),
+        MARKER_READ_FAILS(FakePhotoStore::failMarkerReads);
+
+        private final Consumer<FakePhotoStore> cause;
+
+        StoreTrouble(Consumer<FakePhotoStore> cause) {
+            this.cause = cause;
+        }
+    }
+
+    private static final String DELETE_BLOCKED = "test_block_row_delete가 막은 삭제";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcClient jdbc;
@@ -89,6 +123,55 @@ public class VisitPhotos {
         assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
     }
 
+    /** 이 테이블의 행 삭제를 트리거로 실패시키는 동안 보낸 삭제 요청이 그 실패로 끝나고, 기록 행과 사진 행과 파일이 그대로이며 저장소가 삭제 요청을 받지 않았다. */
+    public void expectRolledBack(MockMvc mvc, String table, MockHttpServletRequestBuilder deletion, List<Photo> photos) {
+        List<Map<String, Object>> before = expectExactly(photos);
+        List<Map<String, Object>> visitLogs = visitLogRows();
+        try {
+            jdbc.sql("create or replace function test_block_row_delete() returns trigger language plpgsql as $$ begin raise exception '"
+                    + DELETE_BLOCKED + "'; end $$").update();
+            jdbc.sql("create trigger test_block_row_delete before delete on " + table
+                    + " for each row execute function test_block_row_delete()").update();
+
+            assertThatThrownBy(() -> mvc.perform(deletion)).hasStackTraceContaining(DELETE_BLOCKED);
+        } finally {
+            jdbc.sql("drop trigger if exists test_block_row_delete on " + table).update();
+            jdbc.sql("drop function if exists test_block_row_delete()").update();
+        }
+        assertThat(visitLogRows()).as("기록 행이 그대로").isEqualTo(visitLogs);
+        expectOnly(before, photos);
+        assertThat(store.deleteCalls()).as("저장소가 받은 삭제").isEmpty();
+    }
+
+    /** 이 경우의 저장소에서 보낸 삭제 요청이 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 {@link #expectKeptWarning}의 경고가 있다. photos는 이 요청이 삭제할 사진 전부다. */
+    public void expectFilesKept(MockMvc mvc, StoreTrouble trouble, MockHttpServletRequestBuilder deletion, List<Photo> photos,
+            CapturedOutput output) throws Exception {
+        expectExactly(photos);
+        List<String> keys = photos.stream().map(Photo::key).toList();
+        trouble.cause.accept(store);
+        Optional<String> marker = store.marker();
+        int logStart = output.getAll().length();
+
+        assertThat(mvc.perform(deletion).andReturn().getResponse().getStatus()).as("삭제").isEqualTo(204);
+
+        assertThat(allRows()).as("사진 행").isEmpty();
+        assertThat(store.keys()).as("파일이 그대로").containsExactlyInAnyOrderElementsOf(keys);
+        assertThat(store.marker()).as("표식이 그대로").isEqualTo(marker);
+        assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("저장소가 받은 삭제. 짝을 확인하지 못하면 없다")
+                .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS ? keys : List.of());
+        expectKeptWarning(LogCapture.logSince(logStart, output), photos);
+    }
+
+    /** 삭제하지 못한 파일의 수를 적은 경고가 있고 그 오브젝트 키가 없는 로그다. */
+    public static void expectKeptWarning(String log, List<Photo> photos) {
+        assertThat(log).contains("사진 파일 " + photos.size() + "개를 삭제하지 못했습니다")
+                .doesNotContain(photos.stream().map(Photo::uuid).toList());
+    }
+
+    private List<Map<String, Object>> visitLogRows() {
+        return jdbc.sql("select * from visit_log order by id").query().listOfRows();
+    }
+
     private List<Map<String, Object>> allRows() {
         return jdbc.sql("select id, visit_log_id, storage_key from visit_photo order by id").query().listOfRows();
     }
@@ -97,6 +180,26 @@ public class VisitPhotos {
     public String fingerprint() {
         String system = jdbc.sql("select system_identifier::text from pg_control_system()").query(String.class).single();
         return system + "/" + jdbc.sql("select current_database()").query(String.class).single();
+    }
+
+    /** 연결을 주지 않는 DataSource의 JdbcClient로 만들어 fingerprint 조회가 늘 실패하는 짝 확인. */
+    public static PhotoBucketPair pairWithoutDatabase(PhotoStore store) {
+        return new PhotoBucketPair(JdbcClient.create(new AbstractDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                throw new SQLException("연결을 주지 않는 DataSource");
+            }
+
+            @Override
+            public Connection getConnection(String username, String password) throws SQLException {
+                return getConnection();
+            }
+        }), store);
+    }
+
+    /** {@link #pairWithoutDatabase}를 넣어 직접 만든 VisitPhotoFiles. 행 삭제에는 실제 jdbc를 쓴다. {@code @Transactional}이 걸리지 않으므로 부르는 쪽이 트랜잭션을 연다. */
+    public VisitPhotoFiles filesWithoutFingerprint() {
+        return new VisitPhotoFiles(jdbc, store, pairWithoutDatabase(store));
     }
 
     /** 사진 업로드의 경로. visitLogId는 번호가 아닌 값일 수 있다. */

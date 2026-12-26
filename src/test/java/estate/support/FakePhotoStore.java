@@ -37,6 +37,7 @@ public class FakePhotoStore implements PhotoStore {
     private boolean alwaysFail;
     /** 실패할 때까지 남은 호출의 수. 0이면 정한 실패가 없다. */
     private int callsUntilFailure;
+    private RuntimeException nextDeleteFailure;
     private int pageSize;
     private Runnable duringSave;
     private Runnable afterMarkerSave;
@@ -88,6 +89,7 @@ public class FakePhotoStore implements PhotoStore {
         for (int from = 0; from < all.size(); from += S3_LIMIT) {
             List<String> batch = all.subList(from, Math.min(from + S3_LIMIT, all.size()));
             deleteCalls.add(batch);
+            throwNextDeleteFailure();
             countCall("삭제");
             batch.forEach(files::remove);
             if (batch.contains(PhotoBucketPair.KEY)) {
@@ -161,6 +163,11 @@ public class FakePhotoStore implements PhotoStore {
         callsUntilFailure = n;
     }
 
+    /** 다음 삭제 묶음에서 파일을 삭제하기 전에 이 예외를 던진다. StoreException이 아닌 실패를 만들 때 쓴다. */
+    public synchronized void failNextDeleteWith(RuntimeException failure) {
+        nextDeleteFailure = failure;
+    }
+
     /** 사진 파일을 저장할 때마다 파일이 보이기 전에 실행한다. */
     public synchronized void duringSave(Runnable action) {
         duringSave = action;
@@ -212,11 +219,20 @@ public class FakePhotoStore implements PhotoStore {
         markerReadsFail = false;
         alwaysFail = false;
         callsUntilFailure = 0;
+        nextDeleteFailure = null;
         pageSize = S3_LIMIT;
         duringSave = () -> {
         };
         afterMarkerSave = () -> {
         };
+    }
+
+    private void throwNextDeleteFailure() {
+        RuntimeException failure = nextDeleteFailure;
+        nextDeleteFailure = null;
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     private void countCall(String action) {
