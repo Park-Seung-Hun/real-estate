@@ -3,15 +3,17 @@ package estate.listing.photo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import estate.support.ApplicationYml;
 import java.time.Duration;
 import java.util.Arrays;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.util.unit.DataSize;
 
-/** 사진 설정의 형식 검증과 비밀값 가리기(research R8). */
+/** 사진 설정의 형식 검증, application.yml의 기본값, 비밀값 가리기(research R8). */
 class PhotoPropertiesTest {
 
     private static final String ENDPOINT = "http://localhost:3900";
@@ -66,6 +68,20 @@ class PhotoPropertiesTest {
 
         assertRejected(TIMEOUT, MAX_UPLOAD_SIZE, 0, "estate.photos.cleanup-max-delete");
         assertRejected(TIMEOUT, MAX_UPLOAD_SIZE, -1, "estate.photos.cleanup-max-delete");
+    }
+
+    @Test
+    @DisplayName("008/FR-006 008/FR-020: application.yml만으로 푼 업로드 용량 상한은 5MB이고 저장소 호출의 시간 상한은 10초다")
+    void defaultLimitsAreFiveMegabytesAndTenSeconds() {
+        assertThat(DataSize.parse(ApplicationYml.resolve("${estate.photos.max-upload-size}"))).isEqualTo(MAX_UPLOAD_SIZE);
+        assertThat(DurationStyle.detectAndParse(ApplicationYml.resolve("${estate.photos.timeout}"))).isEqualTo(TIMEOUT);
+    }
+
+    @Test
+    @DisplayName("008/FR-011 008/FR-012: application.yml만으로 푼 max-swallow-size는 업로드 용량 상한보다 크다. 작으면 본문을 읽기 전에 거절한 업로드의 연결이 끊긴다")
+    void swallowsMoreThanTheUploadLimit() {
+        assertThat(DataSize.parse(ApplicationYml.resolve("${server.tomcat.max-swallow-size}")))
+                .isGreaterThan(DataSize.parse(ApplicationYml.resolve("${estate.photos.max-upload-size}")));
     }
 
     @Test
