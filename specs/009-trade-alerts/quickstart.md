@@ -10,6 +10,7 @@
 
 | 항목 | 기준 |
 |---|---|
+| 사진 버킷과 API 서버용 키 | 008부터 이 두 값이 없으면 앱이 시작하지 않습니다. [008 quickstart의 준비물](../008-visit-photos/quickstart.md#준비물)대로 만듭니다. 가짜 로그인으로 확인할 때는 아래 절의 명령으로 e2e용 키를 만듭니다 |
 | 가짜 메일 서버 | `compose.yaml`의 `mailpit`입니다. 받은 메일은 밖으로 나가지 않고 `http://localhost:8025`에서 봅니다 |
 | 실제 메일 서버(마지막 확인에만) | SMTP 587 포트와 STARTTLS를 지원하는 메일 계정. 구글 계정을 사용하면 앱 비밀번호가 필요합니다. 값은 `.env`에만 넣습니다 |
 
@@ -25,10 +26,17 @@ docker compose --profile e2e up -d mock-oauth2 mailpit
 docker compose exec -T postgres psql -U estate -d estate -c 'CREATE DATABASE estate_manual'
 ```
 
-앞 기능이 e2e에 추가한 가짜 서버(예: 005의 가짜 지오코더)도 `web/scripts/e2e.sh`를 보고 함께 띄웁니다. 없어도 이 확인에는 영향이 없습니다.
+e2e용 사진 버킷을 비우고 그 버킷의 키를 만듭니다. 개발용 버킷은 바꾸지 않습니다. 출력의 `ESTATE_PHOTO_S3_ACCESS_KEY`와 `ESTATE_PHOTO_S3_SECRET_KEY`를 아래 `java -jar` 앞의 같은 이름에 넣습니다. 이 두 값은 파일에 저장하지 않습니다.
+
+```bash
+scripts/garage-init.sh --e2e
+```
+
+005의 가짜 지오코더는 띄우지 않아도 이 확인에 영향이 없습니다.
 
 ```bash
 ./gradlew bootJar
+ESTATE_PHOTO_S3_ACCESS_KEY=<출력의 값> ESTATE_PHOTO_S3_SECRET_KEY=<출력의 값> \
 ESTATE_COLUMN_KEYS="1:$(openssl rand -base64 32)" ESTATE_COLUMN_KEY_ACTIVE=1 \
 ESTATE_LOGIN_COOKIE_KEY="$(openssl rand -base64 32)" \
 GOOGLE_CLIENT_ID=e2e-client-id GOOGLE_CLIENT_SECRET=e2e-client-secret \
