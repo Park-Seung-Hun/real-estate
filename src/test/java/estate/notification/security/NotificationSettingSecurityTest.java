@@ -4,6 +4,7 @@ import static estate.support.Households.secure;
 import static estate.support.Households.write;
 import static estate.support.Https.https;
 import static estate.support.ProblemExpectations.expectExactProblem;
+import static estate.support.ProblemExpectations.validationFailed;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -60,15 +61,12 @@ class NotificationSettingSecurityTest {
     private static final String NO_HOUSEHOLD = """
             {"type": "https://example.com/problems/no-household", "title": "가구가 없습니다", "status": 403,
              "detail": "가구를 만들거나 초대 링크로 들어온 뒤 다시 시도해 주세요.", "code": "NO_HOUSEHOLD"}""";
-    private static final String VALIDATION_FAILED = """
-            {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
-             "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}""";
-    private static final String INVALID_TRADE_ALERT_ON = VALIDATION_FAILED.formatted("#/tradeAlertOn", "거래 알림을 켤지 끌지 골라 주세요.");
+    private static final String INVALID_TRADE_ALERT_ON = validationFailed("#/tradeAlertOn", "거래 알림을 켤지 끌지 골라 주세요.");
     // specs/010-visit-alerts/contracts/openapi.yaml의 ValidationFailed 예시
-    private static final String INVALID_VISIT_ALERT_ON = VALIDATION_FAILED.formatted("#/visitAlertOn", "방문 알림을 켤지 끌지 골라 주세요.");
-    private static final String INVALID_LEAD_HOURS = VALIDATION_FAILED.formatted("#/visitAlertLeadHours", "방문 알림을 보낼 시점을 골라 주세요.");
-    private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
-    private static final String UNREADABLE_BODY = VALIDATION_FAILED.formatted("#", "요청 본문을 읽을 수 없습니다.");
+    private static final String INVALID_VISIT_ALERT_ON = validationFailed("#/visitAlertOn", "방문 알림을 켤지 끌지 골라 주세요.");
+    private static final String INVALID_LEAD_HOURS = validationFailed("#/visitAlertLeadHours", "방문 알림을 보낼 시점을 골라 주세요.");
+    private static final String UNKNOWN_FIELD = validationFailed("#", "알 수 없는 필드가 있습니다.");
+    private static final String UNREADABLE_BODY = validationFailed("#", "요청 본문을 읽을 수 없습니다.");
 
     /** 저장 본문에 넣는 방문 알림의 처음 값. */
     private static final String VISIT_DEFAULTS = "\"visitAlertOn\": true, \"visitAlertLeadHours\": 24";
