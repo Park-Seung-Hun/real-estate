@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +34,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import estate.listing.domain.ListingColumns;
 import estate.notification.application.NotificationRun;
@@ -57,6 +59,7 @@ import estate.support.VisitLogs;
  * 준비한 상태: 관심 단지가 있는 가구의 owner와 member에게 로그인이 만든 설정 행(켠 시각은 서로 다른 과거로 바꿈)과 보낸 발송 기록, 보내지 못한 발송 기록이 하나씩 있다.
  * 방문 알림(010): 매물 삭제는 그 매물의, 가구 삭제는 그 가구의 모든 매물의 방문 알림 발송 기록만 수신자와 관계없이 삭제하고, 거절된 삭제와 나가기, 제거, 관심 단지 빼기는
  * 아무 행도 바꾸지 않으며, 탈퇴는 그 사람의 두 종류 발송 기록을 모두 삭제한다(010 FR-018, FR-019, US3-8, US3-9). 준비한 상태는 {@link #prepareVisits}에 있다.
+ * 매물 삭제, 가구 삭제, 탈퇴가 방문 알림 발송 기록 만들기와 겹치면 삭제한 매물과 탈퇴한 사람의 행이 남지 않고 나머지 알림은 간다(010 FR-011, FR-018, FR-019, US3-8, US3-9, 핵심 흐름의 "삭제 연쇄와 겹칠 때").
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -313,6 +316,128 @@ class NotificationCascadeSecurityTest {
         withdraw(v.left()).andExpect(status().isNoContent());
 
         assertThat(rowsOfAll(v)).isEqualTo(List.of(before.get(0), before.get(1), GONE, before.get(3)));
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 커밋하지 않은 방문 알림 발송 기록이 있는 동안 그 매물의 삭제는 기다리고, 커밋되면 204로 끝나며 그 행과 매물이 없다")
+    void listingDeletionWaitsForUncommittedDelivery() throws Exception {
+        long listing = visit(household, complex, 5);
+
+        expectDeletionWaitsForDelivery(listing, delete("/api/v1/household/listings/" + listing));
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 커밋하지 않은 방문 알림 발송 기록이 있는 동안 그 가구의 삭제는 기다리고, 커밋되면 204로 끝나며 그 행과 가구의 매물이 없다")
+    void householdDeletionWaitsForUncommittedDelivery() throws Exception {
+        expectDeletionWaitsForDelivery(visit(household, complex, 5), delete("/api/v1/household"));
+    }
+
+    @Test
+    @DisplayName("010/FR-011 010/FR-018 010/US3-8: 매물 삭제가 먼저 잠그면 그 매물의 행만 건너뛰고 같은 가구의 다른 매물에는 행이 생기고 메일이 간다")
+    void runSkipsOnlyTheDeletedListing() throws Exception {
+        long complex = complexes.complex("예시마을 2단지");
+        Recipient recipient = eligibleOwner(complex);
+        long ofRecipient = households.householdIdOf(recipient.person());
+        // 방문 일시 순서로 판정하므로, 뒤에 두면 삭제된 매물에서 멈추는 구현도 남는 매물의 행을 이미 만들어 통과한다
+        long deleted = visit(ofRecipient, complex, 3);
+        long kept = visit(ofRecipient, complex, 5);
+
+        try (HouseholdLock deletion = HouseholdLock.holdingListing(dataSource, deleted)) {
+            deletion.execute("delete from asking_price where listing_id = " + deleted);
+            deletion.execute("delete from listing where id = " + deleted);
+            runUntilCommitted(deletion);
+        }
+
+        expectOnlyVisitSent(recipient, kept);
+    }
+
+    @Test
+    @DisplayName("010/FR-011 010/FR-018 010/US3-8: 가구 삭제가 먼저 잠그면 그 가구의 모든 매물의 행만 건너뛰고 다른 가구의 매물에는 행이 생기고 메일이 간다")
+    void runSkipsOnlyTheDeletedHousehold() throws Exception {
+        long complex = complexes.complex("예시마을 2단지");
+        long deletedHousehold = households.householdIdOf(eligibleOwner(complex).person());
+        Recipient other = eligibleOwner(complex);
+        visit(deletedHousehold, complex, 2);
+        visit(deletedHousehold, complex, 3);
+        long kept = visit(households.householdIdOf(other.person()), complex, 5);
+
+        try (HouseholdLock deletion = HouseholdLock.holding(dataSource, deletedHousehold)) {
+            deletion.execute("select id from listing where household_id = " + deletedHousehold + " for update");
+            deletion.execute("delete from asking_price where listing_id in (select id from listing where household_id = " + deletedHousehold + ")");
+            deletion.execute("delete from listing where household_id = " + deletedHousehold);
+            runUntilCommitted(deletion);
+        }
+
+        expectOnlyVisitSent(other, kept);
+    }
+
+    @Test
+    @DisplayName("010/FR-011 010/FR-019 010/US3-9: 탈퇴가 먼저 잠그면 그 사람의 방문 알림 행만 건너뛰고 같은 매물의 다른 수신자에게는 행이 생기고 메일이 간다")
+    void visitRunSkipsOnlyTheDeletedUser() throws Exception {
+        long complex = complexes.complex("예시마을 2단지");
+        // 같은 매물의 수신자는 사용자 번호 순서로 판정하므로, 사라지는 사람이 먼저 로그인한다
+        Recipient deleted = login();
+        Recipient other = eligibleOwner(complex);
+        households.accept(deleted.person(), households.invite(other.person(), 3));
+        long deletedId = deleted.person().userId();
+        assertThat(other.person().userId()).as("판정이 나중에 보는 사람").isGreaterThan(deletedId);
+        long listing = visit(households.householdIdOf(other.person()), complex, 5);
+
+        try (HouseholdLock deletion = HouseholdLock.holdingUser(dataSource, deletedId)) {
+            deletion.execute("delete from household_member where user_id = " + deletedId);
+            deletion.execute("delete from notification_setting where user_id = " + deletedId);
+            deletion.execute("delete from \"user\" where id = " + deletedId);
+            runUntilCommitted(deletion);
+        }
+
+        assertThat(rowsOf(deleted.person())).isEqualTo(GONE);
+        assertThat(FakeMailServer.receivedBy(deleted.email())).as("탈퇴한 사람").isEmpty();
+        expectOnlyVisitSent(other, listing);
+    }
+
+    /** 이 매물의 방문 알림 행을 커밋하지 않은 동안 owner의 삭제 요청이 기다리고, 커밋되면 204로 끝나며 매물과 방문 알림 행이 없는지 본다. */
+    private void expectDeletionWaitsForDelivery(long listing, MockHttpServletRequestBuilder request) throws Exception {
+        try (HouseholdLock delivery = HouseholdLock.uncommittedVisitDelivery(dataSource, member.userId(), listing, visitTime(5))) {
+            Future<Integer> deletion = pool.submit(() -> mvc.perform(Households.write(request, owner)).andReturn().getResponse().getStatus());
+            delivery.awaitWaiting(1);
+            assertThat(deletion.isDone()).as("커밋 전에 끝난 삭제").isFalse();
+
+            delivery.commit();
+
+            assertThat(deletion.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo(204);
+        }
+        assertThat(jdbc.sql("select count(*) from listing where id = :id").param("id", listing).query(Long.class).single()).as("매물").isZero();
+        assertThat(complexes.visitDeliveries()).as("방문 알림 행").isEmpty();
+    }
+
+    /** 삭제한 채 커밋하지 않은 동안 실행을 시작해 기다리는 것을 확인하고, 커밋한 뒤 예외 없이 끝날 때까지 기다린다. */
+    private void runUntilCommitted(HouseholdLock deletion) throws Exception {
+        Future<?> run = pool.submit(notificationRun::run);
+        deletion.awaitWaiting(1);
+        assertThat(run.isDone()).as("커밋 전에 끝난 실행").isFalse();
+
+        deletion.commit();
+
+        run.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** 방문 알림 행이 이 사람의 이 매물 하나뿐이고, 보낸 시각과 메일 한 통이 있다. */
+    private void expectOnlyVisitSent(Recipient recipient, long listing) {
+        assertThat(complexes.visitDeliveries()).as("방문 알림 행").singleElement().satisfies(row -> {
+            assertThat(row.userId()).isEqualTo(recipient.person().userId());
+            assertThat(row.listingId()).isEqualTo(listing);
+            assertThat(row.sentAt()).isNotNull();
+        });
+        assertThat(FakeMailServer.visitAlertListings(recipient.email())).containsExactly(listing);
+    }
+
+    /** 지금부터 이만큼 뒤에 방문하는 매물. 매물 번호를 준다. */
+    private long visit(long householdId, long complexId, int hours) {
+        return complexes.listing(columns, householdId, complexId, visitTime(hours), "검토 중");
+    }
+
+    private Instant visitTime(int hours) {
+        return clock.instant().plus(Duration.ofHours(hours)).truncatedTo(ChronoUnit.MINUTES);
     }
 
     /** 로그인한 사람과 그 로그인 이메일. */

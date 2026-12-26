@@ -139,7 +139,7 @@ public class Deliveries {
                 .orElse(null);
     }
 
-    /** 만들었으면 참. 이미 있거나 탈퇴와 겹쳐 건너뛰면 거짓. */
+    /** 만들었으면 참. 이미 있거나 탈퇴, 매물 삭제와 겹쳐 건너뛰면 거짓. */
     public boolean createVisit(long userId, long listingId, Instant visitAt) {
         return insert(jdbc.sql("""
                 insert into notification_delivery (id, user_id, kind, listing_id, visit_at, created_at)
@@ -164,12 +164,12 @@ public class Deliveries {
                 .param("createdAt", Timestamp.from(clock.instant())));
     }
 
-    // 행 하나를 넣는다. 판정과 겹친 탈퇴는 그 행만 건너뛴다
+    // 행 하나를 넣는다. 판정과 겹친 탈퇴, 매물 삭제는 그 행만 건너뛴다
     private boolean insert(JdbcClient.StatementSpec statement) {
         try {
             return statement.update() == 1;
         } catch (DataIntegrityViolationException e) {
-            if (isWithdrawnUser(e)) {
+            if (isDeletedReference(e)) {
                 return false;
             }
             throw e;
@@ -177,10 +177,12 @@ public class Deliveries {
     }
 
     // 메시지 문장이 아니라 서버가 보낸 제약 필드로 읽는다
-    private static boolean isWithdrawnUser(DataIntegrityViolationException e) {
+    private static boolean isDeletedReference(DataIntegrityViolationException e) {
         return e.getMostSpecificCause() instanceof PSQLException psql
                 && "23503".equals(psql.getSQLState())
                 && psql.getServerErrorMessage() != null
-                && "notification_delivery_user_id_fkey".equals(psql.getServerErrorMessage().getConstraint());
+                && psql.getServerErrorMessage().getConstraint() instanceof String constraint
+                && (constraint.equals("notification_delivery_user_id_fkey")
+                        || constraint.equals("notification_delivery_listing_id_fkey"));
     }
 }
