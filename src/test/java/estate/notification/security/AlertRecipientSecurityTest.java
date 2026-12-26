@@ -6,8 +6,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +27,9 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import estate.notification.application.NotificationRun;
 import estate.notification.application.NotificationSettings;
+import estate.notification.port.AlertKind;
+import estate.notification.port.NotificationChannel;
+import estate.notification.port.NotificationMessage;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.FakeMailServer;
@@ -39,6 +44,7 @@ import estate.support.SessionRows;
 /**
  * B2: 판정에서 받으면 안 되는 사람에게는 메일도 발송 기록도 없고(FR-001, FR-003, FR-005, SC-004, 핵심 흐름의 "실행과 판정", 데이터 모델의 "알림 대상"),
  * 발송 기록이 생긴 뒤 보내지 못한 사이에 자격이 없어진 사람에게는 메일이 없다(FR-010, SC-004, US3-4, US3-5, US3-9, 핵심 흐름의 "보내기와 재발송").
+ * 보내기 전의 확인을 통과한 뒤 이메일이 검증되지 않은 주소로 바뀐 사람에게도 메일이 없다(FR-005).
  * 준비한 상태: 하루 전에 수집된 새 거래가 있는 단지와, 그보다 하루 앞서 모든 조건을 만족한 사람(eligible) 하나.
  * 경우마다 조건 하나만 어긋난 사람을 더하고, 같은 실행에서 eligible에게는 한 통이 가는지 함께 본다.
  */
@@ -59,6 +65,8 @@ class AlertRecipientSecurityTest {
     NotificationRun notificationRun;
     @Autowired
     NotificationSettings settings;
+    @Autowired
+    NotificationChannel channel;
 
     Households households;
     Complexes complexes;
@@ -278,6 +286,25 @@ class AlertRecipientSecurityTest {
                 .isEqualTo(member.person().userId());
 
         expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-005 009/FR-010 009/SC-004: 보내기 직전의 확인을 통과한 뒤 이메일이 바뀌고 검증되지 않은 상태로 다시 로그인한 사람에게는 새 주소로도 옛 주소로도 메일이 가지 않고 채널은 보내지 못한 것으로 답한다")
+    void changedToUnverifiedEmailAfterTheCheck() throws Exception {
+        Recipient member = login("changed", true);
+        // 확인과 발송 사이에는 끼어들 수 없어, 확인이 끝난 메일을 채널에 바로 넘긴다
+        NotificationMessage checked = new NotificationMessage(4201, member.person().userId(), AlertKind.TRADE_NEW, complex,
+                "예시마을 1단지", LocalDate.of(2026, 12, 10), new BigDecimal("84.97"), 7, 90000);
+        assertThat(channel.send(checked)).as("검증된 상태의 발송").isTrue();
+        assertThat(FakeMailServer.received()).as("검증된 상태의 메일").singleElement()
+                .extracting(FakeMailServer.Mail::recipient).isEqualTo(member.email());
+        FakeMailServer.reset();
+
+        GoogleAccount changed = member.account().withEmail("new-" + member.email()).withEmailVerified(false);
+        assertThat(households.newPerson(changed).userId()).as("이메일이 바뀐 같은 사람").isEqualTo(member.person().userId());
+
+        assertThat(channel.send(checked)).as("검증되지 않은 상태의 발송").isFalse();
+        assertThat(FakeMailServer.received()).as("새 주소와 옛 주소의 메일").isEmpty();
     }
 
     @Test

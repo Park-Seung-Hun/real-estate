@@ -50,7 +50,8 @@ public class DbAlertLookup implements AlertLookup {
 
     @Override
     public byte[] loginEmail(long userId) {
-        return jdbc.sql("select login_email from \"user\" where id = :userId")
+        // 보내기 전 확인 뒤에 검증되지 않은 주소로 바뀌었으면 그 주소를 주지 않는다(research R7)
+        return jdbc.sql("select login_email from \"user\" where id = :userId and email_verified")
                 .param("userId", userId)
                 .query((rs, n) -> rs.getBytes("login_email"))
                 .single();

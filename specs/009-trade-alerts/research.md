@@ -140,7 +140,7 @@ flowchart TD
 
 ## R7. 메일 어댑터
 
-- Decision: `MailChannel`이 `NotificationChannel`을 구현합니다. 수신자의 주소는 알림 모듈의 `RecipientAddresses.emailOf(userId)`로 받습니다. 이 조회는 `AlertLookup.loginEmail(userId)`로 암호문을 읽고 `ColumnCipher`로 복호화합니다. 추가 인증 데이터(AAD)는 001이 정한 `user.login_email:{번호}`이고, 로그인으로 저장한 주소가 실제로 메일의 수신자가 되는지 테스트가 확인합니다.
+- Decision: `MailChannel`이 `NotificationChannel`을 구현합니다. 수신자의 주소는 알림 모듈의 `RecipientAddresses.emailOf(userId)`로 받습니다. 이 조회는 `AlertLookup.loginEmail(userId)`로 암호문을 읽고 `ColumnCipher`로 복호화합니다. 추가 인증 데이터(AAD)는 001이 정한 `user.login_email:{번호}`이고, 로그인으로 저장한 주소가 실제로 메일의 수신자가 되는지 테스트가 확인합니다. 암호문은 `email_verified`가 참인 행에서만 읽습니다. 보내기 전 확인과 이 조회 사이에 로그인 이메일이 검증되지 않은 주소로 바뀌면 그 메일은 보내지 못함으로 남고, 다음 실행의 확인이 그 사람을 건너뜁니다.
 
   | 자리 | 새 거래 | 해제 |
   |---|---|---|

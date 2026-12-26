@@ -72,7 +72,7 @@ stateDiagram-v2
 | `trade_history`, `trade` | 거래 변경 수신 어댑터 | `change_type in ('신규', '해제')`, `observed_at = trade.first_seen_at`, `observed_at >= 지금 - 3일`, 그리고 아래 조건을 만족하는 수신자 가운데 그 종류의 발송 기록이 없는 사람이 있음. 반환은 `trade_id`, `complex_id`, `change_type`, `observed_at`, `first_seen_at` |
 | `interest_complex`, `household_member`, `"user"` | 거래 변경 수신 어댑터, 조회 어댑터(수신자) | 단지 하나를 관심 단지로 둔 가구의 현재 구성원과 `added_at`, `joined_at`, `email_verified`. 수신자 조건은 `email_verified`, `trade_alert_on_at`이 비지 않음, `observed_at`이 `added_at`, `joined_at`, `trade_alert_on_at`보다 뒤(`>`). 켠 시각은 거래 변경 수신 어댑터가 함께 읽고, 판정과 보내기 전 다시 확인에서는 발송 기록(`Deliveries`)의 SQL이 `notification_setting`에서 읽습니다 |
 | `trade`, `complex` | 조회 어댑터(보낼 거래) | `trade.id`로 `complex_id`, `complex.name`, `deal_date`, `exclusive_area`, `floor`, `amount`, `first_seen_at` |
-| `"user"` | 조회 어댑터(받을 주소) | `login_email`(암호문). 받을 주소 조회가 AAD `user.login_email:{번호}`로 복호화 |
+| `"user"` | 조회 어댑터(받을 주소) | `login_email`(암호문, `email_verified`가 참인 행만). 받을 주소 조회가 AAD `user.login_email:{번호}`로 복호화 |
 
 매물(`listing`), 호가(`asking_price`), 임장 기록과 사진 테이블은 읽지 않습니다.
 
