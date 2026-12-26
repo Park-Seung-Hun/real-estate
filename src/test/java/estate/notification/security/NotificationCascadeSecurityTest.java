@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,9 +34,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import estate.listing.domain.ListingColumns;
 import estate.notification.application.NotificationRun;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
+import estate.support.Complexes.VisitDelivery;
 import estate.support.FakeMailServer;
 import estate.support.GoogleAccount;
 import estate.support.HouseholdLock;
@@ -44,12 +48,15 @@ import estate.support.Households.Person;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
+import estate.support.VisitLogs;
 
 /**
  * B3: 탈퇴는 그 사람의 알림 설정과 발송 기록만 사용자 행과 함께 삭제하고, 거절된 탈퇴와 가구 나가기, 구성원 제거, 가구 삭제는
  * 두 테이블을 바꾸지 않는다(FR-021, FR-022, US3-8, US3-9, 데이터 모델의 "삭제와 보존", C4 컴포넌트의 "삭제 연쇄").
  * 탈퇴와 발송 기록 만들기가 겹친 두 순서 모두 탈퇴한 사람의 행이 남지 않고 다른 사람의 알림은 간다(FR-021, US3-8, 핵심 흐름의 "삭제 연쇄와 겹칠 때").
  * 준비한 상태: 관심 단지가 있는 가구의 owner와 member에게 로그인이 만든 설정 행(켠 시각은 서로 다른 과거로 바꿈)과 보낸 발송 기록, 보내지 못한 발송 기록이 하나씩 있다.
+ * 방문 알림(010): 매물 삭제는 그 매물의, 가구 삭제는 그 가구의 모든 매물의 방문 알림 발송 기록만 수신자와 관계없이 삭제하고, 거절된 삭제와 나가기, 제거, 관심 단지 빼기는
+ * 아무 행도 바꾸지 않으며, 탈퇴는 그 사람의 두 종류 발송 기록을 모두 삭제한다(010 FR-018, FR-019, US3-8, US3-9). 준비한 상태는 {@link #prepareVisits}에 있다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
@@ -59,7 +66,10 @@ class NotificationCascadeSecurityTest {
     static final Instant OWNER_ON_AT = Instant.parse("2026-12-01T00:30:00.123456Z");
     static final Instant MEMBER_ON_AT = Instant.parse("2026-12-02T00:30:00.654321Z");
     static final Instant COLLECTED_AT = Instant.parse("2026-12-11T00:10:00.123456Z");
+    static final Instant VISIT_AT = Instant.parse("2026-12-20T05:00:00.123456Z");
     static final long TIMEOUT_SECONDS = 30;
+    /** 탈퇴한 사람의 행. */
+    private static final Rows GONE = new Rows(Optional.empty(), Optional.empty(), List.of(), List.of());
 
     @Autowired
     MockMvc mvc;
@@ -73,11 +83,17 @@ class NotificationCascadeSecurityTest {
     DataSource dataSource;
     @Autowired
     NotificationRun notificationRun;
+    @Autowired
+    ListingColumns columns;
 
     Households households;
     Complexes complexes;
     Person owner;
     Person member;
+    long household;
+    long complex;
+    long added;
+    long canceled;
     ExecutorService pool;
 
     @BeforeEach
@@ -86,7 +102,7 @@ class NotificationCascadeSecurityTest {
         households = new Households(mvc, jdbc, sessions);
         complexes = new Complexes(jdbc);
         owner = households.newPerson();
-        long household = households.createHousehold(owner);
+        household = households.createHousehold(owner);
         member = households.addMember(owner);
         for (Person person : List.of(owner, member)) {
             assertThat(households.alertSetting(person.userId())).as("로그인이 만든 알림 설정 행").isPresent();
@@ -94,13 +110,12 @@ class NotificationCascadeSecurityTest {
         households.tradeAlertOnAt(owner, OWNER_ON_AT);
         households.tradeAlertOnAt(member, MEMBER_ON_AT);
 
-        long complex = complexes.complex("예시마을 1단지");
+        complex = complexes.complex("예시마을 1단지");
         complexes.interest(household, complex);
-        long added = complexes.changedTrade(complex, "신규", 90000, COLLECTED_AT);
-        long canceled = complexes.changedTrade(complex, "해제", 80000, COLLECTED_AT);
+        added = complexes.changedTrade(complex, "신규", 90000, COLLECTED_AT);
+        canceled = complexes.changedTrade(complex, "해제", 80000, COLLECTED_AT);
         for (Person person : List.of(owner, member)) {
-            complexes.delivery(person.userId(), added, "거래 신규", COLLECTED_AT.plusSeconds(60), COLLECTED_AT.plusSeconds(61));
-            complexes.delivery(person.userId(), canceled, "거래 해제", COLLECTED_AT.plusSeconds(60), null);
+            insertTradeDeliveries(person);
         }
     }
 
@@ -117,12 +132,12 @@ class NotificationCascadeSecurityTest {
         leave(member).andExpect(status().isNoContent());
         Rows memberBefore = rowsOf(member);
         Rows ownerBefore = rowsOf(owner);
-        expectPrepared(memberBefore, MEMBER_ON_AT);
-        expectPrepared(ownerBefore, OWNER_ON_AT);
+        expectPrepared(memberBefore, new AlertSetting(MEMBER_ON_AT));
+        expectPrepared(ownerBefore, new AlertSetting(OWNER_ON_AT));
 
         withdraw(member).andExpect(status().isNoContent());
 
-        assertThat(rowsOf(member)).isEqualTo(new Rows(Optional.empty(), Optional.empty(), List.of()));
+        assertThat(rowsOf(member)).isEqualTo(GONE);
         assertThat(rowsOf(owner)).isEqualTo(ownerBefore);
     }
 
@@ -191,7 +206,7 @@ class NotificationCascadeSecurityTest {
 
             assertThat(withdrawal.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo(204);
         }
-        assertThat(rowsOf(leaver.person())).isEqualTo(new Rows(Optional.empty(), Optional.empty(), List.of()));
+        assertThat(rowsOf(leaver.person())).isEqualTo(GONE);
 
         notificationRun.run();
 
@@ -224,13 +239,80 @@ class NotificationCascadeSecurityTest {
         }
 
         expectRunSummary(logSince(logStart, output), "알림 발송: 만듦 1, 보냄 1, 실패 0, 건너뜀 0");
-        assertThat(rowsOf(deleted.person())).isEqualTo(new Rows(Optional.empty(), Optional.empty(), List.of()));
+        assertThat(rowsOf(deleted.person())).isEqualTo(GONE);
         assertThat(FakeMailServer.receivedBy(deleted.email())).as("탈퇴한 사람").isEmpty();
         assertThat(FakeMailServer.receivedBy(later.email())).as("뒤의 수신자").hasSize(1);
         assertThat(rowsOf(later.person()).deliveries()).singleElement().satisfies(row -> {
             assertThat(row.tradeId()).isEqualTo(recentTrade);
             assertThat(row.sentAt()).isNotNull();
         });
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 매물을 삭제하면 그 매물의 방문 알림 발송 기록만 수신자와 관계없이 없어진다")
+    void listingDeletionDeletesOnlyItsVisitRows() throws Exception {
+        Visits v = prepareVisits();
+
+        expectOnlyVisitsDeleted(v, List.of(v.a1()), () -> deleteListing(owner, v.a1()).andExpect(status().isNoContent()));
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 관심 단지에서 뺀 단지의 매물이라 409로 거절된 삭제는 발송 기록과 알림 설정을 바꾸지 않는다")
+    void listingDeletionRejectedByRemovedComplexChangesNothing() throws Exception {
+        Visits v = prepareVisits();
+        Complexes.removeInterest(mvc, owner, complex);
+
+        expectAllKept(v, () -> deleteListing(owner, v.a1()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMPLEX_NOT_INTEREST")));
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 다른 구성원의 임장 기록이 있어 409로 거절된 매물 삭제는 발송 기록과 알림 설정을 바꾸지 않는다")
+    void listingDeletionRejectedByOthersVisitLogChangesNothing() throws Exception {
+        Visits v = prepareVisits();
+        new VisitLogs(jdbc).insert(v.a1(), member.userId(), LocalDate.of(2026, 12, 17), 4, "가짜 메모", new LinkedHashMap<>(), COLLECTED_AT);
+
+        expectAllKept(v, () -> deleteListing(owner, v.a1()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_HAS_OTHERS_VISIT_LOG")));
+    }
+
+    @Test
+    @DisplayName("010/FR-018 010/US3-8: 가구를 삭제하면 그 가구의 모든 매물의 방문 알림 발송 기록만 없어지고 거래 알림 발송 기록, 알림 설정, 다른 가구의 행은 값까지 그대로다")
+    void householdDeletionDeletesOnlyItsVisitRows() throws Exception {
+        Visits v = prepareVisits();
+
+        expectOnlyVisitsDeleted(v, List.of(v.a1(), v.a2()),
+                () -> mvc.perform(Households.write(delete("/api/v1/household"), owner)).andExpect(status().isNoContent()));
+    }
+
+    @Test
+    @DisplayName("010/FR-019 010/US3-9: 가구를 나가도 방문 알림 발송 기록과 알림 설정이 값까지 그대로다")
+    void leaveKeepsVisitRows() throws Exception {
+        expectAllKept(prepareVisits(), () -> leave(member).andExpect(status().isNoContent()));
+    }
+
+    @Test
+    @DisplayName("010/FR-019 010/US3-9: 구성원을 제거해도 방문 알림 발송 기록과 알림 설정이 값까지 그대로다")
+    void removeKeepsVisitRows() throws Exception {
+        expectAllKept(prepareVisits(), () -> mvc.perform(
+                Households.write(delete("/api/v1/household/members/" + member.userId()), owner)).andExpect(status().isNoContent()));
+    }
+
+    @Test
+    @DisplayName("010/FR-019 010/US3-9: 관심 단지에서 빼도 방문 알림 발송 기록과 알림 설정이 값까지 그대로다")
+    void removingInterestKeepsVisitRows() throws Exception {
+        expectAllKept(prepareVisits(), () -> Complexes.removeInterest(mvc, owner, complex));
+    }
+
+    @Test
+    @DisplayName("010/FR-019 010/US3-9: 가구를 나간 사람이 탈퇴하면 그 사람의 방문 알림과 거래 알림 발송 기록이 모두 없고 다른 사람의 행은 값까지 그대로다")
+    void withdrawDeletesOnlyOwnVisitRows() throws Exception {
+        Visits v = prepareVisits();
+        List<Rows> before = preparedRowsOf(v);
+
+        withdraw(v.left()).andExpect(status().isNoContent());
+
+        assertThat(rowsOfAll(v)).isEqualTo(List.of(before.get(0), before.get(1), GONE, before.get(3)));
     }
 
     /** 로그인한 사람과 그 로그인 이메일. */
@@ -265,8 +347,103 @@ class NotificationCascadeSecurityTest {
         return clock.instant().minus(Duration.ofDays(days));
     }
 
-    /** 한 사람의 사용자 행 전체, 알림 설정, 발송 기록. */
-    private record Rows(Optional<String> user, Optional<AlertSetting> setting, List<Delivery> deliveries) {
+    /** 한 사람의 사용자 행 전체, 알림 설정, 거래 알림 발송 기록, 방문 알림 발송 기록. */
+    private record Rows(Optional<String> user, Optional<AlertSetting> setting, List<Delivery> deliveries, List<VisitDelivery> visits) {
+
+        Rows withoutVisitsOf(List<Long> listings) {
+            return new Rows(user, setting, deliveries, visits.stream().filter(row -> !listings.contains(row.listingId())).toList());
+        }
+    }
+
+    /** 가구 A의 매물 둘(a1, a2), 가구 B의 매물 하나(b1), 가구 A를 나간 사람, 가구 B의 owner. 매물 셋은 같은 단지다. */
+    private record Visits(long a1, long a2, long b1, Person left, Person ownerB) {
+    }
+
+    /**
+     * member가 가구 A를 나가고 새 사람이 member가 된다(구성원은 둘까지). 매물마다 그 가구의 owner와 member, 가구 A의 매물에는 나간 사람까지
+     * 보낸 방문 알림 행과 보내지 못한 방문 알림 행이 하나씩 있다. 네 사람 모두 거래 알림 행이 둘 있고 방문 알림 설정은 처음 값이 아닌 꺼짐과 48이다.
+     */
+    private Visits prepareVisits() throws Exception {
+        Person left = member;
+        leave(left).andExpect(status().isNoContent());
+        member = households.addMember(owner);
+        Person ownerB = households.newPerson();
+        long householdB = households.createHousehold(ownerB);
+        complexes.interest(householdB, complex);
+        for (Person person : List.of(member, ownerB)) {
+            households.tradeAlertOnAt(person, MEMBER_ON_AT);
+            insertTradeDeliveries(person);
+        }
+
+        long a1 = complexes.listing(columns, household, complex, VISIT_AT, "검토 중");
+        long a2 = complexes.listing(columns, household, complex, VISIT_AT, "검토 중");
+        long b1 = complexes.listing(columns, householdB, complex, VISIT_AT, "검토 중");
+        for (Person person : List.of(owner, member, left)) {
+            insertVisitDeliveries(person, a1);
+            insertVisitDeliveries(person, a2);
+        }
+        insertVisitDeliveries(ownerB, b1);
+        for (Person person : List.of(owner, member, left, ownerB)) {
+            households.visitAlert(person, false, 48);
+        }
+        return new Visits(a1, a2, b1, left, ownerB);
+    }
+
+    private void insertTradeDeliveries(Person person) {
+        complexes.delivery(person.userId(), added, "거래 신규", COLLECTED_AT.plusSeconds(60), COLLECTED_AT.plusSeconds(61));
+        complexes.delivery(person.userId(), canceled, "거래 해제", COLLECTED_AT.plusSeconds(60), null);
+    }
+
+    /** 앞선 방문 일시의 보낸 행과 지금 방문 일시의 보내지 못한 행. */
+    private void insertVisitDeliveries(Person person, long listing) {
+        Instant earlier = VISIT_AT.minus(Duration.ofDays(3));
+        complexes.visitDelivery(person.userId(), listing, earlier, earlier.minusSeconds(3600), earlier.minusSeconds(3599));
+        complexes.visitDelivery(person.userId(), listing, VISIT_AT, VISIT_AT.minusSeconds(3600), null);
+    }
+
+    /** {@link #prepareVisits}가 넣은 네 사람의 행이 모두 있음을 확인하고 owner, member, 나간 사람, 가구 B의 owner 순서로 준다. */
+    private List<Rows> preparedRowsOf(Visits v) {
+        List<Rows> rows = rowsOfAll(v);
+        expectPrepared(rows.get(0), new AlertSetting(OWNER_ON_AT, false, 48));
+        for (Rows other : rows.subList(1, 4)) {
+            expectPrepared(other, new AlertSetting(MEMBER_ON_AT, false, 48));
+        }
+        for (Rows ofHouseholdA : rows.subList(0, 3)) {
+            expectVisits(ofHouseholdA, v.a1(), v.a1(), v.a2(), v.a2());
+        }
+        expectVisits(rows.get(3), v.b1(), v.b1());
+        return rows;
+    }
+
+    private static void expectVisits(Rows rows, Long... listings) {
+        assertThat(rows.visits()).as("방문 알림 행의 매물").extracting(VisitDelivery::listingId).containsExactly(listings);
+        assertThat(rows.visits()).as("보낸 방문 알림 행은 절반").filteredOn(row -> row.sentAt() != null).hasSize(listings.length / 2);
+    }
+
+    private List<Rows> rowsOfAll(Visits v) {
+        return List.of(rowsOf(owner), rowsOf(member), rowsOf(v.left()), rowsOf(v.ownerB()));
+    }
+
+    /** 동작의 앞뒤로 네 사람의 행이 값까지 같은지 본다. */
+    private void expectAllKept(Visits v, Action action) throws Exception {
+        List<Rows> before = preparedRowsOf(v);
+
+        action.run();
+
+        assertThat(rowsOfAll(v)).isEqualTo(before);
+    }
+
+    /** 동작 뒤 이 매물들의 방문 알림 행만 수신자와 관계없이 없고, 네 사람의 나머지 행은 값까지 같은지 본다. */
+    private void expectOnlyVisitsDeleted(Visits v, List<Long> listings, Action action) throws Exception {
+        List<Rows> before = preparedRowsOf(v);
+
+        action.run();
+
+        assertThat(rowsOfAll(v)).isEqualTo(before.stream().map(rows -> rows.withoutVisitsOf(listings)).toList());
+    }
+
+    private ResultActions deleteListing(Person person, long listing) throws Exception {
+        return mvc.perform(Households.write(delete("/api/v1/household/listings/" + listing), person));
     }
 
     private interface Action {
@@ -277,8 +454,8 @@ class NotificationCascadeSecurityTest {
     private void expectKept(Action action) throws Exception {
         Rows memberBefore = rowsOf(member);
         Rows ownerBefore = rowsOf(owner);
-        expectPrepared(memberBefore, MEMBER_ON_AT);
-        expectPrepared(ownerBefore, OWNER_ON_AT);
+        expectPrepared(memberBefore, new AlertSetting(MEMBER_ON_AT));
+        expectPrepared(ownerBefore, new AlertSetting(OWNER_ON_AT));
 
         action.run();
 
@@ -286,9 +463,9 @@ class NotificationCascadeSecurityTest {
         assertThat(rowsOf(owner)).isEqualTo(ownerBefore);
     }
 
-    private static void expectPrepared(Rows rows, Instant onAt) {
+    private static void expectPrepared(Rows rows, AlertSetting setting) {
         assertThat(rows.user()).as("사용자 행").isPresent();
-        assertThat(rows.setting()).as("알림 설정").isEqualTo(Optional.of(new AlertSetting(onAt)));
+        assertThat(rows.setting()).as("알림 설정").isEqualTo(Optional.of(setting));
         assertThat(rows.deliveries()).as("보낸 것 하나와 보내지 못한 것 하나").extracting(Delivery::sentAt)
                 .containsExactly(COLLECTED_AT.plusSeconds(61), null);
     }
@@ -298,7 +475,8 @@ class NotificationCascadeSecurityTest {
                 jdbc.sql("select row_to_json(u)::text from \"user\" u where id = :u").param("u", person.userId())
                         .query(String.class).optional(),
                 households.alertSetting(person.userId()),
-                complexes.deliveries().stream().filter(row -> row.userId() == person.userId()).toList());
+                complexes.deliveries().stream().filter(row -> row.userId() == person.userId()).toList(),
+                complexes.visitDeliveries().stream().filter(row -> row.userId() == person.userId()).toList());
     }
 
     private ResultActions withdraw(Person person) throws Exception {

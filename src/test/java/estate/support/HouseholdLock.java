@@ -6,13 +6,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
 
 import javax.sql.DataSource;
 
 import estate.household.domain.HouseholdRole;
 
 /**
- * 다른 연결의 열린 트랜잭션. {@code holding}은 가구 행을 {@code for update}로 잡고, {@code uncommittedMembership}은 커밋하지 않은 가구와 멤버십 행을 넣어 둔다. {@code holdingUser}, {@code holdingListing}, {@code holdingSetting}은 사용자 행, 매물 행, 알림 설정 행을 같은 방식으로 잡고, {@code uncommittedDelivery}는 커밋하지 않은 발송 기록 행을 넣어 둔다.
+ * 다른 연결의 열린 트랜잭션. {@code holding}은 가구 행을 {@code for update}로 잡고, {@code uncommittedMembership}은 커밋하지 않은 가구와 멤버십 행을 넣어 둔다. {@code holdingUser}, {@code holdingListing}, {@code holdingSetting}은 사용자 행, 매물 행, 알림 설정 행을 같은 방식으로 잡고, {@code uncommittedDelivery}와 {@code uncommittedVisitDelivery}는 커밋하지 않은 거래 알림과 방문 알림의 발송 기록 행을 넣어 둔다.
  * {@code awaitWaiting(n)}으로 요청이 잠금을 기다리는 수를 확인한 뒤 {@code commit}이나 {@code rollback}으로 푼다. close는 아직 안 풀었으면 롤백하므로 try-with-resources로 쓴다.
  */
 public final class HouseholdLock implements AutoCloseable {
@@ -104,6 +105,23 @@ public final class HouseholdLock implements AutoCloseable {
             ps.setLong(1, userId);
             ps.setString(2, kind);
             ps.setLong(3, tradeId);
+            ps.executeUpdate();
+            return new HouseholdLock(c, 0);
+        } catch (SQLException | RuntimeException e) {
+            c.close();
+            throw e;
+        }
+    }
+
+    /** 아직 보내지 않은 방문 알림 발송 기록 하나를 커밋하지 않고 넣는다(householdId()는 0). 외래 키 확인이 사용자 행과 매물 행에 FOR KEY SHARE를 건다. */
+    public static HouseholdLock uncommittedVisitDelivery(DataSource dataSource, long userId, long listingId, Instant visitAt)
+            throws SQLException {
+        Connection c = open(dataSource);
+        try (PreparedStatement ps = c.prepareStatement("insert into notification_delivery (id, user_id, kind, listing_id, visit_at, created_at)"
+                + " values (nextval('notification_delivery_id_seq'), ?, '방문', ?, ?, now())")) {
+            ps.setLong(1, userId);
+            ps.setLong(2, listingId);
+            ps.setTimestamp(3, Complexes.timestamp(visitAt));
             ps.executeUpdate();
             return new HouseholdLock(c, 0);
         } catch (SQLException | RuntimeException e) {

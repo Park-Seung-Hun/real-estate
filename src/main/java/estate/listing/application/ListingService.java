@@ -24,6 +24,7 @@ import estate.listing.domain.InterestComplexRepository;
 import estate.listing.domain.Listing;
 import estate.listing.domain.ListingColumns;
 import estate.listing.domain.ListingRepository;
+import estate.notification.application.NotificationSettings;
 
 /** 매물 등록, 조회, 수정, 상태 변경, 호가 추가, 삭제(research R2, R3, R5, R6, R7). 매물의 동, 호, 주소는 로그에 쓰지 않는다. */
 @Service
@@ -59,13 +60,14 @@ public class ListingService {
     private final AskingPriceRepository prices;
     private final InterestComplexRepository interestRows;
     private final VisitPhotoFiles photoFiles;
+    private final NotificationSettings notifications;
     private final EntityManager entities;
     private final JdbcClient jdbc;
 
     ListingService(HouseholdLocks locks, Memberships memberships, ComplexQueries complexes,
             InterestComplexService interests, ListingBodies bodies, ListingColumns columns, ListingRepository listings,
             AskingPriceRepository prices, InterestComplexRepository interestRows, VisitPhotoFiles photoFiles,
-            EntityManager entities, JdbcClient jdbc) {
+            NotificationSettings notifications, EntityManager entities, JdbcClient jdbc) {
         this.locks = locks;
         this.memberships = memberships;
         this.complexes = complexes;
@@ -76,6 +78,7 @@ public class ListingService {
         this.prices = prices;
         this.interestRows = interestRows;
         this.photoFiles = photoFiles;
+        this.notifications = notifications;
         this.entities = entities;
         this.jdbc = jdbc;
     }
@@ -153,8 +156,8 @@ public class ListingService {
     }
 
     /**
-     * 가구 행 잠금, 구성원 확인, 매물 행 잠금, 관심 단지, 남의 기록 순서다(007 research R9). 사진, 체크 결과, 기록, 호가, 매물을 삭제하고
-     * 관심 단지는 남긴다.
+     * 가구 행 잠금, 구성원 확인, 매물 행 잠금, 관심 단지, 남의 기록 순서다(007 research R9). 방문 알림 발송 기록, 사진, 체크 결과, 기록, 호가,
+     * 매물을 삭제하고 관심 단지는 남긴다.
      */
     @Transactional
     public void delete(long householdId, long userId, long listingId) {
@@ -167,7 +170,7 @@ public class ListingService {
         if (others) {
             throw new ProblemException(ProblemCode.LISTING_HAS_OTHERS_VISIT_LOG);
         }
-        // 010이 방문 알림 발송 기록 삭제를 넣는 자리
+        notifications.deleteVisitDeliveries(List.of(listingId));
         photoFiles.deleteOf(jdbc.sql("select id from visit_log where listing_id = :id")
                 .param("id", listingId).query(Long.class).list());
         jdbc.sql("delete from visit_log_check where visit_log_id in (select id from visit_log where listing_id = :id)")

@@ -3,6 +3,7 @@ package estate.notification.application;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -55,6 +56,18 @@ public class NotificationSettings {
         } else {
             setting.turnOff();
         }
+    }
+
+    /** 그 매물들의 방문 알림 발송 기록을 수신자와 관계없이 삭제한다. 매물 행 삭제보다 먼저 부른다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deleteVisitDeliveries(Collection<Long> listingIds) {
+        // 빈 목록은 in ()가 되어 SQL 오류다
+        if (listingIds.isEmpty()) {
+            return;
+        }
+        jdbc.sql("delete from notification_delivery where listing_id in (:listingIds)")
+                .param("listingIds", listingIds)
+                .update();
     }
 
     /** 그 사용자의 발송 기록과 설정을 삭제한다. 사용자 행 삭제보다 먼저 부른다. */

@@ -15,6 +15,7 @@ import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
+import estate.listing.domain.ListingColumns;
 import estate.support.Households.Person;
 
 /**
@@ -151,11 +152,11 @@ public final class Complexes {
                 .param("h", householdId).param("c", complexId).param("at", timestamp(addedAt)).update();
     }
 
-    /** 발송 기록 행. sentAt이 null이면 보내지 못한 것이다. */
+    /** 거래 알림 발송 기록 행. sentAt이 null이면 보내지 못한 것이다. */
     public record Delivery(long id, long userId, long tradeId, String kind, Instant createdAt, Instant sentAt) {
     }
 
-    /** 발송 기록 하나(SQL 삽입). 발송 기록 번호를 준다. */
+    /** 거래 알림 발송 기록 하나(SQL 삽입). 발송 기록 번호를 준다. */
     public long delivery(long userId, long tradeId, String kind, Instant createdAt, Instant sentAt) {
         long id = jdbc.sql("select nextval('notification_delivery_id_seq')").query(Long.class).single();
         jdbc.sql("insert into notification_delivery (id, user_id, kind, trade_id, created_at, sent_at)"
@@ -165,13 +166,40 @@ public final class Complexes {
         return id;
     }
 
-    /** 모든 발송 기록(번호 순서). */
+    /** 모든 거래 알림 발송 기록(번호 순서). 방문 알림은 {@link #visitDeliveries}가 읽는다. */
     public List<Delivery> deliveries() {
-        return jdbc.sql("select id, user_id, trade_id, kind, created_at, sent_at from notification_delivery order by id")
+        return jdbc.sql("select id, user_id, trade_id, kind, created_at, sent_at from notification_delivery"
+                        + " where trade_id is not null order by id")
                 .query((rs, n) -> {
                     Timestamp sentAt = rs.getTimestamp("sent_at");
                     return new Delivery(rs.getLong("id"), rs.getLong("user_id"), rs.getLong("trade_id"), rs.getString("kind"),
                             rs.getTimestamp("created_at").toInstant(), sentAt == null ? null : sentAt.toInstant());
+                }).list();
+    }
+
+    /** 방문 알림 발송 기록 행. sentAt이 null이면 보내지 못한 것이다. */
+    public record VisitDelivery(long id, long userId, long listingId, Instant visitAt, Instant createdAt, Instant sentAt) {
+    }
+
+    /** 방문 알림 발송 기록 하나(SQL 삽입). 발송 기록 번호를 준다. */
+    public long visitDelivery(long userId, long listingId, Instant visitAt, Instant createdAt, Instant sentAt) {
+        long id = jdbc.sql("select nextval('notification_delivery_id_seq')").query(Long.class).single();
+        jdbc.sql("insert into notification_delivery (id, user_id, kind, listing_id, visit_at, created_at, sent_at)"
+                        + " values (:id, :u, '방문', :l, :visit, :created, :sent)")
+                .param("id", id).param("u", userId).param("l", listingId).param("visit", timestamp(visitAt))
+                .param("created", timestamp(createdAt)).param("sent", timestamp(sentAt)).update();
+        return id;
+    }
+
+    /** 모든 방문 알림 발송 기록(번호 순서). */
+    public List<VisitDelivery> visitDeliveries() {
+        return jdbc.sql("select id, user_id, listing_id, visit_at, created_at, sent_at from notification_delivery"
+                        + " where kind = '방문' order by id")
+                .query((rs, n) -> {
+                    Timestamp sentAt = rs.getTimestamp("sent_at");
+                    return new VisitDelivery(rs.getLong("id"), rs.getLong("user_id"), rs.getLong("listing_id"),
+                            rs.getTimestamp("visit_at").toInstant(), rs.getTimestamp("created_at").toInstant(),
+                            sentAt == null ? null : sentAt.toInstant());
                 }).list();
     }
 
@@ -201,6 +229,24 @@ public final class Complexes {
                     .param("h", householdId).param("c", complexId).param("dong", new byte[] {1, 2, 3})
                     .param("address", new byte[] {4, 5, 6}).param("status", STATUSES[i % STATUSES.length]).update();
         }
+    }
+
+    /** 매물 하나. visitAt이 null이면 방문 일시가 없다. 동, 호, 주소는 화면에서 복호화되는 가짜 값의 암호문이다. 매물 번호를 준다. */
+    public long listing(ListingColumns columns, long householdId, long complexId, Instant visitAt, String status) {
+        long id = jdbc.sql("select nextval('listing_id_seq')").query(Long.class).single();
+        jdbc.sql("""
+                insert into listing (id, household_id, complex_id, dong, ho, exclusive_area, address, visit_at, status)
+                values (:id, :h, :c, :dong, :ho, 84.97, :address, :visit, :status)""")
+                .param("id", id).param("h", householdId).param("c", complexId).param("dong", columns.encryptDong(id, "101동"))
+                .param("ho", columns.encryptHo(id, "1203호")).param("address", columns.encryptAddress(id, "예시동 123-4"))
+                .param("visit", timestamp(visitAt)).param("status", status).update();
+        return id;
+    }
+
+    /** 이 매물의 방문 일시를 SQL로 바꾼다. null이면 비운다. 바뀐 행이 하나가 아니면 예외. */
+    public void visitAt(long listingId, Instant visitAt) {
+        Households.requireOne(jdbc.sql("update listing set visit_at = :at where id = :id")
+                .param("at", timestamp(visitAt)).param("id", listingId).update());
     }
 
     /** PostgreSQL의 정밀도인 마이크로초로 자른다. null은 그대로 둔다. */

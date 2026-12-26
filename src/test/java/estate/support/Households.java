@@ -133,15 +133,22 @@ public final class Households {
     }
 
     /** 알림 설정 행. tradeAlertOnAt이 null이면 거래 알림이 꺼진 것이다. */
-    public record AlertSetting(Instant tradeAlertOnAt) {
+    public record AlertSetting(Instant tradeAlertOnAt, boolean visitAlertOn, int visitAlertLeadHours) {
+
+        /** 방문 알림이 처음 값(켜짐, 하루 전)인 설정. */
+        public AlertSetting(Instant tradeAlertOnAt) {
+            this(tradeAlertOnAt, true, 24);
+        }
     }
 
     /** 이 사용자의 알림 설정 행. 행이 없으면 빈 값. */
     public Optional<AlertSetting> alertSetting(long userId) {
-        return jdbc.sql("select trade_alert_on_at from notification_setting where user_id = :u").param("u", userId)
+        return jdbc.sql("select trade_alert_on_at, visit_alert_on, visit_alert_lead_hours from notification_setting where user_id = :u")
+                .param("u", userId)
                 .query((rs, n) -> {
                     Timestamp at = rs.getTimestamp("trade_alert_on_at");
-                    return new AlertSetting(at == null ? null : at.toInstant());
+                    return new AlertSetting(at == null ? null : at.toInstant(), rs.getBoolean("visit_alert_on"),
+                            rs.getInt("visit_alert_lead_hours"));
                 }).optional();
     }
 
@@ -149,6 +156,12 @@ public final class Households {
     public void tradeAlertOnAt(Person person, Instant at) {
         requireOne(jdbc.sql("update notification_setting set trade_alert_on_at = :at where user_id = :u")
                 .param("at", Complexes.timestamp(at)).param("u", person.userId()).update());
+    }
+
+    /** 이 사람의 방문 알림 켜짐 여부와 시점을 SQL로 바꾼다. 바뀐 행이 하나가 아니면 예외. */
+    public void visitAlert(Person person, boolean on, int leadHours) {
+        requireOne(jdbc.sql("update notification_setting set visit_alert_on = :on, visit_alert_lead_hours = :lead where user_id = :u")
+                .param("on", on).param("lead", leadHours).param("u", person.userId()).update());
     }
 
     /** 이 사람이 가구에 들어온 시각을 SQL로 바꾼다. 바뀐 행이 하나가 아니면 예외. */
@@ -173,7 +186,7 @@ public final class Households {
         return secure(builder, person).header(HttpHeaders.ORIGIN, ORIGIN);
     }
 
-    private static void requireOne(int updated) {
+    static void requireOne(int updated) {
         if (updated != 1) {
             throw new IllegalStateException("바뀐 행이 하나가 아니다: " + updated);
         }

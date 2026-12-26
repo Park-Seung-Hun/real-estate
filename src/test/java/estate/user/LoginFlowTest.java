@@ -266,6 +266,36 @@ class LoginFlowTest {
         assertThat(households.alertSetting(id)).isEqualTo(Optional.of(new AlertSetting(firstLogin.plus(Duration.ofMinutes(2)))));
     }
 
+    @Test
+    @DisplayName("010/FR-012: 처음 로그인하면 알림 설정 행의 방문 알림이 켜져 있고 시점이 하루 전(24)이다")
+    void 처음_로그인하면_방문_알림이_켜져_있고_시점이_하루_전이다() throws Exception {
+        GoogleAccount google = account("visit-first");
+
+        login.login(google);
+
+        assertThat(households.alertSetting(userOf(google.sub()).id())).hasValueSatisfying(setting -> {
+            assertThat(setting.visitAlertOn()).isTrue();
+            assertThat(setting.visitAlertLeadHours()).isEqualTo(24);
+        });
+    }
+
+    @Test
+    @DisplayName("010/FR-012: 방문 알림을 끄고 시점을 3시간 전으로 바꾼 사람이 다시 로그인해도 두 값이 그대로다")
+    void 방문_알림을_끄고_시점을_바꾼_사람이_다시_로그인해도_그대로다() throws Exception {
+        GoogleAccount google = account("visit-off");
+        Person person = households.newPerson(google);
+        households.visitAlert(person, false, 3);
+        Optional<AlertSetting> before = households.alertSetting(person.userId());
+        assertThat(before).hasValueSatisfying(setting -> {
+            assertThat(setting.visitAlertOn()).isFalse();
+            assertThat(setting.visitAlertLeadHours()).isEqualTo(3);
+        });
+
+        login.login(google);
+
+        assertThat(households.alertSetting(person.userId())).isEqualTo(before);
+    }
+
     record UserRow(long id, String provider, byte[] loginEmail, boolean emailVerified, String displayName) {
     }
 
