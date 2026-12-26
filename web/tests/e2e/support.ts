@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 단지의 84.97m2 거래 건수
 export const SEED_COMPLEX = '예시마을 1단지'
@@ -14,7 +14,11 @@ export const SEED_CANCELED_AMOUNT = 160000
 // 거래 알림 e2e만 사용하는 가짜 단지. 새 거래는 이 단지에만 넣는다.
 export const ALERT_COMPLEX = '예시마을 9단지'
 
+// application-e2e.yml의 estate.notification.interval
+export const INTERVAL = 5_000
+
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+export const checkbox = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true })
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
 export const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
 
@@ -68,6 +72,18 @@ export async function loginWithFakeGoogle(page: Page, name = '테스트 사용�
   await page.locator('textarea[name="claims"]').fill(JSON.stringify({ email, email_verified: true, name }))
   await page.locator('input[type="submit"]').click()
   return email
+}
+
+// 로그아웃한 뒤 메일의 링크를 열어 로그인한다. 로그인하기 전에는 hidden이 보이지 않아야 하고, 로그인 뒤 화면은 호출하는 쪽이 확인한다.
+export async function openLinkAfterLogout(page: Page, link: string, id: string, hidden: Locator): Promise<void> {
+  await page.goto('/')
+  await button(page, '로그아웃').click()
+  const login = page.getByRole('link', { name: 'Google 계정으로 로그인' })
+  await expect(login).toBeVisible()
+  await page.goto(link)
+  await expect(login).toBeVisible()
+  await expect(hidden).toHaveCount(0)
+  await loginWithFakeGoogle(page, undefined, id)
 }
 
 // 새로 로그인해 가구를 만들고 가짜 단지를 관심 단지로 추가한다. 그 단지의 단지 상세에서 끝나고, 로그인한 이메일을 돌려준다.

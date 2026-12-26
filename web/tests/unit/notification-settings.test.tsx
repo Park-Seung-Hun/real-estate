@@ -167,15 +167,17 @@ describe('화면(US2-1, US2-5)', () => {
     expect(screen.queryByRole('heading', { name: SETTINGS })).toBeNull()
   })
 
-  it('009/US2-5 009/FR-018: 검증되지 않은 사람에게는 검증 안내가 보이고 거래 알림을 켜서 저장할 수 있다', async () => {
+  it('009/US2-5 009/FR-018 010/US2-9: 검증되지 않은 사람에게는 검증 안내가 보이고 거래 알림, 방문 알림, 시점을 바꿔 저장할 수 있다', async () => {
     server({ on: false, verified: false })
     await openSettings()
     screen.getByText(UNVERIFIED)
     toggle()
+    toggleVisit()
+    choose(THREE_HOURS)
     press(SAVE)
     await screen.findByText(SAVED)
-    expect(saves()).toStrictEqual([body(true, true, 24)])
-    expect(checkbox(TRADE_ALERT).checked).toBe(true)
+    expect(saves()).toStrictEqual([body(true, false, 3)])
+    expectChosen(true, false, 3)
     screen.getByText(UNVERIFIED)
   })
 
@@ -212,19 +214,6 @@ describe('화면(US2-1, US2-5)', () => {
     await openSettings()
     expectChosen(true, false, 48)
   })
-
-  it('010/US2-9: 검증되지 않은 사람에게는 검증 안내가 보이고 방문 알림과 시점을 바꿔 저장할 수 있다', async () => {
-    server({ verified: false })
-    await openSettings()
-    screen.getByText(UNVERIFIED)
-    toggleVisit()
-    choose(THREE_HOURS)
-    press(SAVE)
-    await screen.findByText(SAVED)
-    expect(saves()).toStrictEqual([body(true, false, 3)])
-    expectChosen(true, false, 3)
-    screen.getByText(UNVERIFIED)
-  })
 })
 
 describe('저장(US2-2, US2-8, US2-11)', () => {
@@ -242,7 +231,7 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     expect(callsOf(api, 'GET', SETTINGS_PATH)).toHaveLength(1)
   })
 
-  it('010/US2-2: 방문 알림을 풀고 저장하면 세 값을 모두 보내고 "저장했습니다."가 보이며 다시 조회하지 않는다', async () => {
+  it('010/US2-2 010/US2-12 010/FR-014: 방문 알림을 풀고 저장하면 세 값을 모두 보내고 "저장했습니다."가 보이며 다시 조회하지 않고, 방문 알림을 다시 바꾸면 "저장했습니다."가 사라진다', async () => {
     server()
     await openSettings()
     toggleVisit()
@@ -252,18 +241,10 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     expect(saves()).toStrictEqual([body(true, false, 24)])
     expectChosen(true, false, 24)
     expect(callsOf(api, 'GET', SETTINGS_PATH)).toHaveLength(1)
-  })
 
-  it('010/US2-3: "3시간 전"을 골라 저장하면 세 값을 모두 보내고 "저장했습니다."가 보이며 다시 조회하지 않는다', async () => {
-    server()
-    await openSettings()
-    choose(THREE_HOURS)
-    press(SAVE)
-    await screen.findByText(SAVED)
-    await settle()
-    expect(saves()).toStrictEqual([body(true, true, 3)])
-    expectChosen(true, true, 3)
-    expect(callsOf(api, 'GET', SETTINGS_PATH)).toHaveLength(1)
+    toggleVisit()
+    expect(screen.queryByText(SAVED)).toBeNull()
+    expectChosen(true, true, 24)
   })
 
   it('010/US2-4 010/FR-014: 방문 알림을 풀어도 시점 셋을 고를 수 있고 끈 채로 고른 시점이 저장된다', async () => {
@@ -279,7 +260,7 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     expectChosen(true, false, 48)
   })
 
-  it('010/SC-006: 관심 단지 목록에서 "알림 설정", "3시간 전", "저장" 세 번을 누르면 저장 요청 하나가 나간다', async () => {
+  it('010/US2-3 010/US2-12 010/FR-014 010/SC-006: 관심 단지 목록에서 "알림 설정", "3시간 전", "저장" 세 번을 누르면 세 값을 담은 저장 요청 하나가 나가고 다시 조회하지 않으며, 시점을 다시 바꾸면 "저장했습니다."가 사라진다', async () => {
     server()
     openPage('/')
     await screen.findByRole('heading', { name: HOME })
@@ -288,23 +269,17 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     choose(THREE_HOURS)
     press(SAVE)
     await screen.findByText(SAVED)
-    expect(saves()).toStrictEqual([body(true, true, 3)])
-  })
-
-  it('009/FR-017: 저장의 응답이 오기 전에 다시 눌러도 요청은 하나다', async () => {
-    server()
-    await openSettings()
-    const hold = await holdSave()
-    press(SAVE)
     await settle()
-    expect(saves()).toHaveLength(1)
+    expect(saves()).toStrictEqual([body(true, true, 3)])
+    expectChosen(true, true, 3)
+    expect(callsOf(api, 'GET', SETTINGS_PATH)).toHaveLength(1)
 
-    act(() => hold.release())
-    await screen.findByText(SAVED)
-    expect(saves()).toHaveLength(1)
+    choose(TWO_DAYS)
+    expect(screen.queryByText(SAVED)).toBeNull()
+    expectChosen(true, true, 48)
   })
 
-  it('010/US2-12 010/FR-015: 방문 알림과 시점을 바꾼 저장의 응답이 오기 전에 다시 눌러도 요청은 하나다', async () => {
+  it('010/US2-12 010/FR-015 009/FR-017: 방문 알림과 시점을 바꾼 저장의 응답이 오기 전에 다시 눌러도 요청은 하나다', async () => {
     server()
     await openSettings()
     toggleVisit()
@@ -332,15 +307,17 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     await screen.findByText(SAVED)
   })
 
-  /** change로 바꾼 저장이 실패한 뒤 안내와 고른 값 셋(chosen)이 남고, 다시 저장하면 안내가 없어지고 성공하는지 본다. */
-  async function expectFailureThenSaved(failure: Outcome, change: () => void, ...chosen: Choice) {
+  /** 세 입력을 모두 바꾼 저장이 실패한 뒤 안내와 고른 값이 남고, 다시 저장하면 안내가 없어지고 성공하는지 본다. */
+  async function expectFailureThenSaved(failure: Outcome) {
     const state = server({ save: failure })
     await openSettings()
-    change()
+    toggle()
+    toggleVisit()
+    choose(TWO_DAYS)
     press(SAVE)
     await screen.findByText(RETRY)
     expect(screen.queryByText(SAVED)).toBeNull()
-    expectChosen(...chosen)
+    expectChosen(false, false, 48)
 
     state.save = undefined
     const hold = await holdSave()
@@ -349,26 +326,15 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     act(() => hold.release())
     await screen.findByText(SAVED)
     expect(screen.queryByText(RETRY)).toBeNull()
-    expectChosen(...chosen)
-    expect(saves()).toStrictEqual([body(...chosen), body(...chosen)])
+    expectChosen(false, false, 48)
+    expect(saves()).toStrictEqual([body(false, false, 48), body(false, false, 48)])
   }
 
-  it('009/US2-8 009/FR-017: 저장이 500이면 안내가 보이고 고른 상태가 남아 다시 저장할 수 있다', () =>
-    expectFailureThenSaved(serverError, toggle, false, true, 24))
+  it('010/US2-12 010/FR-015 009/US2-8 009/FR-017: 저장이 500이면 안내가 보이고 고른 상태가 남아 다시 저장할 수 있다', () =>
+    expectFailureThenSaved(serverError))
 
-  it('009/US2-8 009/FR-017: 저장 중 연결이 끊기면 안내가 보이고 고른 상태가 남아 다시 저장할 수 있다', () =>
-    expectFailureThenSaved(networkError, toggle, false, true, 24))
-
-  const changeVisit = () => {
-    toggleVisit()
-    choose(TWO_DAYS)
-  }
-
-  it('010/US2-12 010/FR-015: 방문 알림과 시점을 바꾼 저장이 500이면 안내가 보이고 고른 값이 남아 다시 저장할 수 있다', () =>
-    expectFailureThenSaved(serverError, changeVisit, true, false, 48))
-
-  it('010/US2-12 010/FR-015: 방문 알림과 시점을 바꾼 저장 중 연결이 끊기면 안내가 보이고 고른 값이 남아 다시 저장할 수 있다', () =>
-    expectFailureThenSaved(networkError, changeVisit, true, false, 48))
+  it('010/US2-12 010/FR-015 009/US2-8 009/FR-017: 저장 중 연결이 끊기면 안내가 보이고 고른 상태가 남아 다시 저장할 수 있다', () =>
+    expectFailureThenSaved(networkError))
 
   /** 저장을 붙잡은 동안 change로 입력을 바꾸고 성공 응답을 놓는다. */
   async function saveWhileToggling(change: () => void) {
@@ -401,26 +367,6 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     await saveWhileToggling(() => choose(THREE_HOURS))
     expect(screen.queryByText(SAVED)).toBeNull()
     expectChosen(true, true, 3)
-  })
-
-  it('010/US2-12 010/FR-014: 저장한 뒤 방문 알림을 바꾸면 "저장했습니다."가 사라진다', async () => {
-    server()
-    await openSettings()
-    press(SAVE)
-    await screen.findByText(SAVED)
-    toggleVisit()
-    expect(screen.queryByText(SAVED)).toBeNull()
-    expectChosen(true, false, 24)
-  })
-
-  it('010/US2-12 010/FR-014: 저장한 뒤 시점을 바꾸면 "저장했습니다."가 사라진다', async () => {
-    server()
-    await openSettings()
-    press(SAVE)
-    await screen.findByText(SAVED)
-    choose(TWO_DAYS)
-    expect(screen.queryByText(SAVED)).toBeNull()
-    expectChosen(true, true, 48)
   })
 
   it('009/US2-1 009/US2-2 009/US2-11 009/FR-017: 저장한 뒤 체크를 바꾸면 "저장했습니다."가 사라지고, 저장하지 않은 채 나갔다 다시 열면 앞에 저장한 상태다', async () => {

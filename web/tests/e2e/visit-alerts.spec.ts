@@ -3,28 +3,34 @@ import { expect, test } from '@playwright/test'
 import {
   addSeedComplexToInterest,
   button,
+  checkbox,
   expectAllButtonsClickable,
   heading,
+  INTERVAL,
   item,
-  loginWithFakeGoogle,
   mailsTo,
+  openLinkAfterLogout,
   registerListing,
   SEED_COMPLEX,
   visitAtAfter,
 } from './support'
-
-// application-e2e.yml의 estate.notification.interval
-const INTERVAL = 5_000
 
 test('010/US4-1 010/US4-2 010/FR-021 010/FR-022 010/SC-001 010/SC-006 010/SC-007 010/SC-008 시점을 고르고 방문 알림 메일을 받아 링크로 매물 상세 열기(360px)', async ({
   page,
 }) => {
   test.setTimeout(90_000)
   const id = randomUUID()
-  const checkbox = (name: string) => page.getByRole('checkbox', { name, exact: true })
   const radio = (name: string) => page.getByRole('radio', { name, exact: true })
   const saved = page.getByText('저장했습니다.', { exact: true })
   const unit = page.getByText('101동 1203호', { exact: true })
+  // 관심 단지 목록에서 알림 설정을 열어 시점을 골라 저장한다.
+  const saveLead = async (name: string) => {
+    await page.goto('/')
+    await button(page, '알림 설정').click()
+    await radio(name).click()
+    await button(page, '저장').click()
+    await expect(saved).toBeVisible()
+  }
   let email = ''
   let visitAt = ''
   let listingUrl = ''
@@ -32,21 +38,16 @@ test('010/US4-1 010/US4-2 010/FR-021 010/FR-022 010/SC-001 010/SC-006 010/SC-007
 
   await test.step('가구를 만들고 가짜 단지를 관심 단지로 추가', async () => {
     email = await addSeedComplexToInterest(page, SEED_COMPLEX, id)
-    expect(await mailsTo(email)).toHaveLength(0)
   })
 
   await test.step('관심 단지 목록에서 버튼 셋으로 3시간 전 고르기(SC-006)', async () => {
-    await page.goto('/')
-    await button(page, '알림 설정').click()
-    await radio('3시간 전').click()
-    await button(page, '저장').click()
-    await expect(saved).toBeVisible()
+    await saveLead('3시간 전')
     await expect(radio('3시간 전')).toBeChecked()
   })
 
   await test.step('알림 설정 화면 360px(FR-022, SC-008)', async () => {
     await expectAllButtonsClickable(page)
-    for (const name of ['거래 알림', '방문 알림']) await checkbox(name).click({ trial: true })
+    for (const name of ['거래 알림', '방문 알림']) await checkbox(page, name).click({ trial: true })
     for (const name of ['3시간 전', '하루 전', '이틀 전']) await radio(name).click({ trial: true })
   })
 
@@ -67,11 +68,7 @@ test('010/US4-1 010/US4-2 010/FR-021 010/FR-022 010/SC-001 010/SC-006 010/SC-007
   })
 
   await test.step('하루 전으로 바꾸면 발송 간격의 세 배 안에 메일 한 통(SC-001)', async () => {
-    await page.goto('/')
-    await button(page, '알림 설정').click()
-    await radio('하루 전').click()
-    await button(page, '저장').click()
-    await expect(saved).toBeVisible()
+    await saveLead('하루 전')
     await expect.poll(async () => (await mailsTo(email)).length, { timeout: 3 * INTERVAL }).toBe(1)
     const [mail] = await mailsTo(email)
     expect(mail.subject).toBe(`[방문 알림] ${SEED_COMPLEX} ${visitAt}`)
@@ -84,14 +81,7 @@ test('010/US4-1 010/US4-2 010/FR-021 010/FR-022 010/SC-001 010/SC-006 010/SC-007
   })
 
   await test.step('로그아웃한 뒤 메일의 링크를 열어 로그인하면 매물 상세(US4-2, SC-007)', async () => {
-    await page.goto('/')
-    await button(page, '로그아웃').click()
-    const login = page.getByRole('link', { name: 'Google 계정으로 로그인' })
-    await expect(login).toBeVisible()
-    await page.goto(link)
-    await expect(login).toBeVisible()
-    await expect(unit).toHaveCount(0)
-    await loginWithFakeGoogle(page, undefined, id)
+    await openLinkAfterLogout(page, link, id, unit)
     await expect(heading(page, SEED_COMPLEX)).toBeVisible()
     await expect(unit).toBeVisible()
     await expect(page.getByText(visitAt)).toBeVisible()
@@ -104,5 +94,6 @@ test('010/US4-1 010/US4-2 010/FR-021 010/FR-022 010/SC-001 010/SC-006 010/SC-007
     await page.goto(link)
     await expect(unit).toBeVisible()
     await expect(page.getByText(visitAt)).toBeVisible()
+    await expect(page).toHaveURL(listingUrl)
   })
 })

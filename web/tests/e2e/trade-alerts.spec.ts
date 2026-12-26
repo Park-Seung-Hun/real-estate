@@ -5,23 +5,22 @@ import {
   addSeedComplexToInterest,
   ALERT_COMPLEX,
   button,
+  checkbox,
   createAlertComplex,
   expectAllButtonsClickable,
   heading,
+  INTERVAL,
   item,
-  loginWithFakeGoogle,
   mailsTo,
+  openLinkAfterLogout,
 } from './support'
-
-// application-e2e.yml의 estate.notification.interval
-const INTERVAL = 5_000
 
 test('009/US4-1 009/US4-2 009/FR-024 009/FR-026 009/SC-001 009/SC-006 009/SC-007 009/SC-008 새 거래 메일을 받고 링크로 단지 상세를 본 뒤 거래 알림을 끄기(360px)', async ({
   page,
 }) => {
   test.setTimeout(90_000)
   const id = randomUUID()
-  const tradeAlert = page.getByRole('checkbox', { name: '거래 알림', exact: true })
+  const tradeAlert = checkbox(page, '거래 알림')
   let email = ''
   let complexId = 0
   let link = ''
@@ -53,14 +52,7 @@ test('009/US4-1 009/US4-2 009/FR-024 009/FR-026 009/SC-001 009/SC-006 009/SC-007
   })
 
   await test.step('로그아웃한 뒤 메일의 링크를 열어 로그인하면 단지 상세(US4-2, SC-007)', async () => {
-    await page.goto('/')
-    await button(page, '로그아웃').click()
-    const login = page.getByRole('link', { name: 'Google 계정으로 로그인' })
-    await expect(login).toBeVisible()
-    await page.goto(link)
-    await expect(login).toBeVisible()
-    await expect(heading(page, ALERT_COMPLEX)).toHaveCount(0)
-    await loginWithFakeGoogle(page, undefined, id)
+    await openLinkAfterLogout(page, link, id, heading(page, ALERT_COMPLEX))
     await expect(heading(page, ALERT_COMPLEX)).toBeVisible()
     await expect(page).toHaveURL(`/complexes/${complexId}`)
   })

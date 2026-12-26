@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
   addSeedComplexToInterest,
   button,
+  checkbox,
   createInvite,
   expectMobileLayout,
   field,
@@ -36,7 +37,6 @@ const TODAY = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 1
 const DAY = `${Number(TODAY.slice(5, 7))}월 ${Number(TODAY.slice(8))}일`
 
 const logs = (page: Page) => page.locator('.visit-log')
-const checkbox = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true })
 
 // 항목의 이름과 순서, 그 가운데 체크된 항목
 async function expectChecks(scope: Locator, labels: string[], checked: string[]) {
