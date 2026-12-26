@@ -231,7 +231,7 @@ public final class Complexes {
         }
     }
 
-    /** 매물 하나. visitAt이 null이면 방문 일시가 없다. 동, 호, 주소는 화면에서 복호화되는 가짜 값의 암호문이다. 매물 번호를 준다. */
+    /** 매물 하나. visitAt이 null이면 방문 일시가 없다. 동, 호, 주소는 가짜 값의 암호문이다. 호가 행이 없어 매물 상세 조회는 404다. 매물 번호를 준다. */
     public long listing(ListingColumns columns, long householdId, long complexId, Instant visitAt, String status) {
         long id = jdbc.sql("select nextval('listing_id_seq')").query(Long.class).single();
         jdbc.sql("""
