@@ -3,13 +3,17 @@ package estate.channel.mail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 메일 설정의 검사와 발신 주소 가리기(009 research R1, R7). 값은 모두 가짜다. */
+import estate.support.ApplicationYml;
+
+/** 메일 설정의 검사, application.yml의 기본값, 발신 주소 가리기(009 research R1, R7). 주소는 모두 가짜다. */
 class MailChannelPropertiesTest {
 
     private static final String HOST = "mail.example.com";
@@ -53,6 +57,15 @@ class MailChannelPropertiesTest {
         assertThatThrownBy(() -> new MailChannelProperties(HOST, FROM, linkOrigin))
                 .isInstanceOf(IllegalArgumentException.class)
                 .message().contains(LINK_ORIGIN_NAME).doesNotContain(FROM_NAME);
+    }
+
+    @Test
+    @DisplayName("009/FR-014: application.yml만으로 푼 메일 서버의 시간 제한은 접속 5초, 읽기 10초, 쓰기 10초이고, STARTTLS를 사용하고 요구하며 서버 인증서의 이름을 확인한다")
+    void defaultTimeoutsAndEncryption() {
+        Map.of("connectiontimeout", "5000", "timeout", "10000", "writetimeout", "10000",
+                "starttls.enable", "true", "starttls.required", "true", "ssl.checkserveridentity", "true")
+                .forEach((name, expected) -> assertThat(ApplicationYml.resolve("${spring.mail.properties.mail.smtp." + name + "}"))
+                        .as("mail.smtp.%s", name).isEqualTo(expected));
     }
 
     @Test
