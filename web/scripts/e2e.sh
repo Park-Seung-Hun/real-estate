@@ -101,8 +101,7 @@ for _ in $(seq 60); do
 done
 curl -fs -o /dev/null "http://localhost:$GEOCODER_PORT/req/address" || fail "가짜 지오코더가 60초 안에 뜨지 않았습니다."
 
-# 환경 변수는 프로필 yml보다 우선한다. 셸에 ESTATE_MAIL_HOST가 있어도 메일이 밖으로 나가지 않게 덮는다
-ESTATE_MAIL_HOST=localhost \
+# 셸에 메일 서버나 계정의 환경 변수가 있어도 메일이 밖으로 나가지 않게, 환경 변수보다 우선하는 명령행 인자로 정한다
 ESTATE_COLUMN_KEYS="1:$(openssl rand -base64 32)" \
 ESTATE_COLUMN_KEY_ACTIVE=1 \
 ESTATE_LOGIN_COOKIE_KEY="$(openssl rand -base64 32)" \
@@ -113,7 +112,9 @@ SPRING_DATASOURCE_USERNAME=estate \
 SPRING_DATASOURCE_PASSWORD=estate \
 ESTATE_PHOTO_S3_ACCESS_KEY="$(photo_key ACCESS_KEY)" \
 ESTATE_PHOTO_S3_SECRET_KEY="$(photo_key SECRET_KEY)" \
-  java -jar "$JAR" --spring.profiles.active=e2e --server.port="$PORT" >"$APP_LOG" 2>&1 &
+  java -jar "$JAR" --spring.profiles.active=e2e --server.port="$PORT" \
+  --estate.mail.host=localhost --spring.mail.host=localhost --spring.mail.port="$SMTP_PORT" \
+  --spring.mail.username= --spring.mail.password= >"$APP_LOG" 2>&1 &
 APP_PID=$!
 
 ready=0
