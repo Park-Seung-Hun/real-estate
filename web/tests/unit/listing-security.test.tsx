@@ -396,7 +396,7 @@ async function expectOnlyLoginScreen() {
 
 describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research R11)', () => {
   it.each(cases)(
-    '004/US4-8, 004/US4-9, 004/FR-021, 006/US1-10, 006/FR-017: $label 의 404면 문구를 보이고 1초 안에는 그대로이며 2초 뒤 경로의 단지 상세로 replace 한다',
+    '010/US4-4, 004/US4-8, 004/US4-9, 004/FR-021, 006/US1-10, 006/FR-017: $label 의 404면 문구를 보이고 1초 안에는 그대로이며 2초 뒤 경로의 단지 상세로 replace 한다',
     async (c) => {
       api = mockApi(server({ [c.target]: once(notFound) }).handler)
       const hold = await reach(c)
@@ -439,7 +439,7 @@ describe('404 이미 삭제된 매물(004/US4-8, 004/US4-9, 004/FR-021, research
 })
 
 describe('409 COMPLEX_NOT_INTEREST(004/US4-10, 004/FR-012, research R11)', () => {
-  it.each(cases)('004/US4-10, 004/FR-012, 006/US1-9, 006/FR-017: $label 의 409면 문구 없이 바로 경로의 단지 상세로 replace 한다', async (c) => {
+  it.each(cases)('010/US4-3, 004/US4-10, 004/FR-012, 006/US1-9, 006/FR-017: $label 의 409면 문구 없이 바로 경로의 단지 상세로 replace 한다', async (c) => {
     // 화면이 매물을 읽은 뒤 다른 구성원이 그 단지를 관심 단지에서 뺐다
     api = mockApi(
       server({

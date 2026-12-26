@@ -172,7 +172,7 @@ async function back(heading: string) {
 }
 
 describe('매물 상세와 상태(004/US4-1, 004/US4-2)', () => {
-  it('004/US4-1: 단지 이름, 동호수, 면적, 방문 일시, 상태, 주소, 현재 호가와 매물 수정 버튼이 보인다', async () => {
+  it('010/US4-1 010/FR-021 010/SC-007 004/US4-1: 단지 이름, 동호수, 면적, 방문 일시, 상태, 주소, 현재 호가와 매물 수정 버튼이 보인다', async () => {
     server({ status: '보류' })
     openAt(LISTING_PAGE)
     await detailReady()
