@@ -1,5 +1,7 @@
 package estate.notification.security;
 
+import static estate.support.LogCapture.expectRunSummary;
+import static estate.support.LogCapture.logSince;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,18 +11,33 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import estate.notification.application.NotificationRun;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
+import estate.support.FakeMailServer;
+import estate.support.GoogleAccount;
+import estate.support.HouseholdLock;
 import estate.support.Households;
 import estate.support.Households.AlertSetting;
 import estate.support.Households.Person;
@@ -29,17 +46,20 @@ import estate.support.MutableClock;
 import estate.support.SessionRows;
 
 /**
- * B3(탈퇴 몫): 탈퇴는 그 사람의 알림 설정과 발송 기록만 사용자 행과 함께 삭제하고, 거절된 탈퇴와 가구 나가기, 구성원 제거, 가구 삭제는
+ * B3: 탈퇴는 그 사람의 알림 설정과 발송 기록만 사용자 행과 함께 삭제하고, 거절된 탈퇴와 가구 나가기, 구성원 제거, 가구 삭제는
  * 두 테이블을 바꾸지 않는다(FR-021, FR-022, US3-8, US3-9, 데이터 모델의 "삭제와 보존", C4 컴포넌트의 "삭제 연쇄").
+ * 탈퇴와 발송 기록 만들기가 겹친 두 순서 모두 탈퇴한 사람의 행이 남지 않고 다른 사람의 알림은 간다(FR-021, US3-8, 핵심 흐름의 "삭제 연쇄와 겹칠 때").
  * 준비한 상태: 관심 단지가 있는 가구의 owner와 member에게 로그인이 만든 설정 행(켠 시각은 서로 다른 과거로 바꿈)과 보낸 발송 기록, 보내지 못한 발송 기록이 하나씩 있다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class NotificationCascadeSecurityTest {
 
     static final Instant OWNER_ON_AT = Instant.parse("2026-12-01T00:30:00.123456Z");
     static final Instant MEMBER_ON_AT = Instant.parse("2026-12-02T00:30:00.654321Z");
     static final Instant COLLECTED_AT = Instant.parse("2026-12-11T00:10:00.123456Z");
+    static final long TIMEOUT_SECONDS = 30;
 
     @Autowired
     MockMvc mvc;
@@ -49,14 +69,20 @@ class NotificationCascadeSecurityTest {
     SessionRows sessions;
     @Autowired
     MutableClock clock;
+    @Autowired
+    DataSource dataSource;
+    @Autowired
+    NotificationRun notificationRun;
 
     Households households;
     Complexes complexes;
     Person owner;
     Person member;
+    ExecutorService pool;
 
     @BeforeEach
     void setUp() throws Exception {
+        pool = Executors.newSingleThreadExecutor();
         households = new Households(mvc, jdbc, sessions);
         complexes = new Complexes(jdbc);
         owner = households.newPerson();
@@ -76,6 +102,13 @@ class NotificationCascadeSecurityTest {
             complexes.delivery(person.userId(), added, "거래 신규", COLLECTED_AT.plusSeconds(60), COLLECTED_AT.plusSeconds(61));
             complexes.delivery(person.userId(), canceled, "거래 해제", COLLECTED_AT.plusSeconds(60), null);
         }
+    }
+
+    /** 검증이 실패해도 남은 요청이나 실행이 다음 테스트의 데이터베이스 초기화(Reset)와 겹치지 않게 끝날 때까지 기다린다. */
+    @AfterEach
+    void tearDown() throws InterruptedException {
+        pool.shutdownNow();
+        assertThat(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS)).as("남은 스레드가 끝남").isTrue();
     }
 
     @Test
@@ -138,6 +171,103 @@ class NotificationCascadeSecurityTest {
         expectKept(() -> households.accept(member, token));
 
         assertThat(households.householdIdOf(member)).isEqualTo(otherHousehold);
+    }
+
+    @Test
+    @DisplayName("009/FR-021 009/US3-8: 커밋하지 않은 발송 기록이 있는 동안 그 사람의 탈퇴는 기다리고, 커밋되면 그 행까지 삭제하며 뒤의 실행은 그 사람에게 메일을 보내지 않는다")
+    void withdrawWaitsForUncommittedDelivery() throws Exception {
+        long complex = complexes.complex("예시마을 2단지");
+        long recentTrade = complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+        Recipient leaver = eligibleMember(complex);
+        Recipient other = eligibleOwner(complex);
+        leave(leaver.person()).andExpect(status().isNoContent());
+
+        try (HouseholdLock delivery = HouseholdLock.uncommittedDelivery(dataSource, leaver.person().userId(), recentTrade, "거래 신규")) {
+            Future<Integer> withdrawal = pool.submit(() -> withdraw(leaver.person()).andReturn().getResponse().getStatus());
+            delivery.awaitWaiting(1);
+            assertThat(withdrawal.isDone()).as("커밋 전에 끝난 탈퇴").isFalse();
+
+            delivery.commit();
+
+            assertThat(withdrawal.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo(204);
+        }
+        assertThat(rowsOf(leaver.person())).isEqualTo(new Rows(Optional.empty(), Optional.empty(), List.of()));
+
+        notificationRun.run();
+
+        assertThat(FakeMailServer.receivedBy(other.email())).as("같은 거래의 다른 수신자").hasSize(1);
+        assertThat(FakeMailServer.receivedBy(leaver.email())).as("탈퇴한 사람").isEmpty();
+    }
+
+    @Test
+    @DisplayName("009/FR-021 009/FR-011 009/US3-8: 사용자 행을 잠그고 삭제하는 동안 그 사람의 발송 기록 만들기는 기다리고, 삭제가 커밋되면 그 사람만 건너뛰며 뒤의 수신자에게는 행이 생기고 메일이 간다")
+    void runSkipsOnlyTheDeletedUser(CapturedOutput output) throws Exception {
+        long complex = complexes.complex("예시마을 2단지");
+        long recentTrade = complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+        Recipient deleted = eligibleMember(complex);
+        Recipient later = eligibleOwner(complex);
+        long deletedId = deleted.person().userId();
+        assertThat(later.person().userId()).as("판정이 나중에 보는 사람").isGreaterThan(deletedId);
+        int logStart = output.getAll().length();
+
+        try (HouseholdLock deletion = HouseholdLock.holdingUser(dataSource, deletedId)) {
+            deletion.execute("delete from household_member where user_id = " + deletedId);
+            deletion.execute("delete from notification_setting where user_id = " + deletedId);
+            deletion.execute("delete from \"user\" where id = " + deletedId);
+            Future<?> run = pool.submit(notificationRun::run);
+            deletion.awaitWaiting(1);
+            assertThat(run.isDone()).as("커밋 전에 끝난 실행").isFalse();
+
+            deletion.commit();
+
+            run.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        expectRunSummary(logSince(logStart, output), "알림 발송: 만듦 1, 보냄 1, 실패 0, 건너뜀 0");
+        assertThat(rowsOf(deleted.person())).isEqualTo(new Rows(Optional.empty(), Optional.empty(), List.of()));
+        assertThat(FakeMailServer.receivedBy(deleted.email())).as("탈퇴한 사람").isEmpty();
+        assertThat(FakeMailServer.receivedBy(later.email())).as("뒤의 수신자").hasSize(1);
+        assertThat(rowsOf(later.person()).deliveries()).singleElement().satisfies(row -> {
+            assertThat(row.tradeId()).isEqualTo(recentTrade);
+            assertThat(row.sentAt()).isNotNull();
+        });
+    }
+
+    /** 로그인한 사람과 그 로그인 이메일. */
+    private record Recipient(Person person, String email) {
+    }
+
+    /** 이 단지를 이틀 전부터 관심 단지로 둔 새 가구의 owner. 이틀 전부터 모든 조건을 만족한다. */
+    private Recipient eligibleOwner(long complex) throws Exception {
+        Recipient recipient = login();
+        complexes.interest(households.createHousehold(recipient.person()), complex, daysAgo(2));
+        satisfy(recipient);
+        return recipient;
+    }
+
+    /** 이 단지를 이틀 전부터 관심 단지로 둔 새 가구의 member. 초대도 임장 기록도 만든 적이 없다. 초대한 owner는 이력 뒤에 들어와 수신자가 아니다. */
+    private Recipient eligibleMember(long complex) throws Exception {
+        Person inviter = households.newPerson();
+        complexes.interest(households.createHousehold(inviter), complex, daysAgo(2));
+        Recipient recipient = login();
+        households.accept(recipient.person(), households.invite(inviter, 3));
+        satisfy(recipient);
+        return recipient;
+    }
+
+    private Recipient login() throws Exception {
+        String id = "overlap-" + UUID.randomUUID();
+        String email = id + "@example.com";
+        return new Recipient(households.newPerson(GoogleAccount.of(id, email)), email);
+    }
+
+    private void satisfy(Recipient recipient) {
+        households.joinedAt(recipient.person(), daysAgo(2));
+        households.tradeAlertOnAt(recipient.person(), daysAgo(2));
+    }
+
+    private Instant daysAgo(int days) {
+        return clock.instant().minus(Duration.ofDays(days));
     }
 
     /** 한 사람의 사용자 행 전체, 알림 설정, 발송 기록. */

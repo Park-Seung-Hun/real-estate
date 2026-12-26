@@ -1,5 +1,7 @@
 package estate.notification.security;
 
+import static estate.support.LogCapture.expectRunSummary;
+import static estate.support.LogCapture.logSince;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -7,20 +9,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 import estate.notification.application.NotificationRun;
+import estate.notification.application.NotificationSettings;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.FakeMailServer;
+import estate.support.FakeMailServer.Behavior;
 import estate.support.GoogleAccount;
 import estate.support.Households;
 import estate.support.Households.Person;
@@ -29,12 +37,14 @@ import estate.support.MutableClock;
 import estate.support.SessionRows;
 
 /**
- * B2(판정 몫): 받으면 안 되는 사람에게는 메일도 발송 기록도 없다(FR-001, FR-003, FR-005, SC-004, 핵심 흐름의 "실행과 판정", 데이터 모델의 "알림 대상").
+ * B2: 판정에서 받으면 안 되는 사람에게는 메일도 발송 기록도 없고(FR-001, FR-003, FR-005, SC-004, 핵심 흐름의 "실행과 판정", 데이터 모델의 "알림 대상"),
+ * 발송 기록이 생긴 뒤 보내지 못한 사이에 자격이 없어진 사람에게는 메일이 없다(FR-010, SC-004, US3-4, US3-5, US3-9, 핵심 흐름의 "보내기와 재발송").
  * 준비한 상태: 하루 전에 수집된 새 거래가 있는 단지와, 그보다 하루 앞서 모든 조건을 만족한 사람(eligible) 하나.
  * 경우마다 조건 하나만 어긋난 사람을 더하고, 같은 실행에서 eligible에게는 한 통이 가는지 함께 본다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class AlertRecipientSecurityTest {
 
     @Autowired
@@ -47,6 +57,8 @@ class AlertRecipientSecurityTest {
     MutableClock clock;
     @Autowired
     NotificationRun notificationRun;
+    @Autowired
+    NotificationSettings settings;
 
     Households households;
     Complexes complexes;
@@ -58,8 +70,11 @@ class AlertRecipientSecurityTest {
     long trade;
     Recipient eligible;
 
-    /** 로그인한 사람과 그 로그인 이메일. */
-    private record Recipient(Person person, String email) {
+    /** 로그인한 사람과 그 계정. */
+    private record Recipient(Person person, GoogleAccount account) {
+        String email() {
+            return account.email();
+        }
     }
 
     @BeforeEach
@@ -200,14 +215,151 @@ class AlertRecipientSecurityTest {
         expectNothingFor(member);
     }
 
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/SC-004: 보내지 못한 사이에 가구를 나간 사람에게는 메일이 가지 않고, 다시 확인에서 건너뛴 수가 실행의 로그에 남는다")
+    void leftBeforeSending(CapturedOutput output) throws Exception {
+        Recipient member = joinEligible(login("left", true));
+        leaveUnsent(member);
+        leave(member);
+        int logStart = output.getAll().length();
+
+        expectHeldBack(member);
+
+        expectRunSummary(logSince(logStart, output), "알림 발송: 만듦 0, 보냄 1, 실패 0, 건너뜀 1");
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/SC-004: 보내지 못한 사이에 가구에서 제거된 사람에게는 메일이 가지 않는다")
+    void removedBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("removed", true));
+        leaveUnsent(member);
+        mvc.perform(Households.write(delete("/api/v1/household/members/" + member.person().userId()), eligible.person()))
+                .andExpect(status().isNoContent());
+
+        expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/US3-9 009/SC-004: 보내지 못한 사이에 가구가 삭제된 사람에게는 메일이 가지 않는다")
+    void householdDeletedBeforeSending() throws Exception {
+        Recipient other = ownerWatching(complex, dayBefore);
+        leaveUnsent(other);
+        mvc.perform(Households.write(delete("/api/v1/household"), other.person())).andExpect(status().isNoContent());
+
+        expectHeldBack(other);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/SC-004: 보내지 못한 사이에 거래 알림을 끈 사람에게는 메일이 가지 않는다")
+    void turnedOffBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("off", true));
+        leaveUnsent(member);
+        settings.save(member.person().userId(), false);
+
+        expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/SC-004: 보내지 못한 사이에 그 단지를 관심 단지에서 뺀 가구의 사람에게는 메일이 가지 않는다")
+    void interestRemovedBeforeSending() throws Exception {
+        Recipient other = ownerWatching(complex, dayBefore);
+        leaveUnsent(other);
+        Complexes.removeInterest(mvc, other.person(), complex);
+
+        expectHeldBack(other);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-4 009/SC-004: 보내지 못한 사이에 로그인 이메일이 검증되지 않은 것으로 바뀐 사람에게는 메일이 가지 않는다")
+    void unverifiedBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("unverified", true));
+        leaveUnsent(member);
+        assertThat(households.newPerson(member.account().withEmailVerified(false)).userId()).as("검증되지 않은 같은 사람")
+                .isEqualTo(member.person().userId());
+
+        expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-5: 보내지 못한 사이에 거래 알림을 껐다 켠 사람에게는 메일이 가지 않는다")
+    void turnedOffAndOnBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("off-on", true));
+        leaveUnsent(member);
+        settings.save(member.person().userId(), false);
+        settings.save(member.person().userId(), true);
+
+        expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-5: 보내지 못한 사이에 그 단지를 관심 단지에서 뺐다 다시 추가한 가구의 사람에게는 메일이 가지 않는다")
+    void interestRemovedAndAddedBeforeSending() throws Exception {
+        Recipient other = ownerWatching(complex, dayBefore);
+        leaveUnsent(other);
+        Complexes.removeInterest(mvc, other.person(), complex);
+        Complexes.addInterest(mvc, other.person(), complex);
+
+        expectHeldBack(other);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-5: 보내지 못한 사이에 가구를 나갔다 새 초대로 다시 들어온 사람에게는 메일이 가지 않는다")
+    void leftAndJoinedAgainBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("rejoined", true));
+        leaveUnsent(member);
+        leave(member);
+        households.accept(member.person(), households.invite(eligible.person(), 3));
+
+        expectHeldBack(member);
+    }
+
+    @Test
+    @DisplayName("009/FR-010 009/US3-9: 보내지 못한 사이에 가구를 나가 같은 단지를 관심 단지로 둔 다른 가구에 들어간 사람에게는 메일이 가지 않는다")
+    void joinedAnotherHouseholdBeforeSending() throws Exception {
+        Recipient member = joinEligible(login("moved", true));
+        Recipient otherOwner = ownerWatching(complex, dayBefore);
+        leaveUnsent(member);
+        leave(member);
+        households.accept(member.person(), households.invite(otherOwner.person(), 3));
+
+        expectHeldBack(member);
+    }
+
+    /** eligible과 changing의 메일을 거절한 실행으로 두 사람의 보내지 못한 발송 기록을 만들고 메일 서버를 되살린다. */
+    private void leaveUnsent(Recipient changing) {
+        List<Recipient> both = List.of(eligible, changing);
+        both.forEach(recipient -> FakeMailServer.willDo(recipient.email(), Behavior.REJECT));
+        run();
+        for (Recipient recipient : both) {
+            assertThat(deliveriesOf(recipient)).as("보내지 못한 발송 기록").singleElement()
+                    .extracting(Delivery::tradeId, Delivery::sentAt).containsExactly(trade, null);
+        }
+        FakeMailServer.reset();
+    }
+
+    /** 한 시간 뒤에 실행하고, changed에게는 메일이 없고 보낸 시각이 빈 채이며 같은 실행에서 eligible에게는 한 통이 갔음을 확인한다. */
+    private void expectHeldBack(Recipient changed) {
+        // 바꾼 시각과 실행 시각이 같으면 처음 발견 시각이 아니라 지금 시각과 비교하는 구현도 통과한다
+        clock.advance(Duration.ofHours(1));
+        run();
+
+        assertThat(FakeMailServer.receivedBy(eligible.email())).as("바뀌지 않은 사람의 메일").hasSize(1);
+        assertThat(FakeMailServer.receivedBy(changed.email())).as("자격이 없어진 사람의 메일").isEmpty();
+        assertThat(deliveriesOf(changed)).as("자격이 없어진 사람의 발송 기록").singleElement()
+                .extracting(Delivery::sentAt).isNull();
+    }
+
+    private List<Delivery> deliveriesOf(Recipient recipient) {
+        return complexes.deliveries().stream().filter(row -> row.userId() == recipient.person().userId()).toList();
+    }
+
     /** 실행하고, excluded에게는 메일도 발송 기록도 없고 같은 실행에서 eligible에게는 한 통이 갔음을 확인한다. */
     private void expectNothingFor(Recipient excluded) {
         run();
 
         assertThat(FakeMailServer.receivedBy(eligible.email())).as("조건을 만족하는 사람의 메일").hasSize(1);
         assertThat(FakeMailServer.receivedBy(excluded.email())).as("받으면 안 되는 사람의 메일").isEmpty();
-        assertThat(complexes.deliveries()).as("받으면 안 되는 사람의 발송 기록")
-                .filteredOn(row -> row.userId() == excluded.person().userId()).isEmpty();
+        assertThat(deliveriesOf(excluded)).as("받으면 안 되는 사람의 발송 기록").isEmpty();
     }
 
     private void run() {
@@ -217,8 +369,8 @@ class AlertRecipientSecurityTest {
 
     private Recipient login(String name, boolean emailVerified) throws Exception {
         String id = name + "-" + UUID.randomUUID();
-        String email = id + "@example.com";
-        return new Recipient(households.newPerson(GoogleAccount.of(id, email).withEmailVerified(emailVerified)), email);
+        GoogleAccount account = GoogleAccount.of(id, id + "@example.com").withEmailVerified(emailVerified);
+        return new Recipient(households.newPerson(account), account);
     }
 
     /** 이 단지를 addedAt에 관심 단지로 둔 새 가구의 owner. 들어온 시각과 켠 시각은 이력보다 하루 앞이다. */

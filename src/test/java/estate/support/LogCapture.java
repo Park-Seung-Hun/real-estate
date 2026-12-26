@@ -43,4 +43,19 @@ public final class LogCapture {
         assertThat(log).as("로그 출력을 붙잡고 있다").contains("log-capture-marker");
         return log;
     }
+
+    /** 알림 발송 실패의 로그는 WARN 한 줄이고 그 문장 뒤에 발송 기록 번호와 예외 클래스 이름이 있다. */
+    public static void expectDeliveryFailure(String log, long deliveryId) {
+        String failed = "알림 발송 실패";
+        assertThat(log.lines().filter(line -> line.contains(failed))).singleElement().asString()
+                .contains("WARN")
+                .containsPattern(failed + ".*(?<!\\d)" + deliveryId + "(?!\\d)")
+                .containsPattern(failed + ".*\\b\\w+Exception\\b");
+    }
+
+    /** 알림 실행 끝의 로그는 INFO 한 줄이고 그 문장은 summary다. */
+    public static void expectRunSummary(String log, String summary) {
+        assertThat(log.lines().filter(line -> line.contains("알림 발송:"))).singleElement().asString()
+                .contains("INFO").endsWith(summary);
+    }
 }

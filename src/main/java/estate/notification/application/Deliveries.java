@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.List;
 
 import org.postgresql.util.PSQLException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -20,9 +22,10 @@ import estate.notification.port.TradeDetail;
 @Service
 public class Deliveries {
 
+    private static final Logger log = LoggerFactory.getLogger(Deliveries.class);
+
     private final JdbcClient jdbc;
     private final Clock clock;
-
     private final NotificationChannel channel;
     private final AlertLookup lookup;
 
@@ -33,35 +36,53 @@ public class Deliveries {
         this.lookup = lookup;
     }
 
-    public record Sent(int sent, int failed) {}
+    public record Sent(int sent, int failed, int skipped) {}
 
     private record Pending(long id, long userId, AlertKind kind, long tradeId) {}
 
-    /** 보낸 시각이 빈 행을 번호 순서로 보낸다. 보낸 행만 보낸 시각을 적는다. */
+    /** 기한 안의 보낸 시각이 빈 행을 번호 순서로 보낸다. 지금도 받을 자격이 있는 행만 보내고, 보낸 행만 보낸 시각을 적는다. */
     public Sent sendPending(Instant now) {
         List<Pending> rows = jdbc.sql("""
                 select id, user_id, kind, trade_id from notification_delivery
-                where sent_at is null
+                where sent_at is null and created_at >= :oldest
                 order by id""")
+                .param("oldest", Timestamp.from(TradeAlertRule.oldest(now)))
                 .query((rs, n) -> new Pending(rs.getLong("id"), rs.getLong("user_id"),
                         AlertKind.ofDbValue(rs.getString("kind")), rs.getLong("trade_id")))
                 .list();
         int sent = 0;
         int failed = 0;
+        int skipped = 0;
         for (Pending row : rows) {
-            TradeDetail trade = lookup.trade(row.tradeId());
-            if (channel.send(new NotificationMessage(row.id(), row.userId(), row.kind(), trade.complexId(),
-                    trade.complexName(), trade.dealDate(), trade.exclusiveArea(), trade.floor(), trade.amount()))) {
-                jdbc.sql("update notification_delivery set sent_at = :sentAt where id = :id and sent_at is null")
-                        .param("sentAt", Timestamp.from(clock.instant()))
-                        .param("id", row.id())
-                        .update();
-                sent++;
-            } else {
+            // 읽기, 보내기, 기록의 실패는 그 행에서 끝낸다(research R6)
+            try {
+                TradeDetail trade = lookup.trade(row.tradeId());
+                if (!stillReceives(row.userId(), trade)) {
+                    skipped++;
+                } else if (channel.send(new NotificationMessage(row.id(), row.userId(), row.kind(), trade.complexId(),
+                        trade.complexName(), trade.dealDate(), trade.exclusiveArea(), trade.floor(), trade.amount()))) {
+                    jdbc.sql("update notification_delivery set sent_at = :sentAt where id = :id and sent_at is null")
+                            .param("sentAt", Timestamp.from(clock.instant()))
+                            .param("id", row.id())
+                            .update();
+                    sent++;
+                } else {
+                    failed++;
+                }
+            } catch (Exception e) {
+                // 예외 메시지에는 SQL 값이 들어갈 수 있어 클래스 이름만 남긴다
+                log.warn("알림 발송 실패: 발송 기록={}, 예외={}", row.id(), e.getClass().getSimpleName());
                 failed++;
             }
         }
-        return new Sent(sent, failed);
+        return new Sent(sent, failed, skipped);
+    }
+
+    // 판정 뒤에 나감, 끔, 관심 단지 빼기가 있었을 수 있어 메일마다 다시 읽는다
+    private boolean stillReceives(long userId, TradeDetail trade) {
+        return lookup.recipients(trade.complexId()).stream()
+                .anyMatch(recipient -> recipient.userId() == userId
+                        && TradeAlertRule.receives(recipient, tradeAlertOnAt(userId), trade.firstSeenAt()));
     }
 
     /** 꺼졌거나 행이 없으면 null. */
