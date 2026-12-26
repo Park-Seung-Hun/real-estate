@@ -18,7 +18,11 @@ public final class LogCapture {
 
     /** estate와 HTTP 클라이언트 로거를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
     public static void atDebugLevel(CapturedOutput output, Executable scenario) throws Throwable {
-        List<String> loggers = List.of("estate", "org.springframework.web.client");
+        atDebugLevel(output, List.of("estate", "org.springframework.web.client"), scenario);
+    }
+
+    /** loggers를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
+    public static void atDebugLevel(CapturedOutput output, List<String> loggers, Executable scenario) throws Throwable {
         LoggingSystem logging = LoggingSystem.get(LogCapture.class.getClassLoader());
         loggers.forEach(logger -> logging.setLogLevel(logger, LogLevel.DEBUG));
         try {

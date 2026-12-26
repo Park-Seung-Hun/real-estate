@@ -3,6 +3,7 @@ package estate.support;
 import jakarta.mail.Header;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -48,9 +49,9 @@ public final class FakeMailServer {
 
     /**
      * 받은 메일. recipient는 봉투의 수신 주소다. body의 줄바꿈은 {@code \n}이고 끝의 줄바꿈은 뗀다(전송 인코딩에 따라 붙거나 붙지
-     * 않기 때문).
+     * 않기 때문). from은 봉투가 아니라 머리글 From의 주소이고(표시 이름은 뺀다) 머리글이 없으면 null이다.
      */
-    public record Mail(String recipient, String subject, String body, List<String> headerNames) {
+    public record Mail(String recipient, String subject, String body, List<String> headerNames, String from) {
     }
 
     private FakeMailServer() {
@@ -186,7 +187,10 @@ public final class FakeMailServer {
             List<String> headerNames = Collections.list(message.getAllHeaders()).stream().map(Header::getName).toList();
             String subject = message.getSubject();
             String body = ((String) message.getContent()).replace("\r\n", "\n").replaceAll("\n+\\z", "");
-            return recipients.stream().map(recipient -> new Mail(recipient, subject, body, headerNames)).toList();
+            // getFrom()은 From이 없으면 Sender를 주므로 머리글을 직접 읽는다
+            String fromHeader = message.getHeader("From", null);
+            String from = fromHeader == null ? null : new InternetAddress(fromHeader).getAddress();
+            return recipients.stream().map(recipient -> new Mail(recipient, subject, body, headerNames, from)).toList();
         } catch (MessagingException e) {
             throw new IllegalStateException(e);
         }
