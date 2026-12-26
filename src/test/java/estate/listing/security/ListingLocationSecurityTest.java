@@ -6,6 +6,7 @@ import static estate.support.Https.https;
 import static estate.support.LogCapture.atDebugLevel;
 import static estate.support.LogCapture.logSince;
 import static estate.support.ProblemExpectations.expectExactProblem;
+import static estate.support.ProblemExpectations.validationFailed;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -85,12 +86,9 @@ class ListingLocationSecurityTest {
     static final String ORIGIN_REJECTED = """
             {"type": "https://example.com/problems/origin-rejected", "title": "허용하지 않은 요청입니다", "status": 403,
              "detail": "서비스 화면에서 다시 시도해 주세요.", "code": "ORIGIN_REJECTED"}""";
-    private static final String VALIDATION_FAILED = """
-            {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
-             "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}""";
-    private static final String INVALID_ADDRESS = VALIDATION_FAILED.formatted("#/address", "주소는 1자 이상 100자 이하로 입력해 주세요.");
-    private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
-    private static final String UNREADABLE_BODY = VALIDATION_FAILED.formatted("#", "요청 본문을 읽을 수 없습니다.");
+    private static final String INVALID_ADDRESS = validationFailed("#/address", "주소는 1자 이상 100자 이하로 입력해 주세요.");
+    private static final String UNKNOWN_FIELD = validationFailed("#", "알 수 없는 필드가 있습니다.");
+    private static final String UNREADABLE_BODY = validationFailed("#", "요청 본문을 읽을 수 없습니다.");
 
     @Autowired
     MockMvc mvc;

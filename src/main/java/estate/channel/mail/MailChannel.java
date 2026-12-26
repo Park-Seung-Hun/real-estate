@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 import estate.notification.application.RecipientAddresses;
 import estate.notification.port.NotificationChannel;
 import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeAlertMessage;
+import estate.notification.port.VisitAlertMessage;
 
 @Component
 public class MailChannel implements NotificationChannel {
@@ -40,8 +42,16 @@ public class MailChannel implements NotificationChannel {
             SimpleMailMessage mail = new SimpleMailMessage();
             mail.setFrom(properties.from());
             mail.setTo(addresses.emailOf(message.userId()));
-            mail.setSubject(TradeAlertMail.subject(message));
-            mail.setText(TradeAlertMail.body(message, properties.linkOrigin()));
+            switch (message) {
+                case TradeAlertMessage trade -> {
+                    mail.setSubject(TradeAlertMail.subject(trade));
+                    mail.setText(TradeAlertMail.body(trade, properties.linkOrigin()));
+                }
+                case VisitAlertMessage visit -> {
+                    mail.setSubject(VisitAlertMail.subject(visit));
+                    mail.setText(VisitAlertMail.body(visit, properties.linkOrigin()));
+                }
+            }
             sender.send(mail);
             return true;
         } catch (Exception e) {

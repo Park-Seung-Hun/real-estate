@@ -16,6 +16,10 @@ public class NotificationSetting {
 
     private Instant tradeAlertOnAt;
 
+    private boolean visitAlertOn;
+
+    private int visitAlertLeadHours;
+
     protected NotificationSetting() {
     }
 
@@ -32,5 +36,18 @@ public class NotificationSetting {
 
     public void turnOff() {
         tradeAlertOnAt = null;
+    }
+
+    public boolean isVisitAlertOn() {
+        return visitAlertOn;
+    }
+
+    public int getVisitAlertLeadHours() {
+        return visitAlertLeadHours;
+    }
+
+    public void changeVisitAlert(boolean on, int leadHours) {
+        visitAlertOn = on;
+        visitAlertLeadHours = leadHours;
     }
 }

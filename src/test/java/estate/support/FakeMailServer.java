@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 가짜 메일 서버(JVM당 하나). {@code FakeMailServer.willDo("member@example.com", Behavior.REJECT)}처럼 수신자마다 동작을 정한다.
@@ -35,6 +37,7 @@ public final class FakeMailServer {
     private static final Map<String, Behavior> BEHAVIORS = new ConcurrentHashMap<>();
     private static final List<Mail> RECEIVED = new CopyOnWriteArrayList<>();
     private static final ServerSocket SERVER = start();
+    private static final Pattern LISTING_LINK = Pattern.compile("/listings/(\\d+)");
 
     public enum Behavior {
         /** 본문까지 받고 접수한다. */
@@ -84,6 +87,17 @@ public final class FakeMailServer {
 
     public static List<Mail> receivedBy(String recipient) {
         return RECEIVED.stream().filter(mail -> mail.recipient().equals(recipient)).toList();
+    }
+
+    /** 이 수신자가 받은 방문 알림 메일마다 링크가 가리키는 매물 번호(받은 순서). 링크가 없는 방문 알림이 있으면 예외. */
+    public static List<Long> visitAlertListings(String recipient) {
+        return receivedBy(recipient).stream().filter(mail -> mail.subject().startsWith("[방문 알림]")).map(mail -> {
+            Matcher link = LISTING_LINK.matcher(mail.body());
+            if (!link.find()) {
+                throw new IllegalStateException("방문 알림 메일에 매물 링크가 없다");
+            }
+            return Long.valueOf(link.group(1));
+        }).toList();
     }
 
     /** 받은 메일과 정한 동작을 비운다. */

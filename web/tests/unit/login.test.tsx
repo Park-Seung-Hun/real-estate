@@ -132,6 +132,12 @@ describe('로그인 상태가 없을 때', () => {
     expectLoginHref(await expectLoginScreen(), '/complexes/11')
   })
 
+  it('010/US4-2 010/FR-021 010/SC-007: 로그인하지 않고 방문 알림 링크를 열면 로그인 화면이고 돌아갈 경로가 그 매물 상세다', async () => {
+    api = mockApi(loggedOut)
+    openAt('/complexes/11/listings/501')
+    expectLoginHref(await expectLoginScreen(), '/complexes/11/listings/501')
+  })
+
   it.each(['/', '/withdraw', '/login-failed'])(
     '%s 를 열기만 해서는 로그인 시작 주소로 가지 않는다 (결정 기록 0013)',
     async (path) => {
@@ -233,6 +239,15 @@ describe('가구 없음 화면', () => {
     screen.getByRole('button', { name: CREATE })
     await settle()
     expect(api.calls.filter((call) => call.path.startsWith('/api/v1/complexes'))).toEqual([])
+  })
+
+  it('010/US4-5 010/FR-021: 가구가 없는 사람이 방문 알림 링크를 열면 가구 없음 화면이다', async () => {
+    api = mockApi(loggedIn)
+    openAt('/complexes/11/listings/501')
+    await screen.findByText(NO_HOUSEHOLD)
+    screen.getByRole('button', { name: CREATE })
+    await settle()
+    expect(api.calls.filter((call) => call.path.startsWith('/api/v1/household/listings'))).toEqual([])
   })
 
   it('로그아웃을 누르면 POST /api/v1/logout 뒤 로그인 화면이 보인다 (US1-5)', async () => {

@@ -4,20 +4,20 @@ import java.math.RoundingMode;
 import java.util.Locale;
 
 import estate.notification.port.AlertKind;
-import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeAlertMessage;
 
 /** 거래 알림 메일의 문구(009 research R7). */
 final class TradeAlertMail {
 
-    static String subject(NotificationMessage message) {
-        return "[거래 알림] " + complexName(message)
+    static String subject(TradeAlertMessage message) {
+        return "[거래 알림] " + oneLine(message.complexName())
                 + (message.kind() == AlertKind.TRADE_NEW ? " 새 거래" : " 거래 해제");
     }
 
-    static String body(NotificationMessage message, String linkOrigin) {
+    static String body(TradeAlertMessage message, String linkOrigin) {
         boolean isNew = message.kind() == AlertKind.TRADE_NEW;
         return String.join("\n",
-                complexName(message) + (isNew ? "에 새 거래가 신고되었습니다." : "의 거래가 해제되었습니다."),
+                oneLine(message.complexName()) + (isNew ? "에 새 거래가 신고되었습니다." : "의 거래가 해제되었습니다."),
                 "알림 종류: " + (isNew ? "새 거래" : "해제"),
                 "계약일: " + message.dealDate(),
                 "전용면적: " + message.exclusiveArea().setScale(2, RoundingMode.HALF_UP).toPlainString() + "m2",
@@ -28,7 +28,7 @@ final class TradeAlertMail {
     }
 
     // 단지 이름은 외부 API의 값이라 줄바꿈이 제목에 들어가면 메일 머리글이 늘 수 있다
-    private static String complexName(NotificationMessage message) {
-        return message.complexName().replaceAll("\\p{Cc}", " ");
+    static String oneLine(String complexName) {
+        return complexName.replaceAll("\\p{Cc}", " ");
     }
 }

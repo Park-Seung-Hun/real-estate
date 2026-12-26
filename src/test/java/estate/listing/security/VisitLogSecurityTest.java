@@ -3,6 +3,7 @@ package estate.listing.security;
 import static estate.support.Households.secure;
 import static estate.support.Https.https;
 import static estate.support.ProblemExpectations.expectExactProblem;
+import static estate.support.ProblemExpectations.validationFailed;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -74,15 +75,12 @@ class VisitLogSecurityTest {
     static final String PERMISSION_DENIED = """
             {"type": "https://example.com/problems/permission-denied", "title": "할 수 없는 동작입니다", "status": 403,
              "detail": "이 가구에서 할 수 없는 동작입니다.", "code": "PERMISSION_DENIED"}""";
-    private static final String VALIDATION_FAILED = """
-            {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
-             "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}""";
-    private static final String INVALID_VISITED_ON = VALIDATION_FAILED.formatted("#/visitedOn", "방문일은 오늘이나 그 이전 날짜로 입력해 주세요.");
-    private static final String INVALID_CHECKED_LABELS = VALIDATION_FAILED.formatted("#/checkedLabels", "잠시 후 다시 시도해 주세요.");
-    private static final String INVALID_SCORE = VALIDATION_FAILED.formatted("#/score", "점수는 1에서 5 사이여야 합니다.");
-    private static final String INVALID_LABEL = VALIDATION_FAILED.formatted("#/items/1/label", "항목 이름은 1자 이상 20자 이하로 입력해 주세요.");
-    private static final String INVALID_ITEM_ID = VALIDATION_FAILED.formatted("#/items/1/checklistItemId", "잠시 후 다시 시도해 주세요.");
-    private static final String UNKNOWN_FIELD = VALIDATION_FAILED.formatted("#", "알 수 없는 필드가 있습니다.");
+    private static final String INVALID_VISITED_ON = validationFailed("#/visitedOn", "방문일은 오늘이나 그 이전 날짜로 입력해 주세요.");
+    private static final String INVALID_CHECKED_LABELS = validationFailed("#/checkedLabels", "잠시 후 다시 시도해 주세요.");
+    private static final String INVALID_SCORE = validationFailed("#/score", "점수는 1에서 5 사이여야 합니다.");
+    private static final String INVALID_LABEL = validationFailed("#/items/1/label", "항목 이름은 1자 이상 20자 이하로 입력해 주세요.");
+    private static final String INVALID_ITEM_ID = validationFailed("#/items/1/checklistItemId", "잠시 후 다시 시도해 주세요.");
+    private static final String UNKNOWN_FIELD = validationFailed("#", "알 수 없는 필드가 있습니다.");
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String MEMO = "유출확인메모QZ71";

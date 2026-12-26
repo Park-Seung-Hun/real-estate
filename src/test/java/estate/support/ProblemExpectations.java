@@ -28,6 +28,14 @@ public final class ProblemExpectations {
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
     }
 
+    /** 입력값 하나가 틀린 400의 계약 예시. */
+    public static String validationFailed(String pointer, String detail) {
+        return """
+                {"type": "https://example.com/problems/validation-failed", "title": "입력값이 올바르지 않습니다", "status": 400,
+                 "detail": "입력값 하나를 확인해 주세요.", "code": "VALIDATION_FAILED", "errors": [{"pointer": "%s", "detail": "%s"}]}"""
+                .formatted(pointer, detail);
+    }
+
     /** MockMvc 응답의 상태 코드, application/problem+json, 본문 JSON이 계약 예시와 키까지 같다. */
     public static void expectExactProblem(MvcResult result, int status, String expectedJson) throws Exception {
         assertThat(result.getResponse().getStatus()).isEqualTo(status);

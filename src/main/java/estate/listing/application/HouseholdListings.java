@@ -1,5 +1,7 @@
 package estate.listing.application;
 
+import java.util.List;
+
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,15 +22,20 @@ public class HouseholdListings {
         this.photoFiles = photoFiles;
     }
 
+    /** 그 가구의 매물 행을 번호 순서로 잠그고 번호를 돌려준다. 매물을 참조하는 행을 삭제하기 전에 부른다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Long> lockIds(long householdId) {
+        // 커밋하지 않은 호가 삽입은 매물 행에 공유 잠금을 건다. 먼저 잠가 그 트랜잭션이 끝난 뒤에 호가를 삭제해야 외래 키 위반이 없다
+        return jdbc.sql("select id from listing where household_id = :householdId order by id for update")
+                .param("householdId", householdId).query(Long.class).list();
+    }
+
     /**
      * 그 가구의 임장 기록과 사진, 체크 결과, 호가, 매물, 관심 단지, 체크리스트 항목을 삭제한다. 다른 가구의 행과 complex, trade는 바꾸지 않는다.
-     * 010이 방문 알림 발송 기록을 연쇄에 추가할 때 "매물 번호 받기(잠금)"와 "삭제"로 나눈다(C4 컴포넌트의 삭제 연쇄).
+     * {@link #lockIds}로 매물 행을 잠근 뒤에 부른다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void deleteAllOf(long householdId) {
-        // 커밋하지 않은 호가 삽입은 매물 행에 공유 잠금을 건다. 먼저 잠가 그 트랜잭션이 끝난 뒤에 호가를 삭제해야 외래 키 위반이 없다
-        jdbc.sql("select id from listing where household_id = :householdId order by id for update")
-                .param("householdId", householdId).query(Long.class).list();
         photoFiles.deleteOf(jdbc.sql("select v.id from visit_log v join listing l on l.id = v.listing_id"
                 + " where l.household_id = :householdId").param("householdId", householdId).query(Long.class).list());
         delete("delete from visit_log_check where visit_log_id in (select v.id from visit_log v"

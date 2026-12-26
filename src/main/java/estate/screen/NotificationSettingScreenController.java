@@ -15,6 +15,7 @@ import estate.common.web.ProblemException;
 import estate.household.authz.Access;
 import estate.household.authz.Permission;
 import estate.notification.application.NotificationSettings;
+import estate.notification.application.VisitAlertRule;
 import estate.user.application.UserProfiles;
 import estate.user.security.SessionLoginInfo;
 import tools.jackson.databind.JsonNode;
@@ -23,11 +24,11 @@ import tools.jackson.databind.JsonNode;
 @RestController
 class NotificationSettingScreenController {
 
-    record Settings(boolean tradeAlertOn, boolean emailVerified) {
+    record Settings(boolean tradeAlertOn, boolean visitAlertOn, int visitAlertLeadHours, boolean emailVerified) {
     }
 
     // Jackson이 글자 "true"와 숫자를 참거짓으로 바꿔 받지 않게 노드로 받는다
-    record UpdateSettings(JsonNode tradeAlertOn) {
+    record UpdateSettings(JsonNode tradeAlertOn, JsonNode visitAlertOn, JsonNode visitAlertLeadHours) {
     }
 
     private final NotificationSettings settings;
@@ -42,18 +43,32 @@ class NotificationSettingScreenController {
     @Access(Permission.NOTIFICATION_SETTING_READ)
     Settings get(SessionLoginInfo login) {
         boolean emailVerified = profiles.find(List.of(login.userId())).get(login.userId()).emailVerified();
-        return new Settings(settings.tradeAlertOn(login.userId()), emailVerified);
+        NotificationSettings.Settings saved = settings.find(login.userId());
+        return new Settings(saved.tradeAlertOn(), saved.visitAlertOn(), saved.visitAlertLeadHours(), emailVerified);
     }
 
     @PutMapping("/api/v1/me/notification-settings")
     @Access(Permission.NOTIFICATION_SETTING_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void save(SessionLoginInfo login, @RequestBody UpdateSettings request) {
-        JsonNode node = request.tradeAlertOn();
-        if (node == null || !node.isBoolean()) {
-            throw new ProblemException(ProblemCode.VALIDATION_FAILED,
-                    List.of(new Problem.FieldError("#/tradeAlertOn", "거래 알림을 켤지 끌지 골라 주세요.")));
+        boolean tradeAlertOn = toBoolean(request.tradeAlertOn(), "#/tradeAlertOn", "거래 알림을 켤지 끌지 골라 주세요.");
+        boolean visitAlertOn = toBoolean(request.visitAlertOn(), "#/visitAlertOn", "방문 알림을 켤지 끌지 골라 주세요.");
+        JsonNode leadHours = request.visitAlertLeadHours();
+        // isInt()는 글자 "24"와 24.0을 거절한다
+        if (leadHours == null || !leadHours.isInt() || !VisitAlertRule.LEAD_HOURS.contains(leadHours.intValue())) {
+            throw invalid("#/visitAlertLeadHours", "방문 알림을 보낼 시점을 골라 주세요.");
         }
-        settings.save(login.userId(), node.booleanValue());
+        settings.save(login.userId(), tradeAlertOn, visitAlertOn, leadHours.intValue());
+    }
+
+    private static boolean toBoolean(JsonNode node, String pointer, String detail) {
+        if (node == null || !node.isBoolean()) {
+            throw invalid(pointer, detail);
+        }
+        return node.booleanValue();
+    }
+
+    private static ProblemException invalid(String pointer, String detail) {
+        return new ProblemException(ProblemCode.VALIDATION_FAILED, List.of(new Problem.FieldError(pointer, detail)));
     }
 }

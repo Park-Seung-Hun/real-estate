@@ -23,6 +23,7 @@ import estate.household.domain.HouseholdRole;
 import estate.household.domain.InvitationRepository;
 import estate.listing.application.ChecklistService;
 import estate.listing.application.HouseholdListings;
+import estate.notification.application.NotificationSettings;
 
 /** 가구 만들기, 구성원 조회, 구성원 제거, 가구 나가기, 가구 삭제(research R3, R9, R10). */
 @Service
@@ -37,11 +38,12 @@ public class HouseholdService {
     private final ReauthJudge reauthJudge;
     private final HouseholdListings listings;
     private final ChecklistService checklists;
+    private final NotificationSettings notifications;
     private final Clock clock;
 
     HouseholdService(HouseholdRepository households, HouseholdMemberRepository members,
             InvitationRepository invitations, HouseholdLocks locks, ReauthJudge reauthJudge, HouseholdListings listings,
-            ChecklistService checklists, Clock clock) {
+            ChecklistService checklists, NotificationSettings notifications, Clock clock) {
         this.households = households;
         this.members = members;
         this.invitations = invitations;
@@ -49,6 +51,7 @@ public class HouseholdService {
         this.reauthJudge = reauthJudge;
         this.listings = listings;
         this.checklists = checklists;
+        this.notifications = notifications;
         this.clock = clock;
     }
 
@@ -107,12 +110,12 @@ public class HouseholdService {
         }
     }
 
-    /** 재인증, 가구 행 잠금, 매물과 기록, 초대, 멤버십, 가구 순 삭제. 사용자 행과 세션은 남긴다(research R10). */
+    /** 재인증, 가구 행 잠금, 방문 알림 발송 기록, 매물과 기록, 초대, 멤버십, 가구 순 삭제. 사용자 행과 세션은 남긴다(research R10). */
     @Transactional
     public void deleteHousehold(long householdId, Instant lastGoogleAuthAt) {
         reauthJudge.require(lastGoogleAuthAt);
         lock(householdId);
-        // 010 방문 알림 발송 기록: 매물을 참조하므로 매물보다 먼저 삭제한다. deleteAllOf를 "매물 번호 받기(잠금)"와 "삭제"로 나눠 그 사이에 더한다(C4 컴포넌트의 삭제 연쇄)
+        notifications.deleteVisitDeliveries(listings.lockIds(householdId));
         listings.deleteAllOf(householdId);
         invitations.deleteAllByHousehold(householdId);
         members.deleteAllByHousehold(householdId);

@@ -218,7 +218,7 @@ class LoginFlowTest {
     }
 
     @Test
-    @DisplayName("009/FR-015 009/US1-9: 처음 로그인하면 켠 시각이 로그인 시각인 알림 설정 행이 하나 생기고, 다시 로그인해도 켠 시각이 바뀌지 않는다")
+    @DisplayName("009/FR-015 009/US1-9 010/FR-012: 처음 로그인하면 켠 시각이 로그인 시각이고 방문 알림이 켜져 있고 시점이 하루 전(24)인 알림 설정 행이 하나 생기고, 다시 로그인해도 바뀌지 않는다")
     void 처음_로그인하면_알림_설정이_켜진_상태로_생기고_다시_로그인해도_그대로다() throws Exception {
         GoogleAccount google = account("alert-first");
         Instant firstLogin = clock.freezeNow();
@@ -235,18 +235,19 @@ class LoginFlowTest {
     }
 
     @Test
-    @DisplayName("009/FR-015: 거래 알림을 끈 사람이 다시 로그인해도 꺼진 그대로다")
-    void 거래_알림을_끈_사람이_다시_로그인해도_꺼진_그대로다() throws Exception {
+    @DisplayName("009/FR-015 010/FR-012: 거래 알림과 방문 알림을 끄고 시점을 3시간 전으로 바꾼 사람이 다시 로그인해도 세 값이 그대로다")
+    void 거래_알림과_방문_알림을_끄고_시점을_바꾼_사람이_다시_로그인해도_그대로다() throws Exception {
         GoogleAccount google = account("alert-off");
         clock.freezeNow();
         Person person = households.newPerson(google);
         assertThat(households.alertSetting(person.userId())).as("로그인이 만든 설정 행").isPresent();
         households.tradeAlertOnAt(person, null);
+        households.visitAlert(person, false, 3);
 
         clock.advance(Duration.ofMinutes(2));
         login.login(google);
 
-        assertThat(households.alertSetting(person.userId())).isEqualTo(Optional.of(new AlertSetting(null)));
+        assertThat(households.alertSetting(person.userId())).isEqualTo(Optional.of(new AlertSetting(null, false, 3)));
     }
 
     @Test
@@ -256,7 +257,7 @@ class LoginFlowTest {
         Instant firstLogin = clock.freezeNow();
         login.login(google);
         long id = userOf(google.sub()).id();
-        jdbc.sql("delete from notification_setting where user_id = :id").param("id", id).update();
+        households.deleteAlertSetting(id);
         assertThat(households.alertSetting(id)).as("설정 행이 없는 상태").isEmpty();
 
         clock.advance(Duration.ofMinutes(2));

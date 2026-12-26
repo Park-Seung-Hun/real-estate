@@ -1,8 +1,8 @@
 package estate.notification.port;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
+public sealed interface NotificationMessage permits TradeAlertMessage, VisitAlertMessage {
 
-public record NotificationMessage(long deliveryId, long userId, AlertKind kind, long complexId, String complexName,
-        LocalDate dealDate, BigDecimal exclusiveArea, int floor, long amount) {
+    long deliveryId();
+
+    long userId();
 }
