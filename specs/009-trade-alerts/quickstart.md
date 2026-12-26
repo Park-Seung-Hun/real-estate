@@ -34,8 +34,12 @@ ESTATE_LOGIN_COOKIE_KEY="$(openssl rand -base64 32)" \
 GOOGLE_CLIENT_ID=e2e-client-id GOOGLE_CLIENT_SECRET=e2e-client-secret \
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/estate_manual \
 SPRING_DATASOURCE_USERNAME=estate SPRING_DATASOURCE_PASSWORD=estate \
-java -jar "$(ls build/libs/*.jar | grep -v plain | head -n 1)" --spring.profiles.active=e2e --server.port=8081
+java -jar "$(ls build/libs/*.jar | grep -v plain | head -n 1)" --spring.profiles.active=e2e --server.port=8081 \
+  --estate.mail.host=localhost --spring.mail.host=localhost --spring.mail.port=1025 \
+  --spring.mail.username= --spring.mail.password=
 ```
+
+마지막 두 줄은 셸에 다른 메일 서버의 환경 변수가 있어도 메일이 Mailpit으로만 가게 합니다.
 
 앱이 뜬 뒤 e2e 스크립트의 `insert into complex`와 `insert into trade` 문장을 `estate_manual`에 넣어 가짜 단지 "예시마을 1단지"를 만듭니다. 새 거래는 아래 SQL로 넣습니다. 실행할 때마다 `92000`을 다른 금액으로 바꿉니다. 해제는 `false`를 `true`로, `'신규'`를 `'해제'`로 바꿉니다.
 
