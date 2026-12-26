@@ -179,6 +179,13 @@ describe('화면(US2-1, US2-5)', () => {
     expect(saves()).toStrictEqual([body(true, false, 3)])
     expectChosen(true, false, 3)
     screen.getByText(UNVERIFIED)
+
+    toggleVisit()
+    expect(screen.queryByText(SAVED)).toBeNull()
+    press(SAVE)
+    await screen.findByText(SAVED)
+    expect(saves()).toStrictEqual([body(true, false, 3), body(true, true, 3)])
+    expectChosen(true, true, 3)
   })
 
   it('009/US2-8 009/FR-017: 조회가 500이면 안내가 보이고 체크박스와 저장은 없다', async () => {

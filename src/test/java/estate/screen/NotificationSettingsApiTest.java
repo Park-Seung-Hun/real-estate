@@ -76,7 +76,7 @@ class NotificationSettingsApiTest {
     }
 
     @Test
-    @DisplayName("009/US2-5 009/FR-018 010/US2-9: 이메일이 검증되지 않은 사람의 조회는 emailVerified가 false이고, 거래 알림과 방문 알림을 끄고 시점을 3으로 바꾸는 저장은 204이며 다시 조회하면 바뀌어 있다")
+    @DisplayName("009/US2-5 009/FR-018 010/US2-9: 이메일이 검증되지 않은 사람의 조회는 emailVerified가 false이고, 거래 알림과 방문 알림을 끄고 시점을 3으로 바꾸는 저장과 둘을 다시 켜고 48로 바꾸는 저장은 204이며 다시 조회하면 바뀌어 있다")
     void unverifiedPersonCanSave() throws Exception {
         Person unverified = unverifiedPerson();
         expectSettings(unverified, true, true, 24, false);
@@ -84,6 +84,10 @@ class NotificationSettingsApiTest {
         save(unverified, false, false, 3);
 
         expectSettings(unverified, false, false, 3, false);
+
+        save(unverified, true, true, 48);
+
+        expectSettings(unverified, true, true, 48, false);
     }
 
     @Test
