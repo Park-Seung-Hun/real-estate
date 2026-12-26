@@ -226,8 +226,9 @@ class NotificationSettingSecurityTest {
     }
 
     @Test
-    @DisplayName("010/FR-016 010/US2-11: visitAlertOn과 visitAlertLeadHours가 함께 틀린 저장은 400 #/visitAlertOn 하나만 알리고 세 값이 그대로다")
+    @DisplayName("010/FR-016 010/US2-11: 틀린 필드가 여럿이면 tradeAlertOn, visitAlertOn, visitAlertLeadHours 순서로 처음 하나만 400으로 알리고 세 값이 그대로다")
     void onlyTheFirstInvalidFieldIsReported() throws Exception {
+        expectRejectedWithoutChange("{\"tradeAlertOn\": \"true\", \"visitAlertOn\": \"true\", \"visitAlertLeadHours\": 12}", INVALID_TRADE_ALERT_ON);
         expectRejectedWithoutChange("{\"tradeAlertOn\": false, \"visitAlertOn\": \"true\", \"visitAlertLeadHours\": 12}", INVALID_VISIT_ALERT_ON);
     }
 
