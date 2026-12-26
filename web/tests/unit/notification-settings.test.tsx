@@ -124,6 +124,7 @@ describe('화면(US2-1, US2-5)', () => {
     expect(screen.queryByText(ADDRESS_NOTE)).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('button', { name: SAVE })).toBeNull()
+    for (const text of [UNVERIFIED, TRADE_ALERT_NOTE, RETRY]) expect(screen.queryByText(text)).toBeNull()
 
     act(() => hold.release())
     await screen.findByRole('checkbox', { name: TRADE_ALERT })
@@ -161,6 +162,7 @@ describe('화면(US2-1, US2-5)', () => {
     button(BACK)
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('button', { name: SAVE })).toBeNull()
+    expect(screen.queryByText(UNVERIFIED)).toBeNull()
   })
 })
 
@@ -172,6 +174,7 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     press(SAVE)
     await screen.findByText(SAVED)
     await settle()
+    expect(screen.getByRole('status').textContent).toBe(SAVED)
     expect(saves()).toEqual([{ tradeAlertOn: false }])
     expect(checkbox(TRADE_ALERT).checked).toBe(false)
     expect(screen.queryByText(RETRY)).toBeNull()
