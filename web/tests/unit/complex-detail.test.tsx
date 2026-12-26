@@ -41,7 +41,7 @@ const TRADES = '최근 실거래'
 const LISTINGS = '등록한 매물'
 const NO_TRADES = '이 면적의 거래가 없습니다.'
 const NO_LISTINGS = '등록한 매물이 없습니다.'
-const REMOVED_NOTICE = '매물과 임장 기록은 남고, 다시 추가하면 보입니다.'
+const REMOVED_NOTICE = '매물과 임장 기록은 남고, 다시 추가하면 보입니다. 이 단지의 거래 알림은 멈춥니다.'
 const REMAINING = /매물 \d+건(이|과 임장 기록 \d+개가) 남아 있습니다/
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const TREND = '실거래 추이'
@@ -709,7 +709,7 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     expect(screen.queryByText(REMOVED_NOTICE)).toBeNull()
   })
 
-  it('US2-9, FR-011: 빼기는 확인 창 없이 바로 DELETE를 보내고 알림과 관심 단지가 아닌 모습이 된다', async () => {
+  it('009/US2-9 009/FR-020 004/US2-9 004/FR-011: 빼기는 확인 창 없이 바로 DELETE를 보내고 알림과 관심 단지가 아닌 모습이 된다', async () => {
     server({ interest: true })
     await openDetail()
     expectInterestView()
@@ -726,7 +726,7 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     expect(callsOf(api, 'GET', DETAIL_PATH)).toHaveLength(2)
   })
 
-  it('US2-9, FR-011: 빼기 알림은 잠깐 보이고 사라진다', async () => {
+  it('009/US2-9 009/FR-020 004/US2-9 004/FR-011: 빼기 알림은 잠깐 보이고 사라진다', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     server({ interest: true })
     await openDetail()
