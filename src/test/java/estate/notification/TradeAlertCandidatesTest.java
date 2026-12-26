@@ -97,6 +97,11 @@ class TradeAlertCandidatesTest {
         long otherKind = change("다른 종류의 발송 기록만 있는 조합",
                 interestOf(recordedAsOtherKind, DAY_BEFORE, DAY_BEFORE, DAY_BEFORE), "신규", OBSERVED);
         complexes.delivery(recordedAsOtherKind.userId(), otherKind, "거래 해제", HOUR_AFTER, HOUR_AFTER);
+        Person recordedForOtherTrade = households.newPerson();
+        long twoTrades = interestOf(recordedForOtherTrade, DAY_BEFORE, DAY_BEFORE, DAY_BEFORE);
+        long sent = change("같은 사람에게 이미 발송 기록이 있는 거래", twoTrades, "신규", OBSERVED);
+        complexes.delivery(recordedForOtherTrade.userId(), sent, "거래 신규", HOUR_AFTER, HOUR_AFTER);
+        cases.put(complexes.changedTrade(twoTrades, "신규", 91000, OBSERVED), "다른 거래의 같은 종류 발송 기록만 있는 사람");
         change("검증되지 않은 사람", interestOf(unverifiedPerson(), DAY_BEFORE, DAY_BEFORE, DAY_BEFORE), "신규", OBSERVED);
         Instant fourDaysAgo = NOW.minus(Duration.ofDays(4));
         change("3일이 지난 이력", satisfied(fourDaysAgo), "신규", fourDaysAgo);
@@ -109,9 +114,10 @@ class TradeAlertCandidatesTest {
         change("켠 시각이 수집 시각과 같음", interestOf(households.newPerson(), DAY_BEFORE, DAY_BEFORE, OBSERVED), "신규", OBSERVED);
         clock.freezeAt(NOW);
         Set<Alert> expected = Set.of(new Alert("조건을 만족하는 신규", "거래 신규"), new Alert("조건을 만족하는 해제", "거래 해제"),
-                new Alert("정확히 3일", "거래 신규"), new Alert("다른 종류의 발송 기록만 있는 조합", "거래 신규"));
+                new Alert("정확히 3일", "거래 신규"), new Alert("다른 종류의 발송 기록만 있는 조합", "거래 신규"),
+                new Alert("다른 거래의 같은 종류 발송 기록만 있는 사람", "거래 신규"));
         List<TradeChange> histories = histories();
-        assertThat(histories).as("경우마다 이력 하나").hasSize(19);
+        assertThat(histories).as("경우마다 이력 하나").hasSize(21);
 
         // 판정이 만든 행이 어댑터의 결과를 비우므로 어댑터를 먼저 읽는다
         Set<Alert> fromAdapter = adapterChanges().stream()
