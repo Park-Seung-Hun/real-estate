@@ -108,6 +108,23 @@ body {
   white-space: pre-wrap;
 }
 
+.photos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* 그림과 불러오지 못한 자리의 크기가 같다 */
+.photo {
+  display: block;
+  width: 96px;
+  height: 72px;
+  margin: 0;
+  font-size: 12px;
+  object-fit: cover;
+}
+
 .row {
   display: flex;
   gap: 8px;

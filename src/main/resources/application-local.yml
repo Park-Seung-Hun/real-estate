@@ -16,3 +16,8 @@ estate:
       endpoint: ${ESTATE_RAW_S3_ENDPOINT:http://localhost:3900}
       region: ${ESTATE_RAW_S3_REGION:garage}
       bucket: ${ESTATE_RAW_S3_BUCKET:estate-raw}
+  photos:
+    # 원본 응답과 같은 로컬 garage의 사진 버킷
+    endpoint: ${ESTATE_PHOTO_S3_ENDPOINT:http://localhost:3900}
+    region: ${ESTATE_PHOTO_S3_REGION:garage}
+    bucket: ${ESTATE_PHOTO_S3_BUCKET:estate-photos}

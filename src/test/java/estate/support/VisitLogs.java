@@ -230,6 +230,11 @@ public final class VisitLogs {
         return JSON.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
+    /** 체크, 메모, 점수가 없는 기록의 {@link #create(MockMvc, Cookie, long, String)}. */
+    public static long create(MockMvc mvc, Cookie cookie, long listingId, LocalDate visitedOn) throws Exception {
+        return create(mvc, cookie, listingId, body(visitedOn, List.of(), null, null));
+    }
+
     /** 기록 작성(POST)이 201임을 확인하고 번호를 준다. */
     public static long create(MockMvc mvc, Cookie cookie, long listingId, String body) throws Exception {
         MvcResult result = mvc.perform(createRequest(String.valueOf(listingId), body).cookie(cookie)).andReturn();

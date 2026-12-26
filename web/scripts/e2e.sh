@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Playwright e2e: 테스트 키 생성, postgres와 가짜 구글 서버 컨테이너, 가짜 지오코더, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
-# 키와 구글 값은 파일에 쓰지 않고 이 프로세스의 환경 변수로만 앱에 넘긴다.
+# Playwright e2e: 테스트 키 생성, postgres와 garage와 가짜 구글 서버 컨테이너, 가짜 지오코더, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
+# e2e용 사진 버킷(estate-photos-e2e)은 실행마다 비운다. 개발용 버킷은 건드리지 않는다.
+# 키(사진 버킷 키 포함)와 구글 값은 화면과 파일에 쓰지 않고 이 프로세스의 환경 변수로만 앱에 넘긴다.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -15,6 +16,7 @@ dc() { docker compose -f "$ROOT/compose.yaml" "$@"; }
 APP_PID=""
 GEOCODER_PID=""
 POSTGRES_STARTED=0
+GARAGE_STARTED=0
 STARTED=0
 
 cleanup() {
@@ -31,6 +33,7 @@ cleanup() {
   fi
   dc --profile e2e rm -sf mock-oauth2 >/dev/null || echo "mock-oauth2 정리 실패" >&2
   if [ "$POSTGRES_STARTED" = 1 ]; then dc stop postgres >/dev/null || echo "postgres 정리 실패" >&2; fi
+  if [ "$GARAGE_STARTED" = 1 ]; then dc stop garage >/dev/null || echo "garage 정리 실패" >&2; fi
   exit "$code"
 }
 trap cleanup EXIT
@@ -50,7 +53,18 @@ done
 mkdir -p "$LOG_DIR"
 STARTED=1
 
-if dc ps --status running --services | grep -qx postgres; then
+running="$(dc ps --status running --services)" || fail "떠 있는 컨테이너 목록을 받지 못했습니다."
+if grep -qx garage <<<"$running"; then
+  echo "garage는 이미 떠 있어 그대로 둡니다."
+else
+  GARAGE_STARTED=1
+fi
+# e2e용 사진 버킷과 키를 준비하고 버킷을 비운다. 출력에 키가 있으므로 변수로만 받는다
+garage_output="$(cd "$ROOT" && scripts/garage-init.sh --e2e)" \
+  || fail "e2e용 사진 버킷을 준비하지 못했습니다. 이유는 바로 위 garage-init 줄에 있습니다."
+photo_key() { printf '%s\n' "$garage_output" | sed -n "s/^ESTATE_PHOTO_S3_$1=//p"; }
+
+if grep -qx postgres <<<"$running"; then
   echo "postgres는 이미 떠 있어 그대로 둡니다."
 else
   dc up -d --wait postgres
@@ -86,6 +100,8 @@ GOOGLE_CLIENT_SECRET=e2e-client-secret \
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/estate_e2e \
 SPRING_DATASOURCE_USERNAME=estate \
 SPRING_DATASOURCE_PASSWORD=estate \
+ESTATE_PHOTO_S3_ACCESS_KEY="$(photo_key ACCESS_KEY)" \
+ESTATE_PHOTO_S3_SECRET_KEY="$(photo_key SECRET_KEY)" \
   java -jar "$JAR" --spring.profiles.active=e2e --server.port="$PORT" >"$APP_LOG" 2>&1 &
 APP_PID=$!
 

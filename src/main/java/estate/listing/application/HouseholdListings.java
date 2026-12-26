@@ -13,13 +13,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class HouseholdListings {
 
     private final JdbcClient jdbc;
+    private final VisitPhotoFiles photoFiles;
 
-    HouseholdListings(JdbcClient jdbc) {
+    HouseholdListings(JdbcClient jdbc, VisitPhotoFiles photoFiles) {
         this.jdbc = jdbc;
+        this.photoFiles = photoFiles;
     }
 
     /**
-     * 그 가구의 임장 기록과 체크 결과, 호가, 매물, 관심 단지, 체크리스트 항목을 삭제한다. 다른 가구의 행과 complex, trade는 바꾸지 않는다.
+     * 그 가구의 임장 기록과 사진, 체크 결과, 호가, 매물, 관심 단지, 체크리스트 항목을 삭제한다. 다른 가구의 행과 complex, trade는 바꾸지 않는다.
      * 010이 방문 알림 발송 기록을 연쇄에 추가할 때 "매물 번호 받기(잠금)"와 "삭제"로 나눈다(C4 컴포넌트의 삭제 연쇄).
      */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -27,7 +29,8 @@ public class HouseholdListings {
         // 커밋하지 않은 호가 삽입은 매물 행에 공유 잠금을 건다. 먼저 잠가 그 트랜잭션이 끝난 뒤에 호가를 삭제해야 외래 키 위반이 없다
         jdbc.sql("select id from listing where household_id = :householdId order by id for update")
                 .param("householdId", householdId).query(Long.class).list();
-        // 008: 사진 행 삭제를 여기(체크 결과 삭제 앞)에 더한다(007 research R9)
+        photoFiles.deleteOf(jdbc.sql("select v.id from visit_log v join listing l on l.id = v.listing_id"
+                + " where l.household_id = :householdId").param("householdId", householdId).query(Long.class).list());
         delete("delete from visit_log_check where visit_log_id in (select v.id from visit_log v"
                 + " join listing l on l.id = v.listing_id where l.household_id = :householdId)", householdId);
         delete("delete from visit_log where listing_id in (select id from listing where household_id = :householdId)",

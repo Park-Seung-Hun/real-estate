@@ -3,7 +3,6 @@ package estate.trade.collect;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -17,19 +16,16 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.MutablePropertySources;
-import org.springframework.core.env.PropertySourcesPropertyResolver;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.NestedTestConfiguration;
 import org.springframework.test.context.NestedTestConfiguration.EnclosingConfiguration;
 
+import estate.support.ApplicationYml;
 import estate.support.CollectorFixture;
 import estate.support.CollectorIntegrationTest;
 import estate.support.FakeTradeApiServer.Reply;
@@ -91,7 +87,7 @@ class CollectionScheduleTest {
         assertThat(scheduled.zone()).isEqualTo("Asia/Seoul");
 
         // 환경 변수 없이 application.yml만으로 풀면 기본값(테스트 컨텍스트의 cron은 "-"로 덮여 있다)
-        assertThat(resolveWithApplicationYmlOnly(scheduled.cron())).isEqualTo("0 0 9 * * *");
+        assertThat(ApplicationYml.resolve(scheduled.cron())).isEqualTo("0 0 9 * * *");
         // 예약이 켜져 있어야 cron이 돈다(@EnableScheduling)
         assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).isNotEmpty();
     }
@@ -235,13 +231,6 @@ class CollectionScheduleTest {
 
     private static List<String> lines(CapturedOutput output, String fragment) {
         return output.getOut().lines().filter(l -> l.contains(fragment)).toList();
-    }
-
-    private static String resolveWithApplicationYmlOnly(String text) throws IOException {
-        MutablePropertySources sources = new MutablePropertySources();
-        new YamlPropertySourceLoader().load("application.yml", new ClassPathResource("application.yml"))
-                .forEach(sources::addLast);
-        return new PropertySourcesPropertyResolver(sources).resolvePlaceholders(text);
     }
 
     private void insertRange(String lawd, String ymd, String status, Instant fetchedAt, String reason) {

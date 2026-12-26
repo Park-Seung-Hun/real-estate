@@ -6,7 +6,9 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +19,8 @@ import estate.listing.domain.Listing;
 import estate.listing.domain.ListingRepository;
 import estate.listing.domain.VisitLog;
 import estate.listing.domain.VisitLogRepository;
+import estate.listing.domain.VisitPhoto;
+import estate.listing.domain.VisitPhotoRepository;
 
 /** 임장 기록 작성, 목록, 수정, 삭제(007 research R3, R5, R6). 메모는 로그에 쓰지 않는다. */
 @Service
@@ -26,10 +30,10 @@ public class VisitLogService {
     }
 
     public record Entry(long visitLogId, Long authorId, LocalDate visitedOn, Integer score, String memo,
-            List<Check> checks, Instant createdAt, Instant updatedAt) {
+            List<Check> checks, Instant createdAt, Instant updatedAt, List<Long> visitPhotoIds) {
     }
 
-    private record Own(long complexId, VisitLog log) {
+    record Own(long complexId, VisitLog log) {
     }
 
     private final ListingService listingService;
@@ -38,16 +42,21 @@ public class VisitLogService {
     private final ChecklistService checklists;
     private final ListingRepository listings;
     private final VisitLogRepository logs;
+    private final VisitPhotoRepository photos;
+    private final VisitPhotoFiles photoFiles;
     private final Clock clock;
 
     VisitLogService(ListingService listingService, ListingBodies bodies, InterestComplexService interests,
-            ChecklistService checklists, ListingRepository listings, VisitLogRepository logs, Clock clock) {
+            ChecklistService checklists, ListingRepository listings, VisitLogRepository logs,
+            VisitPhotoRepository photos, VisitPhotoFiles photoFiles, Clock clock) {
         this.listingService = listingService;
         this.bodies = bodies;
         this.interests = interests;
         this.checklists = checklists;
         this.listings = listings;
         this.logs = logs;
+        this.photos = photos;
+        this.photoFiles = photoFiles;
         this.clock = clock;
     }
 
@@ -57,11 +66,13 @@ public class VisitLogService {
         Listing listing = listings.findByHouseholdIdAndId(householdId, listingId)
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
         listingService.requireInterest(householdId, listing.getComplexId());
-        return logs.findByListingId(listingId).stream()
+        List<VisitLog> found = logs.findByListingId(listingId);
+        Map<Long, List<Long>> photoIds = photoIds(found);
+        return found.stream()
                 .sorted(Comparator.comparing(VisitLog::getVisitedOn).reversed()
                         .thenComparing((VisitLog log) -> !Objects.equals(log.getAuthorId(), userId))
                         .thenComparing(VisitLog::getId, Comparator.reverseOrder()))
-                .map(VisitLogService::entry)
+                .map(log -> entry(log, photoIds.getOrDefault(log.getId(), List.of())))
                 .toList();
     }
 
@@ -104,12 +115,12 @@ public class VisitLogService {
     public void delete(long householdId, long userId, long visitLogId) {
         Own own = lockOwn(householdId, userId, visitLogId);
         listingService.requireInterest(householdId, own.complexId());
-        // 008이 사진 행을 삭제할 자리
+        photoFiles.deleteOf(List.of(visitLogId));
         logs.delete(own.log());
     }
 
     /** 가구 행 잠금, 구성원 확인, 매물 행 잠금 뒤에 기록을 읽는다. 내가 작성한 기록이 아니면 403이다. */
-    private Own lockOwn(long householdId, long userId, long visitLogId) {
+    Own lockOwn(long householdId, long userId, long visitLogId) {
         listingService.shareHousehold(householdId, userId);
         long complexId = logs.lockListing(householdId, visitLogId)
                 .orElseThrow(() -> new ProblemException(ProblemCode.NOT_FOUND));
@@ -126,9 +137,19 @@ public class VisitLogService {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
-    private static Entry entry(VisitLog log) {
+    /** 기록 번호마다 사진 번호를 오름차순으로 담는다. 사진이 없는 기록은 들어 있지 않다. */
+    private Map<Long, List<Long>> photoIds(List<VisitLog> found) {
+        if (found.isEmpty()) {
+            return Map.of();
+        }
+        return photos.findByVisitLogIds(found.stream().map(VisitLog::getId).toArray(Long[]::new)).stream()
+                .collect(Collectors.groupingBy(VisitPhoto::getVisitLogId,
+                        Collectors.mapping(VisitPhoto::getId, Collectors.toList())));
+    }
+
+    private static Entry entry(VisitLog log, List<Long> visitPhotoIds) {
         return new Entry(log.getId(), log.getAuthorId(), log.getVisitedOn(), log.getScore(), log.getMemo(),
                 log.getChecks().stream().map(check -> new Check(check.itemLabel(), check.checked())).toList(),
-                log.getCreatedAt(), log.getUpdatedAt());
+                log.getCreatedAt(), log.getUpdatedAt(), visitPhotoIds);
     }
 }

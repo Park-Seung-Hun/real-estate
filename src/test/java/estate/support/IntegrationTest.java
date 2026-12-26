@@ -27,6 +27,13 @@ import org.springframework.test.context.TestPropertySource;
         // MockMvc 요청은 https://localhost로 가므로 요청 출처 검사의 허용 출처도 같게 둔다
         "estate.web.allowed-origins=https://localhost",
         // 테스트에서는 예약이 돌지 않는다. 수집 테스트는 실행 메서드를 직접 부른다
-        "estate.collector.cron=-"})
+        "estate.collector.cron=-",
+        // 사진 저장소 설정이 비면 앱이 시작하지 않으므로 가짜 값을 둔다
+        "estate.photos.endpoint=http://127.0.0.1:1",
+        "estate.photos.region=garage",
+        "estate.photos.bucket=photos-test",
+        "estate.photos.access-key=test-photo-access-key",
+        "estate.photos.secret-key=test-photo-secret-key",
+        "estate.photos.cleanup-cron=-"})
 public @interface IntegrationTest {
 }

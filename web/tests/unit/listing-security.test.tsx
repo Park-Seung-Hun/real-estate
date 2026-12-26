@@ -25,10 +25,16 @@
  * 2초 뒤 매물 상세로 replace 한다. 목록에 그 번호가 없어도 같다. 그 번호가 내 기록이 아니면 입력란 없이 바로 매물 상세로 replace 한다.
  * 007 B8(체크리스트 몫, 007 FR-022, research R11): 체크리스트 편집의 "완료"(`PUT /api/v1/household/checklist-items`)와 409 뒤의 "다시 불러오기"(같은 경로의 GET)는
  * 4, 5번과 같다. 편집 화면은 작성 화면과 같은 주소의 방문 기록 한 칸이라, 첫 화면으로 떠나려면 두 칸 뒤로 간다.
+ * 008 B8(업로드 몫, 008 FR-021, research R10): 기록을 저장한 뒤 한 장씩 보내는 업로드(`POST /api/v1/household/visit-logs/{번호}/photos`)는 2, 4, 5번과 같고,
+ * 404는 새 기록에서도 기록 수정의 404와 같다. 첫 응답 전에 화면을 떠나면 다음 사진을 보내지 않는다. 고른 파일의 이름과 원본은 어디에도 나가거나 남지 않는다.
+ * 고른 파일을 줄이는 `web/src/photo.ts`는 모의로 바꾼다.
+ * 008 B8(삭제 몫, 008 FR-021, US2-5, research R10): 수정 화면에서 저장된 사진의 "삭제"가 연 확인 창의 "삭제"를 누르면 보내는
+ * 사진 삭제(`DELETE /api/v1/household/visit-photos/{번호}`)는 2, 4, 5번과 같다. 404는 visit-photo.test.tsx가 확인한다.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App'
+import { toPhoto } from '../../src/photo'
 import {
   type ApiCall,
   bodyText,
@@ -57,6 +63,7 @@ import {
   checklistModified,
   complexBody,
   complexNotInterest,
+  confirmPhotoDelete,
   controls,
   DELETE,
   DELETE_WARNING,
@@ -69,6 +76,7 @@ import {
   EDIT_PAGE,
   editLogCard,
   editReady,
+  fakeToPhoto,
   field,
   fill,
   fillRequiredExceptAddress,
@@ -100,6 +108,9 @@ import {
   openLogDialog,
   openPriceSheet,
   PAGE,
+  photos,
+  PHOTOS_PATH,
+  pickPhotos,
   PRICE_LINE,
   PRICES_PATH,
   RELOAD,
@@ -110,10 +121,13 @@ import {
   STATUS_PATH,
   statusSelect,
   submitPrice,
+  viewPath,
   visitLogOf,
   wait,
   WRITE_LOG,
 } from './listing-page'
+
+vi.mock('../../src/photo', () => ({ toPhoto: vi.fn() }))
 
 const LOGIN = 'Google 계정으로 로그인'
 const LOGOUT = '로그아웃'
@@ -127,6 +141,8 @@ const LIST_PATH = '/api/v1/household/interest-complexes'
 // 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
 const OTHER_ID = 12
 const OTHER_NAME = '예시마을 2단지'
+/** 사진 삭제가 지우는 저장된 사진의 번호 */
+const PHOTO_ID = 21
 const NAMES: Record<number, string> = { [ID]: NAME, [OTHER_ID]: OTHER_NAME }
 
 const listingOf = (complexId: number): Reply => ({
@@ -176,6 +192,8 @@ type Target =
   | 'saveLog'
   | 'saveEdit'
   | 'deleteLog'
+  | 'upload'
+  | 'deletePhoto'
 const REQUESTS: Record<Target, [string, string]> = {
   read: ['GET', LISTING_PATH],
   update: ['PUT', LISTING_PATH],
@@ -191,12 +209,15 @@ const REQUESTS: Record<Target, [string, string]> = {
   saveLog: ['POST', LOGS_PATH],
   saveEdit: ['PUT', LOG_PATH],
   deleteLog: ['DELETE', LOG_PATH],
+  upload: ['POST', PHOTOS_PATH],
+  deletePhoto: ['DELETE', viewPath(PHOTO_ID)],
 }
 
 let navigation: ReturnType<typeof watchNavigation>
 let api: ReturnType<typeof mockApi>
 
 beforeEach(() => {
+  vi.mocked(toPhoto).mockImplementation(fakeToPhoto)
   navigation = watchNavigation()
   sessionStorage.clear()
   localStorage.clear()
@@ -221,8 +242,8 @@ type State = { session: boolean; household: Reply; interest: boolean }
 
 /**
  * 로그인, 가구, 관심 단지 여부를 갖는 서버 흉내. routes(대상별)가 기본 응답보다 먼저다. 로그아웃 뒤에는 모든 요청이 401이고,
- * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제(기록의 수정과 삭제 포함)가 204,
- * 호가 추가와 기록 작성이 201, 체크리스트 조회가 항목 넷, 체크리스트 저장이 같은 항목과 새 version이다.
+ * 가구가 없으면 가구가 필요한 요청이 403 NO_HOUSEHOLD다. 기본 응답은 매물 조회와 등록이 경로의 단지(ID)의 매물, 수정과 상태 변경과 삭제(기록의 수정과 삭제, 사진의 삭제 포함)가 204,
+ * 호가 추가와 기록 작성과 사진 업로드가 201, 체크리스트 조회가 항목 넷, 체크리스트 저장이 같은 항목과 새 version이다.
  * 두 위치 요청은 mockApi의 기본 응답이다. 기록 목록도 route가 없으면 가구가 없어도 mockApi의 기본 응답(빈 목록)이다.
  */
 function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outcome>> = {}) {
@@ -247,6 +268,7 @@ function server(routes: Partial<Record<Target, (s: State, call: ApiCall) => Outc
     if (target === 'checklist') return { status: 200, body: checklistBody }
     if (target === 'saveChecklist') return { status: 200, body: { ...checklistBody, version: 'v2' } }
     if (target === 'saveLog') return { status: 201, body: { visitLogId: 901 } }
+    if (target === 'upload') return { status: 201, body: { visitPhotoId: 31 } }
     if (target && target !== 'location' && target !== 'locate') return noContent
     if (call.method !== 'GET') return undefined
     if (call.path === LIST_PATH) {
@@ -306,6 +328,13 @@ async function reach({ target, page, editor }: Case) {
     await logFormReady(EDIT_LOG_TITLE)
     await openLogDialog()
     fireEvent.click(logDialogButton('삭제'))
+  } else if (target === 'deletePhoto') {
+    await logFormReady(EDIT_LOG_TITLE)
+    await confirmPhotoDelete(1)
+  } else if (target === 'upload') {
+    await logFormReady(page === EDIT_LOG_PAGE ? EDIT_LOG_TITLE : WRITE_LOG)
+    await pickPhotos(1, 2, 3)
+    press(SAVE_LOG)
   }
   await waitFor(() => expect(hold.held).toBe(true))
   expect(callsTo(target)).toHaveLength(1)
@@ -854,10 +883,10 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
   const deleteLog: Case = { label: '기록 삭제', target: 'deleteLog', page: EDIT_LOG_PAGE }
 
   const logsReply = (...visitLogs: object[]): Reply => ({ status: 200, body: { visitLogs } })
-  /** 대상 요청만 route로 답하는 서버. 수정 화면이면 기록 목록이 내 기록 하나다. 다시 불러오기면 완료가 409이고 처음 조회는 기본 응답이다. */
+  /** 대상 요청만 route로 답하는 서버. 수정 화면이면 기록 목록이 내 기록 하나다(사진 삭제면 사진도 하나 있다). 다시 불러오기면 완료가 409이고 처음 조회는 기본 응답이다. */
   const serverFor = (c: Case, route: (s: State) => Outcome) =>
     server({
-      ...(c.page === EDIT_LOG_PAGE ? { logs: () => logsReply(visitLogOf()) } : {}),
+      ...(c.page === EDIT_LOG_PAGE ? { logs: () => logsReply(visitLogOf(c.target === 'deletePhoto' ? { visitPhotoIds: [PHOTO_ID] } : {})) } : {}),
       ...(c === reload ? { saveChecklist: () => checklistModified } : {}),
       [c.target]: c === reload ? (s: State) => (callsTo('checklist').length > 1 ? route(s) : undefined) : route,
     })
@@ -881,10 +910,12 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
     await expectOnlyLoginScreen()
   }
 
-  async function expectRereadAfter403(c: Case) {
+  /** leaving이면 첫 화면으로 돌아간 뒤 403이 온다. */
+  async function expectRereadAfter403(c: Case, leaving = false) {
     const { state, handler } = serverFor(c, () => noHousehold)
     api = mockApi(handler)
     const hold = await reach(c)
+    if (leaving) await leave(c)
     await settle()
     const reads = householdReads(api).length
     const reread = holdNext('GET', HOUSEHOLD_PATH)
@@ -1018,6 +1049,8 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
       async () => {
         if (c.target === 'saveEdit') {
           press(SAVE_LOG)
+        } else if (c.target === 'deletePhoto') {
+          await confirmPhotoDelete(1)
         } else {
           await openLogDialog()
           fireEvent.click(logDialogButton('삭제'))
@@ -1133,7 +1166,7 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
   async function expectDetailAfterLogDeleted(c: Case, reply: Reply) {
     await expectLogDeleted(c, reply)
     await wait(1000)
-    expect(window.location.pathname).toBe(EDIT_LOG_PAGE)
+    expect(window.location.pathname).toBe(c.page)
     screen.getByText(LOG_DELETED)
 
     await waitFor(() => expect(window.location.pathname).toBe(LISTING_PAGE), { timeout: 2000 })
@@ -1250,4 +1283,128 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
   it('007/FR-013: 첫 화면으로 돌아간 뒤 온 체크리스트 저장의 500은 화면과 방문 기록을 옮기지 않고 문구도 보이지 않는다', () => expectHomeKeptAfterEditor(saveChecklist, serverError))
   it('007/FR-015: 첫 화면으로 돌아간 뒤 온 체크리스트 다시 불러오기의 200은 화면과 방문 기록을 옮기지 않는다', () => expectHomeKeptAfterEditor(reload, newChecklist))
   it('007/FR-015: 첫 화면으로 돌아간 뒤 온 체크리스트 다시 불러오기의 500은 화면과 방문 기록을 옮기지 않고 문구도 보이지 않는다', () => expectHomeKeptAfterEditor(reload, serverError))
+
+  describe('사진 업로드의 응답(008/FR-021, 008/FR-004, 008 research R10)', () => {
+    const upload: Case = { label: '새 기록의 사진 업로드', target: 'upload', page: NEW_LOG_PAGE }
+    const uploadEdit: Case = { label: '수정 화면의 사진 업로드', target: 'upload', page: EDIT_LOG_PAGE }
+
+    /** 고른 사진은 셋인데 업로드는 붙잡았던 하나뿐이다. */
+    const expectOneUpload = () => expect(callsTo('upload')).toHaveLength(1)
+
+    it('008/FR-021 008/US1-16: 업로드의 401이면 로그인 화면이고 남은 사진을 보내지 않는다', async () => {
+      await expectLoginAfter401(upload)
+      expectOneUpload()
+    })
+
+    it('008/FR-021 008/US1-16: 업로드의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이고 남은 사진을 보내지 않는다', async () => {
+      await expectLoginAfterLate401(upload)
+      expectOneUpload()
+    })
+
+    it('008/FR-021 008/US1-16: 업로드의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이며 남은 사진을 보내지 않는다', async () => {
+      await expectRereadAfter403(upload)
+      expectOneUpload()
+    })
+
+    it('008/FR-021 008/US1-16: 업로드의 403 NO_HOUSEHOLD가 첫 화면으로 돌아간 뒤 와도 가구 목록을 다시 읽고 가구 없음 화면이며 남은 사진을 보내지 않는다', async () => {
+      await expectRereadAfter403(upload, true)
+      expectOneUpload()
+    })
+
+    it('008/FR-021: 로그아웃 뒤 늦게 온 업로드의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(upload, noHousehold))
+    it('008/FR-021: 로그아웃 뒤 늦게 온 업로드의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(upload, unauthenticated))
+
+    it('008/FR-021: 새 기록의 업로드가 404면 매물이 아니라 기록의 삭제 안내를 보이고 2초 뒤 매물 상세로 replace 하며 남은 사진을 보내지 않는다', async () => {
+      await expectDetailAfterLogDeleted(upload, notFound)
+      expectOneUpload()
+    }, 10_000)
+
+    it('008/FR-021: 수정 화면의 업로드가 404면 기록의 삭제 안내를 보이고 2초 뒤 매물 상세로 replace 하며 남은 사진을 보내지 않는다', async () => {
+      await expectDetailAfterLogDeleted(uploadEdit, notFound)
+      expectOneUpload()
+    }, 10_000)
+
+    it('008/FR-021 008/US1-17: 새 기록의 업로드가 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 하고 남은 사진을 보내지 않는다', async () => {
+      await expectComplexAfter409(upload)
+      expectOneUpload()
+    })
+
+    it('008/FR-021 008/US1-17: 수정 화면의 업로드가 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 하고 남은 사진을 보내지 않는다', async () => {
+      await expectComplexAfter409(uploadEdit)
+      expectOneUpload()
+    })
+
+    const openNewLog = async () => {
+      press(WRITE_LOG)
+      await logFormReady()
+    }
+
+    /** 사진 세 장 가운데 첫 업로드의 응답이 첫 화면으로 돌아간 뒤 온다. */
+    async function expectHomeKeptAfterUpload(reply: Reply) {
+      api = mockApi(server({ upload: () => reply }).handler)
+      await expectHomeKept(
+        'upload',
+        openNewLog,
+        async () => {
+          await pickPhotos(1, 2, 3)
+          press(SAVE_LOG)
+        },
+      )
+      expect(bodyText()).not.toContain('업로드')
+      expectOneUpload()
+    }
+
+    it('008/FR-021: 첫 업로드의 응답 전에 첫 화면으로 돌아가면 늦게 온 201은 화면을 옮기지 않고 남은 두 장을 보내지 않는다', () =>
+      expectHomeKeptAfterUpload({ status: 201, body: { visitPhotoId: 31 } }))
+    it('008/FR-021: 첫 업로드의 응답 전에 첫 화면으로 돌아가면 늦게 온 500은 문구를 보이지 않고 남은 두 장을 보내지 않는다', () =>
+      expectHomeKeptAfterUpload(serverError))
+
+    it('008/FR-021: 사진을 고르고 누른 기록 저장의 응답 전에 첫 화면으로 돌아가면 늦게 온 201은 화면을 옮기지 않고 고른 사진을 한 장도 보내지 않는다', async () => {
+      api = mockApi(server().handler)
+      await expectHomeKept('saveLog', openNewLog, async () => {
+        await pickPhotos(1, 2)
+        press(SAVE_LOG)
+      })
+      expect(callsTo('upload')).toEqual([])
+    })
+
+    it('008/FR-004 008/FR-021: 고른 파일의 이름과 내용은 주소, localStorage, sessionStorage, 방문 기록의 state, 요청의 주소와 머리글과 본문에 없고, 업로드의 본문은 줄인 사진이다', async () => {
+      api = mockApi(server().handler)
+      const hold = await reach(upload)
+      const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.location.href, window.history.state as unknown])
+      act(() => hold.release())
+      await detailReady()
+
+      const uploads = callsTo('upload')
+      expect(uploads).toHaveLength(3)
+      // 고른 파일을 그대로 보내면 원본의 위치 정보가 나간다. 같은 객체인지 본다
+      uploads.forEach((call, index) => expect(call.blob).toBe(photos[index + 1].picked?.blob))
+      const sent = api.calls.map((call) => [call.path, call.search, call.body, ...call.headers].join('\n')).join('\n')
+      // 머리글까지 펼쳐졌는지 먼저 확인한다
+      expect(sent).toContain('image/jpeg')
+      for (const { file } of photos.slice(1, 4)) {
+        for (const text of [file.name, await file.text()]) {
+          expect(kept).not.toContain(text)
+          expect(sent).not.toContain(text)
+        }
+      }
+    })
+  })
+
+  describe('사진 삭제의 응답(008/FR-021, 008/US2-5, 008 research R10)', () => {
+    const deletePhoto: Case = { label: '사진 삭제', target: 'deletePhoto', page: EDIT_LOG_PAGE }
+
+    it('008/FR-021: 사진 삭제의 401이면 로그인 화면이다', () => expectLoginAfter401(deletePhoto))
+    it('008/FR-021: 사진 삭제의 401이 첫 화면으로 돌아간 뒤 와도 로그인 화면이다', () => expectLoginAfterLate401(deletePhoto))
+    it('008/FR-021: 사진 삭제의 403 NO_HOUSEHOLD면 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(deletePhoto))
+    it('008/FR-021: 사진 삭제의 403 NO_HOUSEHOLD가 첫 화면으로 돌아간 뒤 와도 가구 목록을 다시 읽고 가구 없음 화면이다', () => expectRereadAfter403(deletePhoto, true))
+    it('008/FR-021: 로그아웃 뒤 늦게 온 사진 삭제의 403은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deletePhoto, noHousehold))
+    it('008/FR-021: 로그아웃 뒤 늦게 온 사진 삭제의 401은 로그인 화면을 바꾸지 않고 가구 목록도 다시 읽지 않는다', () => expectLoginKeptAfterLogout(deletePhoto, unauthenticated))
+
+    it('008/US2-5: 사진 삭제의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(deletePhoto))
+
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 204는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, noContent))
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 409는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, complexNotInterest))
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 500은 문구를 보이지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, serverError))
+  })
 })

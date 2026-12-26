@@ -17,11 +17,17 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -30,7 +36,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import estate.common.crypto.ColumnCipher;
 import estate.support.Complexes;
+import estate.support.FakePhotoStore;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
@@ -38,6 +46,9 @@ import estate.support.ListingWrite;
 import estate.support.LoginIntegrationTest;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitPhotos;
+import estate.support.VisitPhotos.Photo;
+import estate.support.VisitPhotos.StoreTrouble;
 
 /**
  * T052 B5(US3 몫): 구성원 제거와 가구 나가기는 그 사람의 household_member 행 하나만 삭제하고 사용자 행, 세션 행, 초대 행, 가구 행,
@@ -45,9 +56,12 @@ import estate.support.VisitLogs;
  * 가구 A에는 member를 들인 수락 초대(API)와, 구성원이 둘이면서 대기 중인 초대(API로 만들 수 없어 SQL)가 있고, 가구 B에는 대기 초대(API)가 있다.
  * 007 B6(가구 삭제 몫): 가구 삭제는 그 가구의 임장 기록, 체크 결과, 체크리스트 항목도 삭제하고 다른 가구의 것은 그대로 둔다(007 FR-021, US4-9). 기록은 SQL로 넣는다.
  * 007 B6(구성원 몫): 제거와 나가기는 그 사람이 이 가구에 작성한 기록의 작성자만 비우고 기록은 남긴다(007 FR-019, US4-6).
+ * 008 B6(가구 삭제 몫): 가구 삭제는 그 가구의 사진 행과 파일도 모두 삭제하고 다른 가구의 것은 그대로 둔다(008 FR-015, US3-3). 사진은 VisitPhotos로 바로 넣는다.
+ * 가구 삭제가 롤백되면 사진 행과 파일이 그대로이고, 저장소나 짝 표식 때문에 파일을 삭제하지 못해도 가구 삭제는 성공하며 파일만 남는다(008 US3-4, US3-5, FR-024).
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class HouseholdDeletionCascadeSecurityTest {
 
     @Autowired
@@ -56,6 +70,10 @@ class HouseholdDeletionCascadeSecurityTest {
     JdbcClient jdbc;
     @Autowired
     SessionRows sessions;
+    @Autowired
+    FakePhotoStore store;
+    @Autowired
+    ColumnCipher cipher;
 
     World world;
 
@@ -220,6 +238,69 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     @Test
+    @DisplayName("008/FR-015 008/US3-3: 두 구성원의 기록, 작성자가 비워진 기록, 뺀 단지의 기록에 사진이 있는 가구 A를 삭제하면 204이고 A의 사진 행과 파일이 모두 없어지며 가구 B의 사진 행과 파일은 그대로다")
+    void deleteRemovesPhotos() throws Exception {
+        Complexes complexes = new Complexes(jdbc);
+        long kept = complexes.complex("예시마을 1단지");
+        long removed = complexes.complex("예시마을 2단지");
+        long listingA = ListingWrite.register(mvc, world.ownerA().cookie(), kept, "예시동 1-1");
+        long removedListingA = ListingWrite.register(mvc, world.memberA().cookie(), removed, "예시동 2-2");
+        long listingB = ListingWrite.register(mvc, world.ownerB().cookie(), kept, "예시동 3-3");
+        Complexes.removeInterest(mvc, world.ownerA(), removed);
+        assertThat(complexes.addedAt(world.householdA(), removed)).as("관심 단지에서 뺀 단지").isEmpty();
+
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        long ownerLog = visitLog(listingA, world.ownerA().userId());
+        List<Photo> photosA = List.of(
+                photos.insert(ownerLog),
+                photos.insert(ownerLog),
+                photos.insert(visitLog(listingA, world.memberA().userId())),
+                photos.insert(visitLog(listingA, null)),
+                photos.insert(visitLog(removedListingA, world.ownerA().userId())));
+        long logB = visitLog(listingB, world.ownerB().userId());
+        List<Photo> photosB = List.of(photos.insert(logB), photos.insert(logB));
+
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(photosA.stream(), photosB.stream()).toList());
+
+        deleteHousehold(world.ownerA()).andExpect(status().isNoContent());
+
+        photos.expectOnly(before, photosB);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/US3-4: 가구 행의 삭제가 실패해 가구 삭제가 롤백되면 기록 행과 사진 행과 파일이 그대로이고 저장소에 삭제를 요청하지 않는다")
+    void rolledBackDeletionKeepsPhotos() throws Exception {
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = photosOfTwoMembers(photos);
+
+        photos.expectRolledBack(mvc, "household", householdDeletion(world.ownerA()), saved);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(StoreTrouble.class)
+    @DisplayName("008/FR-015 008/FR-019 008/FR-024 008/SC-007 008/US3-5: 파일 삭제나 저장소의 모든 호출이 실패하거나, 표식이 다른 fingerprint거나 없거나 읽히지 않아도 두 구성원의 기록에 사진 세 장인 가구의 삭제는 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 파일 3개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 없다. 짝을 확인하지 못하면 저장소에 삭제를 요청하지 않는다")
+    void deletionSucceedsWithoutFileDeletion(StoreTrouble trouble, CapturedOutput output) throws Exception {
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = photosOfTwoMembers(photos);
+
+        photos.expectFilesKept(mvc, trouble, householdDeletion(world.ownerA()), saved, output);
+    }
+
+    /** 가구 A의 매물 하나에 ownerA의 기록(사진 두 장)과 memberA의 기록(사진 한 장)을 만든다. */
+    private List<Photo> photosOfTwoMembers(VisitPhotos photos) throws Exception {
+        long listing = ListingWrite.register(mvc, world.ownerA().cookie(), new Complexes(jdbc).complex("예시마을 1단지"), "예시동 1-1");
+        long ownerLog = visitLog(listing, world.ownerA().userId());
+        long memberLog = visitLog(listing, world.memberA().userId());
+        return List.of(photos.insert(ownerLog), photos.insert(ownerLog), photos.insert(memberLog));
+    }
+
+    /** 체크 결과 하나가 있는 기록을 SQL로 넣는다. authorId가 null이면 작성자가 비워진 기록이다. */
+    private long visitLog(long listingId, Long authorId) {
+        return new VisitLogs(jdbc).insert(listingId, authorId, LocalDate.of(2026, 10, 18), null, null,
+                new LinkedHashMap<>(Map.of("채광", true)), Instant.parse("2026-10-19T00:30:00Z"));
+    }
+
+    @Test
     @DisplayName("007/FR-019 007/US4-6: owner가 member를 제거하면 그 member가 이 가구에 작성한 기록에서 작성자만 비고 updated_at을 포함한 나머지 열과 체크 결과, 다른 구성원의 기록, 그 사람이 다른 가구에 작성한 기록이 그대로다")
     void removeClearsOnlyThatAuthor() throws Exception {
         expectOnlyAuthorCleared(https(delete("/api/v1/household/members/" + world.memberA().userId())).header(HttpHeaders.ORIGIN, ORIGIN)
@@ -294,7 +375,11 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     private ResultActions deleteHousehold(Person person) throws Exception {
-        return mvc.perform(https(delete("/api/v1/household")).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie()));
+        return mvc.perform(householdDeletion(person));
+    }
+
+    private static MockHttpServletRequestBuilder householdDeletion(Person person) {
+        return https(delete("/api/v1/household")).header(HttpHeaders.ORIGIN, ORIGIN).cookie(person.cookie());
     }
 
     private ResultActions tokenRequest(Person person, String path, String body) throws Exception {

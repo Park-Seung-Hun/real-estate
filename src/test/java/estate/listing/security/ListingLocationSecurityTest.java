@@ -3,6 +3,8 @@ package estate.listing.security;
 import static estate.support.Households.secure;
 import static estate.support.Households.write;
 import static estate.support.Https.https;
+import static estate.support.LogCapture.atDebugLevel;
+import static estate.support.LogCapture.logSince;
 import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -23,15 +25,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.logging.LogLevel;
-import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -428,22 +426,6 @@ class ListingLocationSecurityTest {
                 .hasToString("MapLocation[result=FOUND]");
     }
 
-    /** 두 로거를 DEBUG로 바꾸고 scenario를 돌린 뒤 되돌린다. */
-    private static void atDebugLevel(CapturedOutput output, Executable scenario) throws Throwable {
-        List<String> loggers = List.of("estate", "org.springframework.web.client");
-        LoggingSystem logging = LoggingSystem.get(ListingLocationSecurityTest.class.getClassLoader());
-        loggers.forEach(logger -> logging.setLogLevel(logger, LogLevel.DEBUG));
-        try {
-            scenario.execute();
-            for (String logger : loggers) {
-                LoggerFactory.getLogger(logger + ".LeakTest").debug("debug-marker-{}", logger);
-                assertThat(output.getAll()).as("전제: DEBUG 로그가 남음").contains("debug-marker-" + logger);
-            }
-        } finally {
-            loggers.forEach(logger -> logging.setLogLevel(logger, null));
-        }
-    }
-
     /** 새 사용자 하나로 주소가 든 틀린 본문 셋(400, 상한에 세지 않음), 성공, 오류를 차례로 요청해 유출을 확인한다. */
     private void expectTypedAddressWithoutLeak(CapturedOutput output) throws Exception {
         Person person = households.newPerson();
@@ -502,14 +484,6 @@ class ListingLocationSecurityTest {
             assertThat(log).containsPattern(outcome.logged);
         }
         expectNoLeak(log, body);
-    }
-
-    /** logStart 뒤의 출력. 표시 한 줄을 남겨 출력을 붙잡고 있는지 확인한다. */
-    private static String logSince(int logStart, CapturedOutput output) {
-        LoggerFactory.getLogger(ListingLocationSecurityTest.class).warn("listing-location-marker");
-        String log = output.getAll().substring(logStart);
-        assertThat(log).as("로그 출력을 붙잡고 있다").contains("listing-location-marker");
-        return log;
     }
 
     /** 로그에 주소(인코딩한 모양 포함), 찾은 주소, 키 둘, 지오코더 요청 주소가 없고, 응답에 지오코더 키가 없으며 FOUND가 아니면 주소와 지도 값도 없다. */

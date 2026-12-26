@@ -31,6 +31,7 @@ import {
   watchNavigation,
 } from './api-mock'
 import {
+  checkbox,
   CHECKLIST_PATH,
   checklistBody,
   complexBody,
@@ -44,6 +45,7 @@ import {
   editLogCard,
   field,
   fill,
+  fillTyped,
   ID,
   invalidAt,
   LISTING_ID,
@@ -61,20 +63,25 @@ import {
   NO_ITEMS,
   NOW,
   openAt,
+  openDetail,
+  openEdit,
+  openForm,
   openLogDialog,
   PAGE,
+  permissionDenied,
   PRICE_LINE,
   RETRY,
   SAVE_FAILED,
   SAVE_LOG,
+  savedToDetail,
   SCORE,
   SERVER_DETAIL,
   STATUS_PATH,
   statusSelect,
   TODAY,
   TOMORROW,
-  TYPED,
-  typeLog,
+  TYPED_BODY,
+  values,
   visitLogOf,
   WRITE_LOG,
 } from './listing-page'
@@ -93,18 +100,6 @@ const visitLogExists: Reply = {
     status: 409,
     detail: SERVER_DETAIL,
     code: 'VISIT_LOG_EXISTS',
-  },
-}
-
-// 계약(specs/007-visit-log/contracts/openapi.yaml)의 permissionDenied 예시. detail은 화면에 보이지 않아야 한다
-const permissionDenied: Reply = {
-  status: 403,
-  body: {
-    type: 'https://example.com/problems/permission-denied',
-    title: '할 수 없는 동작입니다',
-    status: 403,
-    detail: SERVER_DETAIL,
-    code: 'PERMISSION_DENIED',
   },
 }
 
@@ -207,8 +202,6 @@ const posts = () => callsOf(api, 'POST', LOGS_PATH)
 const updates = () => bodiesOf(api, 'PUT', LOG_PATH)
 const deletes = () => callsOf(api, 'DELETE', LOG_PATH)
 const sentBodies = () => bodiesOf(api, 'POST', LOGS_PATH)
-const checkbox = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
-const values = () => controls().map((c) => (c.type === 'checkbox' ? c.checked : c.value))
 /** 요소 안 체크박스의 이름, 체크 여부, 비활성 여부 */
 const checksIn = (element: HTMLElement) =>
   (within(element).queryAllByRole('checkbox') as HTMLInputElement[]).map((c) => [c.labels?.[0].textContent, c.checked, c.disabled])
@@ -234,42 +227,12 @@ const errors = () =>
     return message && message.textContent
   })
 
-async function openForm() {
-  openAt(NEW_LOG_PAGE)
-  await logFormReady()
-}
-
-async function openEdit() {
-  openAt(EDIT_LOG_PAGE)
-  await logFormReady(EDIT_LOG_TITLE)
-}
-
 /** 단지 상세에서 매물 상세를 거쳐 첫 기록의 수정 화면을 연다. */
 async function openEditFromComplex() {
   openPage(PAGE)
   fireEvent.click(await screen.findByRole('button', { name: /101동 1203호/ }))
   await detailReady()
   await editLogCard()
-}
-
-async function openDetail() {
-  openAt(LISTING_PAGE)
-  await detailReady()
-}
-
-/** 모든 입력란을 처음 값과 다르게 채운다. */
-function fillTyped() {
-  typeLog()
-  fireEvent.click(checkbox('주차'))
-  fireEvent.click(checkbox('채광'))
-}
-const TYPED_BODY = { ...TYPED, checkedItemIds: [1, 6] }
-
-/** 저장이 끝나 매물 상세에 기록 카드가 하나 보일 때까지 기다린다. */
-async function savedToDetail() {
-  await detailReady()
-  await waitFor(() => expect(logCards()).toHaveLength(1))
-  expect(window.location.pathname).toBe(LISTING_PAGE)
 }
 
 /** 구성원 목록의 첫 사람이 내가 아닌 가구 */

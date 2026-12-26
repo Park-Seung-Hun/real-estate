@@ -1,8 +1,11 @@
 package estate.listing.security;
 
 import static estate.support.Households.write;
+import static estate.support.LogCapture.logSince;
 import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -14,20 +17,32 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.common.crypto.ColumnCipher;
+import estate.listing.application.VisitPhotoFiles;
 import estate.support.Complexes;
+import estate.support.FakePhotoStore;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
@@ -36,6 +51,9 @@ import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
+import estate.support.VisitPhotos;
+import estate.support.VisitPhotos.Photo;
+import estate.support.VisitPhotos.StoreTrouble;
 
 /**
  * T037 B4(research R7, data-model.md 삭제와 보존, FR-022): owner가 가구를 삭제하면 그 가구의 interest_complex, listing, asking_price 행이 없어지고
@@ -43,9 +61,13 @@ import estate.support.VisitLogs;
  * 가구 삭제는 재인증 대상이라 로그인 직후(5분 안)에 보내고 시계를 옮기지 않는다(002 HouseholdDeletionCascadeSecurityTest와 같음).
  * T047 B4(FR-020): 매물 삭제는 그 매물과 그 호가 행만 지우고 관심 단지와 다른 매물은 남긴다.
  * 007 B6(매물 삭제 몫): 요청한 사람이 작성하지 않은 임장 기록이 있는 매물의 삭제는 거절하고, 없으면 그 매물의 기록과 체크 결과까지 지운다(007 FR-017, research R9).
+ * 008 B6(기록 삭제와 매물 삭제 몫): 삭제한 기록의 사진 행과 파일만 없어지고, 거절된 삭제는 둘 다 남긴다(008 FR-015, research R6).
+ * 삭제가 롤백되면 사진 행과 파일이 그대로이고, 저장소나 짝 표식 때문에 파일을 삭제하지 못해도 삭제는 성공하며 파일만 남는다(008 FR-020, FR-024).
+ * 사진은 VisitPhotos로 바로 넣고 짝 표식은 따로 바꾸지 않으면 이 데이터베이스의 것이다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class DeleteCascadeSecurityTest {
 
     static final String INTEREST = "/api/v1/household/interest-complexes/";
@@ -66,6 +88,12 @@ class DeleteCascadeSecurityTest {
     SessionRows sessions;
     @Autowired
     MutableClock clock;
+    @Autowired
+    FakePhotoStore store;
+    @Autowired
+    ColumnCipher cipher;
+    @Autowired
+    TransactionTemplate transaction;
 
     World w;
     Complexes complexes;
@@ -253,6 +281,179 @@ class DeleteCascadeSecurityTest {
 
         expectRejected(logs, w.ownerB(), listing, 404, ResponseOrderSecurityTest.NOT_FOUND);
         expectExactProblem(deleteListing(w.ownerB(), listing + 1_000_000), 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/SC-005 008/US3-1: 사진이 있는 기록 하나를 삭제하면 204이고 그 기록의 사진 행과 파일만 없어지며, 같은 매물의 내 다른 기록과 다른 구성원의 기록, 다른 매물과 다른 가구의 사진 행과 파일은 그대로다")
+    void deleteVisitLogRemovesOnlyItsPhotos() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        long otherListing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 2-2");
+        long otherHousehold = ListingWrite.register(mvc, w.ownerB().cookie(), complex, "예시동 3-3");
+        long target = createLog(w.memberA(), listing, VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> removed = List.of(photos.insert(target), photos.insert(target));
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.memberA(), listing, VISITED_ON.minusDays(1))),
+                photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
+                photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
+                photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(removed.stream(), kept.stream()).toList());
+
+        assertThat(mvc.perform(VisitLogs.deleteRequest(String.valueOf(target)).cookie(w.memberA().cookie())).andReturn()
+                .getResponse().getStatus()).as("기록 삭제").isEqualTo(204);
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/SC-005 008/US3-2: 내 기록에만 사진이 있는 매물을 삭제하면 204이고 그 매물의 모든 기록의 사진 행과 파일이 없어지며, 같은 가구의 다른 매물과 다른 가구의 사진 행과 파일은 그대로다")
+    void deleteListingRemovesPhotosOfAllItsVisitLogs() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long target = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        long otherListing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 2-2");
+        long otherHousehold = ListingWrite.register(mvc, w.ownerB().cookie(), complex, "예시동 3-3");
+        long first = createLog(w.memberA(), target, VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> removed = List.of(photos.insert(first), photos.insert(first), photos.insert(createLog(w.memberA(), target, VISITED_ON.minusDays(1))));
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.memberA(), otherListing, VISITED_ON)),
+                photos.insert(createLog(w.ownerB(), otherHousehold, VISITED_ON)));
+        List<Map<String, Object>> before = photos.expectExactly(Stream.concat(removed.stream(), kept.stream()).toList());
+
+        assertThat(deleteListing(w.memberA(), target).getResponse().getStatus()).as("매물 삭제").isEqualTo(204);
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/US3-2: 내 기록과 다른 구성원의 기록에 사진이 있는 매물의 삭제는 409 LISTING_HAS_OTHERS_VISIT_LOG이고 모든 사진 행과 파일이 그대로다")
+    void blockedListingDeletionKeepsPhotos() throws Exception {
+        long complex = complexes.complex("예시마을 1단지");
+        long listing = ListingWrite.register(mvc, w.ownerA().cookie(), complex, "예시동 1-1");
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> kept = List.of(
+                photos.insert(createLog(w.ownerA(), listing, VISITED_ON)),
+                photos.insert(createLog(w.memberA(), listing, VISITED_ON)));
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+
+        expectBlocked(new VisitLogs(jdbc), w.ownerA(), listing);
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/US3-4: 기록 행의 삭제가 실패해 기록 삭제가 롤백되면 기록 행과 사진 행과 파일이 그대로이고 저장소에 삭제를 요청하지 않는다")
+    void rolledBackVisitLogDeletionKeepsPhotos() throws Exception {
+        long log = createLog(w.memberA(), listingOfA(), VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log));
+
+        photos.expectRolledBack(mvc, "visit_log", logDeletion(w.memberA(), log), saved);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/US3-4: 매물 행의 삭제가 실패해 매물 삭제가 롤백되면 기록 행과 사진 행과 파일이 그대로이고 저장소에 삭제를 요청하지 않는다")
+    void rolledBackListingDeletionKeepsPhotos() throws Exception {
+        long listing = listingOfA();
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = photosOfTwoLogs(photos, listing);
+
+        photos.expectRolledBack(mvc, "listing", write(delete(LISTINGS + "/" + listing), w.memberA()), saved);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(StoreTrouble.class)
+    @DisplayName("008/FR-015 008/FR-019 008/FR-020 008/FR-024 008/SC-007 008/US3-5: 파일 삭제나 저장소의 모든 호출이 실패하거나, 표식이 다른 fingerprint거나 없거나 읽히지 않아도 사진 두 장인 기록의 삭제는 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 파일 2개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 없다. 짝을 확인하지 못하면 저장소에 삭제를 요청하지 않는다")
+    void visitLogDeletionSucceedsWithoutFileDeletion(StoreTrouble trouble, CapturedOutput output) throws Exception {
+        long log = createLog(w.memberA(), listingOfA(), VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log));
+
+        photos.expectFilesKept(mvc, trouble, logDeletion(w.memberA(), log), saved, output);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(StoreTrouble.class)
+    @DisplayName("008/FR-015 008/FR-019 008/FR-020 008/FR-024 008/SC-007 008/US3-5: 파일 삭제나 저장소의 모든 호출이 실패하거나, 표식이 다른 fingerprint거나 없거나 읽히지 않아도 기록 둘에 사진 세 장인 매물의 삭제는 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 파일 3개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 없다. 짝을 확인하지 못하면 저장소에 삭제를 요청하지 않는다")
+    void listingDeletionSucceedsWithoutFileDeletion(StoreTrouble trouble, CapturedOutput output) throws Exception {
+        long listing = listingOfA();
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = photosOfTwoLogs(photos, listing);
+
+        photos.expectFilesKept(mvc, trouble, write(delete(LISTINGS + "/" + listing), w.memberA()), saved, output);
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/FR-019 008/SC-007: 기록 삭제의 파일 삭제에서 메시지에 오브젝트 키가 든 다른 예외가 나도 204이고 사진 행이 없으며, 로그에 삭제하지 못한 건수와 예외의 클래스 이름이 있고 오브젝트 키가 없다")
+    void unexpectedStoreExceptionLeaksNoKey(CapturedOutput output) throws Exception {
+        long log = createLog(w.memberA(), listingOfA(), VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log));
+        photos.expectExactly(saved);
+        store.failNextDeleteWith(new IllegalStateException("가짜 오류 " + saved.getFirst().key() + " " + saved.getLast().key()));
+        int logStart = output.getAll().length();
+
+        assertThat(mvc.perform(logDeletion(w.memberA(), log)).andReturn().getResponse().getStatus()).as("기록 삭제").isEqualTo(204);
+
+        assertThat(photos.rows(log)).as("사진 행").isEmpty();
+        String logged = logSince(logStart, output);
+        VisitPhotos.expectKeptWarning(logged, saved);
+        assertThat(logged).contains("IllegalStateException");
+    }
+
+    @Test
+    @DisplayName("008/FR-015 008/FR-024: fingerprint를 읽지 못하면 기록의 사진 삭제(deleteOf)와 사진 하나 삭제(deleteOne)가 예외로 끝나 롤백되고, 사진 행과 파일이 그대로이며 저장소에서 표식을 읽거나 삭제하지 않는다")
+    void unreadableFingerprintRollsBack() throws Exception {
+        long log = createLog(w.memberA(), listingOfA(), VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log));
+        List<Map<String, Object>> before = photos.expectExactly(saved);
+        VisitPhotoFiles files = photos.filesWithoutFingerprint();
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> files.deleteOf(List.of(log))))
+                .isInstanceOf(CannotGetJdbcConnectionException.class);
+        photos.expectOnly(before, saved);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> files.deleteOne(saved.getFirst().id())))
+                .isInstanceOf(CannotGetJdbcConnectionException.class);
+        photos.expectOnly(before, saved);
+
+        assertThat(store.markerReads()).as("표식을 읽은 횟수").isZero();
+        assertThat(store.deleteCalls()).as("저장소가 받은 삭제").isEmpty();
+    }
+
+    @Test
+    @DisplayName("008/FR-024: 사진이 없는 기록의 사진 삭제(deleteOf)는 fingerprint를 읽지 못해도 예외 없이 끝나고 다른 기록의 사진 행과 파일이 그대로다")
+    void deletionWithoutPhotosNeedsNoFingerprint() throws Exception {
+        long listing = listingOfA();
+        long withoutPhoto = createLog(w.memberA(), listing, VISITED_ON);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> kept = List.of(photos.insert(createLog(w.memberA(), listing, VISITED_ON.minusDays(1))));
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+        VisitPhotoFiles files = photos.filesWithoutFingerprint();
+
+        assertThatCode(() -> transaction.executeWithoutResult(status -> files.deleteOf(List.of(withoutPhoto)))).doesNotThrowAnyException();
+
+        photos.expectOnly(before, kept);
+    }
+
+    private long listingOfA() throws Exception {
+        return ListingWrite.register(mvc, w.ownerA().cookie(), complexes.complex("예시마을 1단지"), "예시동 1-1");
+    }
+
+    /** 이 매물에 memberA의 기록 둘을 만들고 사진을 두 장과 한 장 넣는다. */
+    private List<Photo> photosOfTwoLogs(VisitPhotos photos, long listingId) throws Exception {
+        long first = createLog(w.memberA(), listingId, VISITED_ON);
+        long second = createLog(w.memberA(), listingId, VISITED_ON.minusDays(1));
+        return List.of(photos.insert(first), photos.insert(first), photos.insert(second));
+    }
+
+    private static MockHttpServletRequestBuilder logDeletion(Person person, long visitLogId) {
+        return VisitLogs.deleteRequest(String.valueOf(visitLogId)).cookie(person.cookie());
+    }
+
+    private long createLog(Person author, long listingId, LocalDate visitedOn) throws Exception {
+        return VisitLogs.create(mvc, author.cookie(), listingId, visitedOn);
     }
 
     /** 가구 A의 매물에 author의 기록과 다른 사람의 기록을 하나씩 둔다. other가 null이면 작성자가 비워진 기록이다. */

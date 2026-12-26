@@ -4,6 +4,7 @@ import { listVisitLogs } from '../api/client'
 import type { VisitLog } from '../api/client'
 import { formatDay } from '../format'
 import type { Handlers } from './useListingErrors'
+import { VisitPhoto } from './VisitPhoto'
 
 const authorName = ({ authorLeft, mine, authorDisplayName }: VisitLog) => {
   if (authorLeft) return '나간 구성원'
@@ -76,6 +77,13 @@ export function VisitLogs({
                   {label}
                 </label>
               ))}
+              {log.visitPhotoIds.length > 0 && (
+                <div className="photos">
+                  {log.visitPhotoIds.map((id, index) => (
+                    <VisitPhoto key={id} visitPhotoId={id} order={index + 1} />
+                  ))}
+                </div>
+              )}
               {log.memo !== null && <p className="memo">{`메모: ${log.memo}`}</p>}
             </li>
           ))}

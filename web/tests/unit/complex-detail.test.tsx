@@ -15,6 +15,7 @@ import { App } from '../../src/App'
 import {
   areaSelect,
   callsOf,
+  expectInOrder,
   holdNext,
   me,
   members,
@@ -400,12 +401,6 @@ function expectDots(expected: [number, number][]) {
 const axisTexts = () => Array.from(document.querySelectorAll('.trend text'), (t) => t.textContent).sort()
 const axisAt = (text: string, attr: 'x' | 'y') =>
   Number(Array.from(document.querySelectorAll('.trend text')).find((t) => t.textContent === text)?.getAttribute(attr))
-/** 앞의 것이 문서에서 뒤의 것보다 먼저다. */
-function expectInOrder(...elements: Element[]) {
-  for (let i = 1; i < elements.length; i++) {
-    expect(elements[i - 1].compareDocumentPosition(elements[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  }
-}
 function expectNoTrendGraph() {
   expect(document.querySelectorAll('.trend svg')).toHaveLength(0)
   expect(dots()).toEqual([])

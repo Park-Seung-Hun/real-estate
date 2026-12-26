@@ -15,9 +15,10 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 /**
  * {@code @IntegrationTest}에 가짜 구글 서버, 옮길 수 있는 Clock, SessionRows를 더한다. MockMvc는 {@code @AutoConfigureMockMvc}를 직접 붙인다.
- * 테스트마다 Clock, 가짜 서버 예약, 삭제 실패 트리거를 되돌리고 visit_log_check, visit_log, asking_price, listing, interest_complex 행을 이 순서로 모두 지운 뒤
+ * 테스트마다 Clock, 가짜 서버 예약, 삭제 실패 트리거를 되돌리고 visit_photo, visit_log_check, visit_log, asking_price, listing, interest_complex 행을 이 순서로 모두 지운 뒤
  * {@code Complexes}가 기록한 trade, complex 행을 지우고, checklist_item, invitation, household_member, household, spring_session 행을 이 순서로 모두 지운다(사용자 행은 그대로).
  * 가짜 지오코더가 정한 응답과 받은 요청도 테스트마다 비운다(사용자별 상한 횟수는 비우지 않는다).
+ * 메모리 사진 저장소는 짝 표식까지 비운다.
  * 가짜 서버: {@code FakeGoogleServer.willReturn(...)}, 로그인: {@code new LoginClient(mockMvc)}.
  */
 @Target(ElementType.TYPE)
@@ -43,9 +44,11 @@ public @interface LoginIntegrationTest {
             ctx.getBean(MutableClock.class).reset();
             FakeGoogleServer.reset();
             FakeGeocoderServer.reset();
+            ctx.getBean(FakePhotoStore.class).reset();
             ctx.getBean(SessionRows.class).clearDeleteFailures();
             // 자식 행부터 지운다(세션 행 삭제보다 먼저)
             var jdbc = ctx.getBean(JdbcClient.class);
+            jdbc.sql("delete from visit_photo").update();
             jdbc.sql("delete from visit_log_check").update();
             jdbc.sql("delete from visit_log").update();
             jdbc.sql("delete from asking_price").update();

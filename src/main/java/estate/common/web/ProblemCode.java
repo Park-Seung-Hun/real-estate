@@ -31,7 +31,9 @@ public enum ProblemCode {
     CHECKLIST_MODIFIED(HttpStatus.CONFLICT, "checklist-modified", "다른 구성원이 먼저 수정했습니다",
             "체크리스트를 다시 불러온 뒤 수정해 주세요."),
     LISTING_HAS_OTHERS_VISIT_LOG(HttpStatus.CONFLICT, "listing-has-others-visit-log", "다른 구성원의 기록이 있는 매물입니다",
-            "다른 구성원의 기록이 있어 지울 수 없습니다");
+            "다른 구성원의 기록이 있어 지울 수 없습니다"),
+    VISIT_PHOTO_LIMIT(HttpStatus.CONFLICT, "visit-photo-limit", "사진을 더 추가할 수 없습니다",
+            "사진은 기록 하나에 10장까지 추가할 수 있습니다.");
 
     final HttpStatus status;
     final String type;

@@ -71,7 +71,7 @@ class VisitLogSecurityTest {
     static final String CHECKLIST_MODIFIED = """
             {"type": "https://example.com/problems/checklist-modified", "title": "다른 구성원이 먼저 수정했습니다", "status": 409,
              "detail": "체크리스트를 다시 불러온 뒤 수정해 주세요.", "code": "CHECKLIST_MODIFIED"}""";
-    private static final String PERMISSION_DENIED = """
+    static final String PERMISSION_DENIED = """
             {"type": "https://example.com/problems/permission-denied", "title": "할 수 없는 동작입니다", "status": 403,
              "detail": "이 가구에서 할 수 없는 동작입니다.", "code": "PERMISSION_DENIED"}""";
     private static final String VALIDATION_FAILED = """

@@ -5,23 +5,32 @@ import {
   ApiError,
   createVisitLog,
   deleteVisitLog,
+  deleteVisitPhoto,
   getChecklist,
   getListing,
   isComplexNotInterest,
   isNotFound,
   isVisitLogExists,
+  isVisitPhotoLimit,
   listVisitLogs,
   updateVisitLog,
+  uploadVisitPhoto,
 } from '../api/client'
 import type { Checklist, Listing, VisitLog } from '../api/client'
 import { seoulToday, storable, strip, textLength } from '../format'
+import { toPhoto } from '../photo'
+import type { PickedPhoto } from '../photo'
 import { ChecklistEditor } from './ChecklistEditor'
 import { GONE_MS, useListingErrors } from './useListingErrors'
 import type { Handlers } from './useListingErrors'
+import { VisitPhotoFields } from './VisitPhotoFields'
 
 const RETRY = '잠시 후 다시 시도해 주세요.'
 const SAVE_FAILED = '저장하지 못했습니다. 다시 시도하세요.'
 const EXISTS = '같은 방문일의 내 기록이 이미 있습니다. 그 기록을 수정하세요.'
+const MAX_PHOTOS = 10
+const PHOTO_LIMIT = '사진은 기록 하나에 10장까지 추가할 수 있습니다.'
+const PHOTO_UNUSABLE = '사용할 수 없는 사진입니다. 다른 사진을 골라 주세요.'
 
 const MESSAGES = {
   visitedOn: '방문일은 오늘이나 그 이전 날짜로 입력해 주세요.',
@@ -35,6 +44,36 @@ const toggled = <T,>(set: ReadonlySet<T>, value: T) => {
   const next = new Set(set)
   if (!next.delete(value)) next.add(value)
   return next
+}
+
+// 기록 삭제와 사진 삭제의 확인 창
+function DeleteDialog({
+  label,
+  warning,
+  disabled,
+  onDelete,
+  onCancel,
+}: {
+  label: string
+  warning: string
+  disabled: boolean
+  onDelete: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="sheet-backdrop">
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={label}>
+        <p>{warning}</p>
+        <button className="button" type="button" disabled={disabled} onClick={onDelete}>
+          삭제
+        </button>
+        {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
+        <button className="button" type="button" disabled={disabled} onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </div>
+  )
 }
 
 // 매물이나 기록이 바뀌면 부르는 쪽이 key를 바꿔 새로 마운트한다. visitLogId가 있으면 수정 모드다.
@@ -62,7 +101,19 @@ export function VisitLogFormPage({
   const [score, setScore] = useState('')
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [failure, setFailure] = useState<string | null>(null)
+  // 저장, 삭제, 업로드의 응답 전. 버튼과 입력란이 비활성이다
   const [saving, setSaving] = useState(false)
+  // 고른 사진을 줄이는 동안. 버튼만 비활성이다
+  const [reading, setReading] = useState(false)
+  // 이 화면에서 저장한 기록의 번호. 있으면 다시 눌러도 기록을 보내지 않고 남은 사진만 업로드한다(research R9)
+  const [savedId, setSavedId] = useState<number | null>(null)
+  const [photoIds, setPhotoIds] = useState<number[]>([])
+  const [picked, setPicked] = useState<PickedPhoto[]>([])
+  // 삭제 확인 창을 연 저장된 사진의 번호
+  const [confirmingPhotoId, setConfirmingPhotoId] = useState<number | null>(null)
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null)
+  const [progress, setProgress] = useState<string | null>(null)
+  const [uploadFailed, setUploadFailed] = useState(false)
   // 체크리스트 완료나 다시 불러오기의 응답 대기. 편집 화면을 다시 열어도 이어진다
   const [waiting, setWaiting] = useState(false)
   const sending = useRef(false)
@@ -103,6 +154,7 @@ export function VisitLogFormPage({
           setCheckedLabels(new Set(log.checks.filter((check) => check.checked).map((check) => check.label)))
           setMemo(log.memo ?? '')
           setScore(log.score === null ? '' : String(log.score))
+          setPhotoIds(log.visitPhotoIds)
         }
       },
       (error) => onListingError(same, error, loadFailed),
@@ -123,7 +175,7 @@ export function VisitLogFormPage({
     else navigate(detailPath, { replace: true })
   }
 
-  // 수정과 삭제의 404는 매물이 아니라 기록이 삭제된 것이다(research R11).
+  // 기록 수정과 기록 삭제와 업로드의 404는 매물이 아니라 기록이 삭제된 것이다(research R11).
   const changeFailed = (same: () => boolean, error: unknown, show: () => void) =>
     onError(same, error, () => {
       if (isNotFound(error)) setLogGone(true)
@@ -132,11 +184,11 @@ export function VisitLogFormPage({
     })
 
   // 저장과 삭제는 응답 전에 한 번만 보낸다.
-  const send = (request: () => Promise<void>, failed: (error: unknown) => void) => {
+  const send = <T,>(request: () => Promise<T>, succeeded: (result: T) => void, failed: (error: unknown) => void) => {
     sending.current = true
     setSaving(true)
     const same = handlers.snapshot()
-    request().then(done, (error) => {
+    request().then(succeeded, (error) => {
       sending.current = false
       const report = editing ? changeFailed : onListingError
       report(same, error, () => {
@@ -160,10 +212,77 @@ export function VisitLogFormPage({
     else setFailure(RETRY)
   }
 
+  // 고른 사진을 앞에서부터 한 장씩 보낸다. 실패하면 멈추고, 화면을 떠났으면 다음 사진을 보내지 않는다(research R9).
+  const upload = async (id: number) => {
+    sending.current = true
+    setSaving(true)
+    setUploadFailed(false)
+    for (const [index, { blob }] of picked.entries()) {
+      if (!mounted.current) return
+      setProgress(`사진을 업로드하고 있습니다. (${index + 1}/${picked.length})`)
+      const same = handlers.snapshot()
+      try {
+        const photoId = await uploadVisitPhoto(id, blob)
+        setPhotoIds((previous) => [...previous, photoId])
+        setPicked((previous) => previous.slice(1))
+      } catch (error) {
+        sending.current = false
+        changeFailed(same, error, () => {
+          setSaving(false)
+          setProgress(null)
+          setUploadFailed(true)
+          if (isVisitPhotoLimit(error)) setPhotoNotice(PHOTO_LIMIT)
+          else if (error instanceof ApiError && error.status === 400) setPhotoNotice(PHOTO_UNUSABLE)
+        })
+        return
+      }
+    }
+    done()
+  }
+
+  // 읽을 수 없는 파일은 세지 않고, 자리가 찬 뒤 읽을 수 있는 사진이 더 나오면 멈춘다(research R9).
+  const pick = async (files: File[]) => {
+    if (sending.current) return
+    sending.current = true
+    setReading(true)
+    setPhotoNotice(null)
+    let room = MAX_PHOTOS - photoIds.length - picked.length
+    let notice: string | null = null
+    for (const file of files) {
+      const photo = await toPhoto(file)
+      if (!mounted.current) return
+      if (!photo) {
+        notice = PHOTO_UNUSABLE
+        continue
+      }
+      if (room === 0) {
+        notice = PHOTO_LIMIT
+        break
+      }
+      room -= 1
+      setPicked((previous) => [...previous, photo])
+    }
+    sending.current = false
+    setReading(false)
+    setPhotoNotice(notice)
+  }
+
+  const unpick = (index: number) => {
+    setPhotoNotice(null)
+    setPicked((previous) => previous.filter((_, at) => at !== index))
+    // 남은 사진이 없어진 뒤 새로 고른 사진은 업로드에 실패한 사진이 아니다
+    if (picked.length === 1) setUploadFailed(false)
+  }
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (sending.current) return
     setFailure(null)
+    setPhotoNotice(null)
+    if (savedId !== null) {
+      void upload(savedId)
+      return
+    }
     const invalid: Partial<Record<Field, string>> = {}
     if (visitedOn.length !== 10 || visitedOn > seoulToday()) invalid.visitedOn = MESSAGES.visitedOn
     if (textLength(memo) > 2000 || !storable(memo)) invalid.memo = MESSAGES.memo
@@ -180,7 +299,11 @@ export function VisitLogFormPage({
           : updateVisitLog(visitLogId, {
               ...input,
               checkedLabels: (saved?.checks ?? []).map((check) => check.label).filter((label) => checkedLabels.has(label)),
-            }),
+            }).then(() => visitLogId),
+      (id) => {
+        setSavedId(id)
+        void upload(id)
+      },
       saveFailed,
     )
   }
@@ -190,10 +313,39 @@ export function VisitLogFormPage({
     setFailure(null)
     send(
       () => deleteVisitLog(id),
+      done,
       () => {
         setConfirming(false)
         setFailure(RETRY)
       },
+    )
+  }
+
+  // 여기의 404는 기록이 아니라 사진이 이미 삭제된 것이라 changeFailed로 보내지 않는다(research R10).
+  const removePhoto = (id: number) => {
+    if (sending.current) return
+    sending.current = true
+    setSaving(true)
+    setPhotoNotice(null)
+    const same = handlers.snapshot()
+    const finish = () => {
+      sending.current = false
+      setSaving(false)
+      setConfirmingPhotoId(null)
+    }
+    const removed = () => {
+      finish()
+      setPhotoIds((previous) => previous.filter((photoId) => photoId !== id))
+    }
+    deleteVisitPhoto(id).then(removed, (error) =>
+      onError(same, error, () => {
+        if (isNotFound(error)) removed()
+        else if (isComplexNotInterest(error)) navigate(`/complexes/${complexId}`, { replace: true })
+        else {
+          finish()
+          setPhotoNotice(RETRY)
+        }
+      }),
     )
   }
 
@@ -214,6 +366,7 @@ export function VisitLogFormPage({
 
   const control = (field: Field) => ({
     id: field,
+    disabled: saving || savedId !== null,
     'aria-invalid': errors[field] ? true : undefined,
     'aria-describedby': errors[field] ? `${field}-error` : undefined,
   })
@@ -264,7 +417,7 @@ export function VisitLogFormPage({
                   <button
                     className="button"
                     type="button"
-                    disabled={saving}
+                    disabled={saving || reading || savedId !== null}
                     onClick={() => navigate(pathname, { state: { ...state, checklist: true } })}
                   >
                     항목 편집
@@ -273,10 +426,19 @@ export function VisitLogFormPage({
                 {!editing && boxes.length === 0 && <p>체크할 항목이 없습니다. 항목 편집에서 추가하세요.</p>}
                 {boxes.map((box) => (
                   <label key={box.key} className="check">
-                    <input type="checkbox" checked={box.checked} onChange={box.toggle} />
+                    <input type="checkbox" checked={box.checked} disabled={saving || savedId !== null} onChange={box.toggle} />
                     {box.label}
                   </label>
                 ))}
+                <VisitPhotoFields
+                  saved={photoIds}
+                  picked={picked}
+                  disabled={saving || reading}
+                  notice={photoNotice}
+                  onPick={pick}
+                  onRemove={unpick}
+                  onDelete={setConfirmingPhotoId}
+                />
                 <label htmlFor="memo">메모</label>
                 <textarea {...control('memo')} className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
                 {message('memo')}
@@ -289,28 +451,36 @@ export function VisitLogFormPage({
                   ))}
                 </select>
                 {message('score')}
-                <button className="button" type="submit" disabled={saving}>
+                {progress && <p role="status">{progress}</p>}
+                {uploadFailed && (
+                  <p>{`기록은 저장했습니다. 사진 ${picked.length}장을 업로드하지 못했습니다. 다시 시도하세요.`}</p>
+                )}
+                <button className="button" type="submit" disabled={saving || reading}>
                   기록 저장
                 </button>
               </form>
               {editing && (
-                <button className="button" type="button" disabled={saving} onClick={() => setConfirming(true)}>
+                <button className="button" type="button" disabled={saving || reading} onClick={() => setConfirming(true)}>
                   기록 삭제
                 </button>
               )}
               {editing && confirming && (
-                <div className="sheet-backdrop">
-                  <div className="sheet" role="dialog" aria-modal="true" aria-label="기록 삭제">
-                    <p>임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
-                    <button className="button" type="button" disabled={saving} onClick={() => remove(visitLogId)}>
-                      삭제
-                    </button>
-                    {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
-                    <button className="button" type="button" disabled={saving} onClick={() => setConfirming(false)}>
-                      취소
-                    </button>
-                  </div>
-                </div>
+                <DeleteDialog
+                  label="기록 삭제"
+                  warning="임장 기록이 삭제되고 되돌릴 수 없습니다."
+                  disabled={saving || reading}
+                  onDelete={() => remove(visitLogId)}
+                  onCancel={() => setConfirming(false)}
+                />
+              )}
+              {confirmingPhotoId !== null && (
+                <DeleteDialog
+                  label="사진 삭제"
+                  warning="사진이 삭제되고 되돌릴 수 없습니다."
+                  disabled={saving || reading}
+                  onDelete={() => removePhoto(confirmingPhotoId)}
+                  onCancel={() => setConfirmingPhotoId(null)}
+                />
               )}
             </>
           )}

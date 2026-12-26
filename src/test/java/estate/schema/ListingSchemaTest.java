@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import estate.support.IntegrationTest;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -16,12 +17,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** V4__interest_listings.sql과 V7__visit_logs.sql의 제약(기본 키, 유니크, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
+/** V4__interest_listings.sql, V7__visit_logs.sql, V8__visit_photos.sql의 제약(기본 키, 유니크, 체크, 외래 키)을 SQL로 직접 검사한다. 실패한 제약은 이름으로 확인한다. */
 @IntegrationTest
 class ListingSchemaTest {
 
     private static final String APT = "99999-listing-schema";
     private static final String AUTHOR_PREFIX = "listing-schema-author-";
+    private static final String PHOTO_KEY = "1/00000000-0000-4000-8000-0000000000a1";
+    private static final String OTHER_PHOTO_KEY = "1/00000000-0000-4000-8000-0000000000a2";
 
     @Autowired
     JdbcClient jdbc;
@@ -33,6 +36,8 @@ class ListingSchemaTest {
     void cleanUp() {
         String ofComplex = " where complex_id in (select id from complex where apt_seq = :apt)";
         String visitLogs = " from visit_log where listing_id in (select id from listing" + ofComplex + ")";
+        jdbc.sql("delete from visit_photo where visit_log_id in (select id" + visitLogs + ")")
+                .param("apt", APT).update();
         jdbc.sql("delete from visit_log_check where visit_log_id in (select id" + visitLogs + ")")
                 .param("apt", APT).update();
         jdbc.sql("delete" + visitLogs).param("apt", APT).update();
@@ -282,6 +287,55 @@ class ListingSchemaTest {
         assertThat(delete("household", household)).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("008/FR-015: 사진의 파일 위치는 겹치지 못하고, 한 기록에 다른 파일의 사진은 여럿 들어간다")
+    void rejectsDuplicateStorageKey() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        long visitLog = insertVisitLog(listing, null, "2026-11-01", null);
+        insertVisitPhoto(visitLog, PHOTO_KEY);
+        insertVisitPhoto(visitLog, OTHER_PHOTO_KEY);
+        long otherLog = insertVisitLog(listing, null, "2026-11-02", null);
+
+        assertThatThrownBy(() -> insertVisitPhoto(otherLog, PHOTO_KEY))
+                .satisfies(e -> assertConstraint(e, "visit_photo_storage_key_key"));
+    }
+
+    @Test
+    @DisplayName("008/FR-015: 사진의 기록 번호와 파일 위치는 비울 수 없다")
+    void rejectsVisitPhotoWithoutLogOrKey() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        long visitLog = insertVisitLog(listing, null, "2026-11-01", null);
+        insertVisitPhoto(visitLog, PHOTO_KEY);
+
+        assertThatThrownBy(() -> insertVisitPhoto(null, OTHER_PHOTO_KEY))
+                .satisfies(e -> assertNotNullViolation(e, "visit_log_id"));
+        assertThatThrownBy(() -> insertVisitPhoto(visitLog, null))
+                .satisfies(e -> assertNotNullViolation(e, "storage_key"));
+    }
+
+    @Test
+    @DisplayName("008/FR-015: 사진이 있는 기록은 외래 키로 삭제가 거절되고 사진을 먼저 삭제하면 삭제된다")
+    void keepsVisitLogWithPhoto() {
+        long listing = insertListing(insertHousehold(), insertComplex(), "84.97", "검토 중", 0);
+        long visitLog = insertVisitLog(listing, null, "2026-11-01", null);
+        long photo = insertVisitPhoto(visitLog, PHOTO_KEY);
+
+        assertThatThrownBy(() -> delete("visit_log", visitLog))
+                .satisfies(e -> assertConstraint(e, "visit_photo_visit_log_id_fkey"));
+
+        assertThat(delete("visit_photo", photo)).isEqualTo(1);
+        assertThat(delete("visit_log", visitLog)).isEqualTo(1);
+    }
+
+    /** not null 위반은 서버 오류에 제약 이름이 없어 열 이름으로 확인한다. */
+    private static void assertNotNullViolation(Throwable e, String column) {
+        assertThat(e).isInstanceOf(DataIntegrityViolationException.class)
+                .rootCause().isInstanceOfSatisfying(PSQLException.class, cause -> {
+                    assertThat(cause.getSQLState()).isEqualTo("23502");
+                    assertThat(cause.getServerErrorMessage().getColumn()).isEqualTo(column);
+                });
+    }
+
     private long insertHousehold() {
         long id = jdbc.sql("select nextval('household_id_seq')").query(Long.class).single();
         jdbc.sql("insert into household (id) values (:id)").param("id", id).update();
@@ -334,6 +388,13 @@ class ListingSchemaTest {
                         + " values (nextval('visit_log_id_seq'), :l, :author, cast(:visitedOn as date), :score, now(), now())"
                         + " returning id")
                 .param("l", listing).param("author", author).param("visitedOn", visitedOn).param("score", score)
+                .query(Long.class).single();
+    }
+
+    private long insertVisitPhoto(Long visitLog, String storageKey) {
+        return jdbc.sql("insert into visit_photo (id, visit_log_id, storage_key)"
+                        + " values (nextval('visit_photo_id_seq'), :log, :key) returning id")
+                .param("log", visitLog, Types.BIGINT).param("key", storageKey, Types.VARCHAR)
                 .query(Long.class).single();
     }
 

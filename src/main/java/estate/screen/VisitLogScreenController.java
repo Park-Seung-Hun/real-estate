@@ -27,7 +27,7 @@ class VisitLogScreenController {
 
     record VisitLog(long visitLogId, boolean mine, boolean authorLeft, String authorDisplayName, LocalDate visitedOn,
             Integer score, String memo, List<VisitLogService.Check> checks, OffsetDateTime createdAt,
-            OffsetDateTime updatedAt) {
+            OffsetDateTime updatedAt, List<Long> visitPhotoIds) {
     }
 
     record VisitLogs(List<VisitLog> visitLogs) {
@@ -53,7 +53,8 @@ class VisitLogScreenController {
             UserProfiles.Profile author = authors.get(entry.authorId());
             return new VisitLog(entry.visitLogId(), Objects.equals(entry.authorId(), membership.userId()),
                     author == null, author == null ? null : author.displayName(), entry.visitedOn(), entry.score(),
-                    entry.memo(), entry.checks(), seoul(entry.createdAt()), seoul(entry.updatedAt()));
+                    entry.memo(), entry.checks(), seoul(entry.createdAt()), seoul(entry.updatedAt()),
+                    entry.visitPhotoIds());
         }).toList());
     }
 

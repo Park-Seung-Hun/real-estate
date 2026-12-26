@@ -17,3 +17,9 @@ estate:
     base-url: http://localhost:9091/req/address
     key: e2e-geocoder-key
     map-key: e2e-map-key
+  photos:
+    # compose.yaml의 garage
+    endpoint: ${ESTATE_PHOTO_S3_ENDPOINT:http://localhost:3900}
+    region: ${ESTATE_PHOTO_S3_REGION:garage}
+    # 개발용 버킷에 가짜 사진이 섞이지 않게 ESTATE_PHOTO_S3_BUCKET으로는 바꿀 수 없다
+    bucket: estate-photos-e2e

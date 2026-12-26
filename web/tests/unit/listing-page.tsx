@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect } from 'vitest'
 import { App } from '../../src/App'
+import type { PickedPhoto } from '../../src/photo'
 import { type ApiCall, press, type Reply, settle } from './api-mock'
 
 export const ADDRESS = '예시동 123-4'
@@ -66,12 +67,16 @@ export const CHECKLIST_PATH = '/api/v1/household/checklist-items'
 export const NEW_LOG_PAGE = `${LISTING_PAGE}/visit-logs/new`
 export const LOG_ID = 901
 export const LOG_PATH = `/api/v1/household/visit-logs/${LOG_ID}`
+export const PHOTOS_PATH = `${LOG_PATH}/photos`
+/** 저장된 사진의 보기와 삭제 경로 */
+export const viewPath = (id: number) => `/api/v1/household/visit-photos/${id}`
 export const EDIT_LOG_PAGE = `${LISTING_PAGE}/visit-logs/${LOG_ID}/edit`
 export const WRITE_LOG = '임장 기록 작성'
 export const EDIT_LOG_TITLE = '임장 기록 수정'
 export const EDIT_LOG = '수정'
 export const SAVE_LOG = '기록 저장'
 export const DELETE_LOG = '기록 삭제'
+const DELETE_PHOTO = '사진 삭제'
 export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
 export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
 export const EDIT_ITEMS = '항목 편집'
@@ -120,7 +125,7 @@ export const complexBody = {
   remainingVisitLogCount: 0,
 }
 
-// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 Checklist와 VisitLog 형식을 따른 가짜 값. visitPhotoIds는 specs/008-visit-photos/contracts/openapi.yaml
 export const checklistBody = {
   version: 'v1',
   items: [
@@ -147,6 +152,7 @@ export const visitLogOf = (over: object = {}): object => ({
   ],
   createdAt: '2026-10-19T09:30:00+09:00',
   updatedAt: '2026-10-19T09:30:00+09:00',
+  visitPhotoIds: [],
   ...over,
 })
 
@@ -245,6 +251,38 @@ export function typeLog() {
   fill('메모', TYPED.memo)
   fill(SCORE, String(TYPED.score))
 }
+export const checkbox = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
+/** 모든 입력 요소의 값. 체크박스는 체크 여부다. */
+export const values = () => controls().map((c) => (c.type === 'checkbox' ? c.checked : c.value))
+export async function openForm() {
+  openAt(NEW_LOG_PAGE)
+  await logFormReady()
+}
+
+export async function openEdit() {
+  openAt(EDIT_LOG_PAGE)
+  await logFormReady(EDIT_LOG_TITLE)
+}
+
+export async function openDetail() {
+  openAt(LISTING_PAGE)
+  await detailReady()
+}
+
+/** 모든 입력란을 처음 값과 다르게 채운다. */
+export function fillTyped() {
+  typeLog()
+  fireEvent.click(checkbox('주차'))
+  fireEvent.click(checkbox('채광'))
+}
+export const TYPED_BODY = { ...TYPED, checkedItemIds: [1, 6] }
+
+/** 저장이 끝나 매물 상세에 기록 카드가 하나 보일 때까지 기다린다. */
+export async function savedToDetail() {
+  await detailReady()
+  await waitFor(() => expect(logCards()).toHaveLength(1))
+  expect(window.location.pathname).toBe(LISTING_PAGE)
+}
 /** 작성 화면에서 "항목 편집"을 눌러 편집 화면이 보일 때까지 기다린다. */
 export async function openEditor() {
   press(EDIT_ITEMS)
@@ -259,6 +297,51 @@ export async function editLogCard(index = 0) {
   fireEvent.click(within(logCards()[index]).getByRole('button', { name: EDIT_LOG }))
   await logFormReady(EDIT_LOG_TITLE)
 }
+/**
+ * 고를 파일과 그 파일을 {@link fakeToPhoto}가 바꾼 사진. 번호가 자리이고 0번은 사진으로 읽을 수 없는 파일이다.
+ * 파일의 이름과 내용, 바꾼 사진의 바이트를 모두 다르게 지어내 무엇이 나갔는지 가른다.
+ */
+export const photos = Array.from({ length: 6 }, (_, number) => {
+  const small = `small-photo-${number}`
+  return {
+    file: new File([`original-photo-${number}`], `fake-file-${number}.heic`, { type: 'image/heic' }),
+    picked:
+      number === 0 ? null : { blob: new Blob([small], { type: 'image/jpeg' }), preview: `data:image/jpeg;base64,${btoa(small)}` },
+  }
+})
+export const previewOf = (number: number) => photos[number].picked?.preview
+/** web/src/photo.ts의 toPhoto 대신 쓴다. jsdom에는 그림을 읽는 함수가 없다(008 research R11). */
+export const fakeToPhoto = async (file: File): Promise<PickedPhoto | null> =>
+  photos.find((photo) => photo.file === file)?.picked ?? null
+/**
+ * 작성 화면의 파일 입력란에서 photos의 번호대로 고른다. 브라우저처럼 입력란에 남아 있는 파일을 그대로 다시 고르면 change가 오지 않고,
+ * 화면이 입력란의 값을 비우면 files도 비워진다.
+ */
+export function pick(...numbers: number[]) {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')
+  if (!input) throw new Error('사진을 고르는 입력란이 없습니다.')
+  const files = numbers.map((number) => photos[number].file)
+  let value = files.map((file) => file.name).join()
+  if (input.value === value) return
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get: () => value,
+    set: (next: string) => {
+      value = next
+      files.length = 0
+    },
+  })
+  fireEvent.change(input, { target: { files } })
+}
+/** photos의 번호대로 고르고 그 그림이 모두 보일 때까지 기다린다. */
+export async function pickPhotos(...numbers: number[]) {
+  pick(...numbers)
+  await waitFor(() => {
+    const shown = Array.from(document.querySelectorAll('img'), (img) => img.getAttribute('src'))
+    for (const number of numbers) expect(shown).toContain(previewOf(number))
+  })
+  await settle()
+}
 /** 기록 삭제 확인 창의 버튼 */
 export const logDialogButton = (name: string) =>
   within(screen.getByRole('dialog', { name: DELETE_LOG })).getByRole('button', { name }) as HTMLButtonElement
@@ -266,6 +349,19 @@ export const logDialogButton = (name: string) =>
 export async function openLogDialog() {
   press(DELETE_LOG)
   await screen.findByRole('dialog', { name: DELETE_LOG })
+}
+/** 사진 삭제 확인 창의 버튼 */
+export const photoDialogButton = (name: string) =>
+  within(screen.getByRole('dialog', { name: DELETE_PHOTO })).getByRole('button', { name }) as HTMLButtonElement
+/** 저장된 order번째(1부터) 사진의 "삭제"를 눌러 확인 창을 연다. */
+export async function openPhotoDialog(order: number) {
+  press(`${order}번 사진 삭제`)
+  await screen.findByRole('dialog', { name: DELETE_PHOTO })
+}
+/** 저장된 order번째 사진의 "삭제"를 누르고 확인 창의 "삭제"를 누른다. */
+export async function confirmPhotoDelete(order: number) {
+  await openPhotoDialog(order)
+  fireEvent.click(photoDialogButton('삭제'))
 }
 
 export const notFound: Reply = {
@@ -290,6 +386,17 @@ export const checklistModified: Reply = {
     status: 409,
     detail: SERVER_DETAIL,
     code: 'CHECKLIST_MODIFIED',
+  },
+}
+// 계약(specs/007-visit-log/contracts/openapi.yaml)의 permissionDenied 예시. detail은 화면에 보이지 않아야 한다
+export const permissionDenied: Reply = {
+  status: 403,
+  body: {
+    type: 'https://example.com/problems/permission-denied',
+    title: '할 수 없는 동작입니다',
+    status: 403,
+    detail: SERVER_DETAIL,
+    code: 'PERMISSION_DENIED',
   },
 }
 export const invalidAt = (pointer: string): Reply => ({
