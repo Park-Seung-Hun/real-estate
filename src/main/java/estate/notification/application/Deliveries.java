@@ -3,6 +3,7 @@ package estate.notification.application;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 
 import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -10,6 +11,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 import estate.notification.port.AlertKind;
+import estate.notification.port.AlertLookup;
+import estate.notification.port.NotificationChannel;
+import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeDetail;
 
 /** 발송 기록. 트랜잭션을 열지 않아 행마다 커밋된다(research R6). */
 @Service
@@ -18,9 +23,45 @@ public class Deliveries {
     private final JdbcClient jdbc;
     private final Clock clock;
 
-    public Deliveries(JdbcClient jdbc, Clock clock) {
+    private final NotificationChannel channel;
+    private final AlertLookup lookup;
+
+    public Deliveries(JdbcClient jdbc, Clock clock, NotificationChannel channel, AlertLookup lookup) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.channel = channel;
+        this.lookup = lookup;
+    }
+
+    public record Sent(int sent, int failed) {}
+
+    private record Pending(long id, long userId, AlertKind kind, long tradeId) {}
+
+    /** 보낸 시각이 빈 행을 번호 순서로 보낸다. 보낸 행만 보낸 시각을 적는다. */
+    public Sent sendPending(Instant now) {
+        List<Pending> rows = jdbc.sql("""
+                select id, user_id, kind, trade_id from notification_delivery
+                where sent_at is null
+                order by id""")
+                .query((rs, n) -> new Pending(rs.getLong("id"), rs.getLong("user_id"),
+                        AlertKind.ofDbValue(rs.getString("kind")), rs.getLong("trade_id")))
+                .list();
+        int sent = 0;
+        int failed = 0;
+        for (Pending row : rows) {
+            TradeDetail trade = lookup.trade(row.tradeId());
+            if (channel.send(new NotificationMessage(row.id(), row.userId(), row.kind(), trade.complexId(),
+                    trade.complexName(), trade.dealDate(), trade.exclusiveArea(), trade.floor(), trade.amount()))) {
+                jdbc.sql("update notification_delivery set sent_at = :sentAt where id = :id and sent_at is null")
+                        .param("sentAt", Timestamp.from(clock.instant()))
+                        .param("id", row.id())
+                        .update();
+                sent++;
+            } else {
+                failed++;
+            }
+        }
+        return new Sent(sent, failed);
     }
 
     /** 꺼졌거나 행이 없으면 null. */

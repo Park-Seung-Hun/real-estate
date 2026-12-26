@@ -1,0 +1,223 @@
+package estate.notification;
+
+import static estate.support.LogCapture.logSince;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+
+import estate.notification.application.NotificationRun;
+import estate.support.Complexes;
+import estate.support.Complexes.Delivery;
+import estate.support.FakeMailServer;
+import estate.support.FakeMailServer.Behavior;
+import estate.support.FakeMailServer.Mail;
+import estate.support.GoogleAccount;
+import estate.support.Households;
+import estate.support.Households.Person;
+import estate.support.LoginIntegrationTest;
+import estate.support.MutableClock;
+import estate.support.SessionRows;
+
+/**
+ * 알림 실행 한 번이 관심 단지의 새 거래와 해제를 구성원에게 보내는 시나리오(009 US1). 받으면 안 되는 사람은 AlertRecipientSecurityTest가 본다.
+ * 준비한 상태: 엿새 전부터 모든 조건을 만족하는 owner와 member가 있는 가구와 그 관심 단지 하나.
+ */
+@LoginIntegrationTest
+@AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
+class NotificationRunTest {
+
+    static final String OWNER_EMAIL = "run-owner@example.com";
+    static final String MEMBER_EMAIL = "run-member@example.com";
+
+    @Autowired
+    MockMvc mvc;
+    @Autowired
+    JdbcClient jdbc;
+    @Autowired
+    SessionRows sessions;
+    @Autowired
+    MutableClock clock;
+    @Autowired
+    NotificationRun notificationRun;
+
+    Households households;
+    Complexes complexes;
+    Instant now;
+    Person owner;
+    GoogleAccount memberAccount;
+    Person member;
+    long complex;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        households = new Households(mvc, jdbc, sessions);
+        complexes = new Complexes(jdbc);
+        now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        owner = households.newPerson(account(OWNER_EMAIL));
+        long household = households.createHousehold(owner);
+        memberAccount = account(MEMBER_EMAIL);
+        member = households.newPerson(memberAccount);
+        households.accept(member, households.invite(owner, 3));
+        for (Person person : List.of(owner, member)) {
+            households.joinedAt(person, daysAgo(6));
+            households.tradeAlertOnAt(person, daysAgo(6));
+        }
+        complex = complexes.complex("예시마을 1단지");
+        complexes.interest(household, complex, daysAgo(6));
+    }
+
+    @Test
+    @DisplayName("009/US1-1 009/FR-006: 관심 단지의 새 거래는 구성원 둘의 로그인 이메일로 한 통씩 가고, 거래 내용과 단지 상세 링크가 있으며 보낸 시각이 남는다")
+    void newTradeGoesToEveryMember() {
+        long trade = complexes.trade(complex, LocalDate.of(2026, 12, 9), 12, "59.98", 92000, false, 1, daysAgo(1));
+        complexes.history(trade, "신규", daysAgo(1));
+
+        Instant ranAt = run();
+
+        assertThat(FakeMailServer.received()).extracting(Mail::recipient).containsExactlyInAnyOrder(OWNER_EMAIL, MEMBER_EMAIL);
+        assertThat(FakeMailServer.received()).allSatisfy(mail -> assertThat(mail.body())
+                .contains("예시마을 1단지", "새 거래", "2026-12-09", "59.98", "12층", "92,000만원")
+                .containsPattern("https://example\\.com/complexes/" + complex + "(?!\\d)"));
+        assertThat(complexes.deliveries()).extracting(Delivery::userId, Delivery::tradeId, Delivery::kind, Delivery::sentAt)
+                .containsExactlyInAnyOrder(tuple(owner.userId(), trade, "거래 신규", ranAt), tuple(member.userId(), trade, "거래 신규", ranAt));
+    }
+
+    @Test
+    @DisplayName("009/US1-2: 관심 단지의 해제는 구성원 둘에게 한 통씩 가고 알림 종류가 해제다")
+    void canceledTradeGoesToEveryMember() {
+        complexes.changedTrade(complex, "해제", 92000, daysAgo(1));
+
+        run();
+
+        assertThat(FakeMailServer.received()).extracting(Mail::recipient).containsExactlyInAnyOrder(OWNER_EMAIL, MEMBER_EMAIL);
+        assertThat(FakeMailServer.received()).allSatisfy(mail -> assertThat(mail.body().lines()).contains("알림 종류: 해제"));
+        assertThat(complexes.deliveries()).extracting(Delivery::kind).containsExactly("거래 해제", "거래 해제");
+    }
+
+    @Test
+    @DisplayName("009/US1-10 009/FR-004: 발송이 멈췄다 다시 시작하면 수집된 지 이틀인 거래는 오고 나흘인 거래는 오지 않는다")
+    void onlyTradesWithinThreeDaysAreSent() {
+        complexes.changedTrade(complex, "신규", 80000, daysAgo(4));
+        long recent = complexes.changedTrade(complex, "신규", 92000, daysAgo(2));
+
+        run();
+
+        for (String email : List.of(OWNER_EMAIL, MEMBER_EMAIL)) {
+            assertThat(amountsSentTo(email)).as(email).containsExactly("금액: 92,000만원");
+        }
+        assertThat(complexes.deliveries()).extracting(Delivery::tradeId).containsExactly(recent, recent);
+    }
+
+    @Test
+    @DisplayName("009/US1-10 009/FR-004: 이메일이 나중에 검증된 구성원에게는 그 뒤의 실행에서 이틀인 거래는 오고 나흘인 거래는 오지 않는다")
+    void emailVerifiedLater() throws Exception {
+        assertThat(households.newPerson(memberAccount.withEmailVerified(false)).userId()).as("검증되지 않은 같은 사람").isEqualTo(member.userId());
+        complexes.changedTrade(complex, "신규", 80000, daysAgo(4));
+        long recent = complexes.changedTrade(complex, "신규", 92000, daysAgo(2));
+
+        run();
+
+        assertThat(FakeMailServer.receivedBy(OWNER_EMAIL)).as("검증된 구성원").hasSize(1);
+        assertThat(FakeMailServer.receivedBy(MEMBER_EMAIL)).as("검증되기 전").isEmpty();
+
+        households.newPerson(memberAccount);
+        run();
+
+        assertThat(amountsSentTo(MEMBER_EMAIL)).containsExactly("금액: 92,000만원");
+        assertThat(complexes.deliveries()).filteredOn(row -> row.userId() == member.userId())
+                .extracting(Delivery::tradeId).containsExactly(recent);
+    }
+
+    @Test
+    @DisplayName("009/FR-001: 같은 단지의 새 거래가 둘이면 묶지 않고 한 사람에게 거래마다 한 통씩 두 통이 간다")
+    void eachTradeIsItsOwnMail() {
+        complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
+        complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+
+        run();
+
+        for (String email : List.of(OWNER_EMAIL, MEMBER_EMAIL)) {
+            assertThat(FakeMailServer.receivedBy(email)).as(email).hasSize(2);
+            assertThat(amountsSentTo(email)).as(email).containsExactlyInAnyOrder("금액: 80,000만원", "금액: 92,000만원");
+        }
+    }
+
+    @Test
+    @DisplayName("009/FR-009 009/FR-011: 한 사람의 메일이 거절되면 다른 사람에게는 가고 다음 실행이 거절된 사람에게만 다시 보내며, 실행마다 만든 수와 보낸 수와 실패한 수가 INFO 한 줄로 남고 할 일이 없으면 남지 않는다")
+    void rejectedMailIsRetriedAndEachRunIsLogged(CapturedOutput output) {
+        complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+        FakeMailServer.willDo(MEMBER_EMAIL, Behavior.REJECT);
+
+        expectSummary(runSummaries(output), "알림 발송: 만듦 2, 보냄 1, 실패 1");
+        expectMailsAndSent(0, false);
+
+        expectSummary(runSummaries(output), "알림 발송: 만듦 0, 보냄 0, 실패 1");
+        expectMailsAndSent(0, false);
+
+        FakeMailServer.willDo(MEMBER_EMAIL, Behavior.ACCEPT);
+        expectSummary(runSummaries(output), "알림 발송: 만듦 0, 보냄 1, 실패 0");
+        expectMailsAndSent(1, true);
+
+        assertThat(runSummaries(output)).as("할 일이 없는 실행").isEmpty();
+        expectMailsAndSent(1, true);
+    }
+
+    /** 실행하고 그 실행의 로그에서 끝에 남기는 줄만 준다. */
+    private List<String> runSummaries(CapturedOutput output) {
+        int logStart = output.getAll().length();
+        run();
+        return logSince(logStart, output).lines().filter(line -> line.contains("알림 발송:")).toList();
+    }
+
+    private static void expectSummary(List<String> summaries, String expected) {
+        assertThat(summaries).singleElement().asString().contains("INFO").endsWith(expected);
+    }
+
+    /** owner는 늘 한 통이고 보낸 시각이 있다. member는 받은 메일의 수와 보낸 시각의 유무를 받는다. 발송 기록은 두 행뿐이다. */
+    private void expectMailsAndSent(int memberMails, boolean memberSent) {
+        assertThat(FakeMailServer.receivedBy(OWNER_EMAIL)).as(OWNER_EMAIL).hasSize(1);
+        assertThat(FakeMailServer.receivedBy(MEMBER_EMAIL)).as(MEMBER_EMAIL).hasSize(memberMails);
+        assertThat(complexes.deliveries()).extracting(Delivery::userId, row -> row.sentAt() != null)
+                .containsExactlyInAnyOrder(tuple(owner.userId(), true), tuple(member.userId(), memberSent));
+    }
+
+    /** 지금 시각에 멈추고 실행한다. 멈춘 시각을 준다. */
+    private Instant run() {
+        Instant at = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        clock.freezeAt(at);
+        notificationRun.run();
+        return at;
+    }
+
+    private static List<String> amountsSentTo(String email) {
+        return FakeMailServer.receivedBy(email).stream().flatMap(mail -> mail.body().lines())
+                .filter(line -> line.startsWith("금액: ")).toList();
+    }
+
+    /** 이메일은 고정이고 sub는 테스트마다 새 값이다(사용자 행은 Reset이 삭제하지 않는다). */
+    private static GoogleAccount account(String email) {
+        return GoogleAccount.of("run-" + UUID.randomUUID(), email);
+    }
+
+    private Instant daysAgo(int days) {
+        return now.minus(Duration.ofDays(days));
+    }
+}
