@@ -126,7 +126,7 @@ async function saveLog(page: Page) {
   await expect(button(page, '매물 수정')).toBeVisible({ timeout: 30_000 })
 }
 
-// 저장된 사진이 이 순서로 이것뿐이고, 그림이 실제로 보인다. 사진은 원래 가로 크기로 구별한다.
+// 저장된 사진이 이 순서로 이것뿐이고, 그림이 풀렸다. 사진은 저장된 그림의 가로 크기(naturalWidth)로 구별한다.
 async function expectSaved(page: Page, widths: number[]) {
   await expect(saved(page)).toHaveCount(widths.length)
   for (const [i, width] of widths.entries()) {
@@ -256,7 +256,7 @@ test('008/FR-007 008/US1-13 불러오지 못한 사진의 자리가 그림과 �
   await expect(previews(page)).toHaveCount(2)
   await saveLog(page)
   await expectSaved(page, [80, 120])
-  for (const image of await previews(page).all()) expect(await image.boundingBox()).toMatchObject(PHOTO_BOX)
+  for (const i of [0, 1]) expect(await saved(page).nth(i).getByRole('img').boundingBox()).toMatchObject(PHOTO_BOX)
 
   const [firstPath, secondPath] = await savedPaths(page)
   await page.route(`**${firstPath}`, (route) => route.fulfill({ status: 500 }))
