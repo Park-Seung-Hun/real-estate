@@ -24,6 +24,20 @@ spring:
     jdbc:
       # 테이블은 Flyway가 만든다
       initialize-schema: never
+  mail:
+    host: ${estate.mail.host}
+    port: ${ESTATE_MAIL_PORT:587}
+    username: ${ESTATE_MAIL_USERNAME:}
+    password: ${ESTATE_MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      # 비밀번호가 평문으로 나가지 않게 STARTTLS를 요구하고 서버 인증서의 이름을 확인한다
+      mail.smtp.starttls.enable: ${ESTATE_MAIL_STARTTLS:true}
+      mail.smtp.starttls.required: ${ESTATE_MAIL_STARTTLS:true}
+      mail.smtp.ssl.checkserveridentity: true
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
   security:
     oauth2:
       client:
@@ -82,3 +96,11 @@ estate:
     cleanup-cron: "0 0 4 * * *"
     # 한 번에 삭제할 대상이 이 수를 넘으면 하나도 삭제하지 않는다
     cleanup-max-delete: 100
+  mail:
+    # 비우면 알림을 정하지도 보내지도 않는다. 값이 있으면 from과 link-origin이 필요하다
+    host: ${ESTATE_MAIL_HOST:}
+    from: ${ESTATE_MAIL_FROM:}
+    link-origin: ${ESTATE_PUBLIC_ORIGIN:}
+  notification:
+    # 앞 실행이 끝난 뒤부터의 간격
+    interval: ${ESTATE_NOTIFICATION_INTERVAL:10m}
