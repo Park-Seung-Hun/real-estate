@@ -19,6 +19,8 @@ import estate.notification.application.VisitAlertRule.VisitSetting;
 class VisitAlertRuleTest {
 
     static final Instant VISIT_AT = at("2026-12-26T14:30+09:00");
+    /** 어느 시점을 골라도 보낼 때인 시각. 경계와 관계없는 조건을 볼 때 사용한다. */
+    static final Instant HOUR_BEFORE = at("2026-12-26T13:30+09:00");
 
     @ParameterizedTest(name = "{0}시간 전")
     @ValueSource(ints = {3, 24, 48})
@@ -51,23 +53,22 @@ class VisitAlertRuleTest {
 
     @ParameterizedTest(name = "{0}시간 전")
     @ValueSource(ints = {3, 24, 48})
-    @DisplayName("010/FR-001 010/FR-002: 검증되었고 알림을 켠 사람은 고른 시점부터 받고 그 전에는 받지 않는다")
-    void receivesFromTheChosenTime(int leadHours) {
+    @DisplayName("010/FR-001 010/FR-002: 검증되었고 알림을 켠 사람은 고른 시점부터 방문 일시 전까지만 받는다")
+    void receivesFromTheChosenTimeUntilTheVisit(int leadHours) {
         VisitSetting on = new VisitSetting(true, leadHours);
 
         assertThat(VisitAlertRule.receives(true, on, VISIT_AT, chosen(leadHours))).as("고른 시점").isTrue();
         assertThat(VisitAlertRule.receives(true, on, VISIT_AT, microBefore(chosen(leadHours)))).as("고른 시점 전").isFalse();
+        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, VISIT_AT)).as("방문 일시").isFalse();
     }
 
     @ParameterizedTest(name = "{0}시간 전")
     @ValueSource(ints = {3, 24, 48})
     @DisplayName("010/FR-001: 방문 알림을 껐거나 설정이 없는 사람은 받지 않는다")
     void turnedOffOrMissingSettingDoesNotReceive(int leadHours) {
-        Instant now = chosen(leadHours);
-
-        assertThat(VisitAlertRule.receives(true, new VisitSetting(true, leadHours), VISIT_AT, now)).as("켜짐").isTrue();
-        assertThat(VisitAlertRule.receives(true, new VisitSetting(false, leadHours), VISIT_AT, now)).as("꺼짐").isFalse();
-        assertThat(VisitAlertRule.receives(true, null, VISIT_AT, now)).as("설정 없음").isFalse();
+        assertThat(VisitAlertRule.receives(true, new VisitSetting(true, leadHours), VISIT_AT, HOUR_BEFORE)).as("켜짐").isTrue();
+        assertThat(VisitAlertRule.receives(true, new VisitSetting(false, leadHours), VISIT_AT, HOUR_BEFORE)).as("꺼짐").isFalse();
+        assertThat(VisitAlertRule.receives(true, null, VISIT_AT, HOUR_BEFORE)).as("설정 없음").isFalse();
     }
 
     @ParameterizedTest(name = "{0}시간 전")
@@ -76,8 +77,8 @@ class VisitAlertRuleTest {
     void unverifiedDoesNotReceive(int leadHours) {
         VisitSetting on = new VisitSetting(true, leadHours);
 
-        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, chosen(leadHours))).as("검증됨").isTrue();
-        assertThat(VisitAlertRule.receives(false, on, VISIT_AT, chosen(leadHours))).as("검증되지 않음").isFalse();
+        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, HOUR_BEFORE)).as("검증됨").isTrue();
+        assertThat(VisitAlertRule.receives(false, on, VISIT_AT, HOUR_BEFORE)).as("검증되지 않음").isFalse();
     }
 
     @Test
