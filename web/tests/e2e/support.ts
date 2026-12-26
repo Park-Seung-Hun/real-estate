@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 
 // scripts/e2e.sh가 SQL로 넣는 가짜 단지와 그 단지의 84.97m2 거래 건수
@@ -8,6 +11,8 @@ export const SEED_TRADE_COUNT = 45
 export const SEED_TREND_AREA = '114.50m2'
 export const SEED_TREND_AMOUNTS = [150000, 145000, 140000]
 export const SEED_CANCELED_AMOUNT = 160000
+// 거래 알림 e2e만 사용하는 가짜 단지. 새 거래는 이 단지에만 넣는다.
+export const ALERT_COMPLEX = '예시마을 9단지'
 
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -55,9 +60,8 @@ export async function expectNoHorizontalScroll(page: Page) {
 }
 
 // 가짜 구글 서버(mock-oauth2-server)의 로그인 폼을 채운다. 로그인 화면에서 시작하고, 로그인 뒤 화면은 호출하는 쪽이 확인한다.
-// 실제 이메일 대신 example.com 주소를 쓰고, 그 주소를 돌려준다.
-export async function loginWithFakeGoogle(page: Page, name = '테스트 사용자') {
-  const id = randomUUID()
+// 실제 이메일 대신 example.com 주소를 사용하고, 그 주소를 돌려준다. id가 같으면 같은 사람이다.
+export async function loginWithFakeGoogle(page: Page, name = '테스트 사용자', id: string = randomUUID()): Promise<string> {
   const email = `e2e-${id}@example.com`
   await page.getByRole('link', { name: 'Google 계정으로 로그인' }).click()
   await page.locator('input[name="username"]').fill(`e2e-${id}`)
@@ -66,17 +70,18 @@ export async function loginWithFakeGoogle(page: Page, name = '테스트 사용�
   return email
 }
 
-// 새로 로그인해 가구를 만들고 가짜 단지를 관심 단지로 추가한다. 그 단지의 단지 상세에서 끝난다.
-export async function addSeedComplexToInterest(page: Page) {
+// 새로 로그인해 가구를 만들고 가짜 단지를 관심 단지로 추가한다. 그 단지의 단지 상세에서 끝나고, 로그인한 이메일을 돌려준다.
+export async function addSeedComplexToInterest(page: Page, complex = SEED_COMPLEX, id: string = randomUUID()): Promise<string> {
   await page.goto('/')
-  await loginWithFakeGoogle(page)
+  const email = await loginWithFakeGoogle(page, undefined, id)
   await button(page, '가구 만들기').click()
   await button(page, '단지 추가').click()
   const sheet = page.getByRole('dialog', { name: '단지 추가' })
   await sheet.getByPlaceholder('단지 이름').fill('예시마을')
-  await sheet.getByRole('button', { name: SEED_COMPLEX }).click()
+  await sheet.getByRole('button', { name: complex }).click()
   await button(page, '임장 후보로 추가').click()
   await expect(button(page, '관심 단지에서 빼기')).toBeVisible()
+  return email
 }
 
 // 매물 등록 화면을 채워 저장하고 매물 상세까지 간다. 호는 비울 수 있다.
@@ -114,4 +119,67 @@ export async function expectMobileLayout(page: Page, disabled: string[] = []) {
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(width)
   }
+}
+
+// 누른 것으로 치지 않고, 모든 버튼이 다른 요소에 가려지지 않고 눌리는지까지 본다.
+export async function expectAllButtonsClickable(page: Page) {
+  await expectMobileLayout(page)
+  for (const target of await page.locator('button, a.button').all()) await target.click({ trial: true })
+}
+
+// scripts/e2e.sh가 만든 estate_e2e에서만 실행한다. 결과 행의 값을 글자로 돌려준다.
+async function runSql(sql: string) {
+  const compose = fileURLToPath(new URL('../../../compose.yaml', import.meta.url))
+  const { stdout } = await promisify(execFile)('docker', [
+    'compose', '-f', compose, 'exec', '-T', 'postgres',
+    'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'estate', '-d', 'estate_e2e', '-qAt', '-c', sql,
+  ])
+  return stdout.trim()
+}
+
+// ALERT_COMPLEX를 만들고 단지 번호를 돌려준다. 이미 있으면 그 번호다.
+export async function createAlertComplex(): Promise<number> {
+  await runSql(`
+    insert into complex (id, apt_seq, name, sgg_cd, umd_nm, jibun)
+    values (nextval('complex_id_seq'), '99999-fake-alerts', '${ALERT_COMPLEX}', '99999', '예시동', '987-6')
+    on conflict (apt_seq) do nothing`)
+  return Number(await runSql(`select id from complex where apt_seq = '99999-fake-alerts'`))
+}
+
+// ALERT_COMPLEX에 거래 하나와 '신규' 이력을 넣는다. 금액이 거래를 구별하므로 부를 때마다 다르게 준다.
+// 앱이 이 PC의 시계로 적는 시각과 비교되므로 컨테이너의 now()를 사용하지 않는다.
+export async function addNewTrade(amount: number): Promise<void> {
+  const observedAt = new Date().toISOString()
+  const inserted = await runSql(`
+    with t as (
+      insert into trade (id, complex_id, deal_date, floor, exclusive_area, amount, canceled, same_key_count, first_seen_at)
+      select nextval('trade_id_seq'), id, current_date - 3, 7, 84.97, ${amount}, false, 1, '${observedAt}'
+      from complex where apt_seq = '99999-fake-alerts'
+      returning id, first_seen_at)
+    insert into trade_history (id, trade_id, change_type, observed_at)
+    select nextval('trade_history_id_seq'), id, '신규', first_seen_at from t
+    returning id`)
+  // 단지가 없으면 오류 없이 0건이 들어간다
+  expect(inserted).toMatch(/^\d+$/)
+}
+
+export type ReceivedMail = { subject: string; text: string }
+
+const MAILPIT_API = 'http://localhost:8025/api/v1'
+
+async function mailpit<T>(path: string): Promise<T> {
+  const response = await fetch(MAILPIT_API + path)
+  expect(response.status).toBe(200)
+  return (await response.json()) as T
+}
+
+// 그 주소로 온 메일만 읽는다. 메일함은 나란히 도는 다른 e2e와 함께 사용하므로 삭제하지 않는다.
+export async function mailsTo(address: string): Promise<ReceivedMail[]> {
+  const { messages } = await mailpit<{ messages: { ID: string }[] }>(`/search?query=${encodeURIComponent(`to:${address}`)}`)
+  return Promise.all(
+    messages.map(async ({ ID }) => {
+      const { Subject, Text } = await mailpit<{ Subject: string; Text: string }>(`/message/${ID}`)
+      return { subject: Subject, text: Text }
+    }),
+  )
 }
