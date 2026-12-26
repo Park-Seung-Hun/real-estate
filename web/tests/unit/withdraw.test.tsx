@@ -31,7 +31,7 @@ import {
 const NO_HOUSEHOLD = '아직 가구가 없습니다.'
 const WITHDRAW = '탈퇴'
 const CANCEL = '취소'
-const WITHDRAW_NOTICE = '탈퇴하면 계정, 로그인 이메일, 표시 이름과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.'
+const WITHDRAW_NOTICE = '탈퇴하면 계정, 로그인 이메일, 표시 이름, 알림 설정, 알림 발송 기록과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.'
 const LOGIN = 'Google 계정으로 로그인'
 
 let navigation: ReturnType<typeof watchNavigation>
@@ -100,7 +100,7 @@ describe('탈퇴 확인 화면', () => {
     expect(deleteCalls()).toEqual([])
   })
 
-  it('US3-1: /withdraw 를 열면 확인 화면이고 열기만 해서는 탈퇴 요청을 보내지 않는다', async () => {
+  it('001/US3-1 009/FR-021: /withdraw 를 열면 확인 화면이고 열기만 해서는 탈퇴 요청을 보내지 않는다', async () => {
     api = mockApi(withdrawable())
     openAt('/withdraw')
     await expectConfirmScreen()

@@ -43,7 +43,7 @@ test.describe('화면 폭 360px에서 가로 스크롤 없음', () => {
 
     // 탈퇴 요청은 보내지 않고 확인 화면만 연다
     await page.getByRole('link', { name: '탈퇴' }).click()
-    await expect(page.getByText('탈퇴하면 계정, 로그인 이메일, 표시 이름과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
+    await expect(page.getByText('탈퇴하면 계정, 로그인 이메일, 표시 이름, 알림 설정, 알림 발송 기록과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.')).toBeVisible()
     await expectNoHorizontalScroll(page)
   })
 })

@@ -14,7 +14,7 @@ import { App } from '../../src/App'
 import { type ApiCall, me, mockApi, noHousehold, type Reply, settle, unauthenticated, watchNavigation } from './api-mock'
 
 const WITHDRAW = '탈퇴'
-const WITHDRAW_NOTICE = '탈퇴하면 계정, 로그인 이메일, 표시 이름과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.'
+const WITHDRAW_NOTICE = '탈퇴하면 계정, 로그인 이메일, 표시 이름, 알림 설정, 알림 발송 기록과 모든 기기의 로그인 상태가 삭제되며 되돌릴 수 없습니다.'
 const REAUTH_NOTICE = '탈퇴하려면 구글 계정을 한 번 더 확인해야 합니다.'
 const REAUTH = '구글 계정 확인'
 const REAUTH_FAILED = '구글 계정 확인에 실패했습니다. 다시 시도해 주세요.'
