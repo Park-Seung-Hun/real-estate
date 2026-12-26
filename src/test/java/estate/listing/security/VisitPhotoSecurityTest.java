@@ -579,7 +579,7 @@ class VisitPhotoSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-024 008/US1-19: 표식이 다른 fingerprint면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일과 표식은 그대로이고 저장소에 삭제를 요청하지 않는다. 짝이 다르다는 WARN이 한 줄이고 두 fingerprint와 오브젝트 키가 로그에 없다")
+    @DisplayName("008/FR-024 008/US1-19: 표식이 다른 fingerprint면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일과 표식은 그대로이고 저장소에 삭제를 요청하지 않는다. 짝이 다르다는 WARN이 한 줄이고 파일 1개를 삭제하지 못했다는 경고가 있으며 두 fingerprint와 오브젝트 키가 로그에 없다")
     void mismatchedBucketKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
         store.putMarker(OTHER_FINGERPRINT);
@@ -590,6 +590,7 @@ class VisitPhotoSecurityTest {
         assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
         String logged = logSince(logStart, output);
         assertThat(logged.lines().filter(line -> line.contains(MISMATCH_WARNING))).hasSize(1).allMatch(line -> line.contains("WARN"));
+        assertThat(logged).as("파일을 남겼다는 경고").contains("사진 파일 1개를 삭제하지 못했습니다");
         assertThat(logged).doesNotContain(photos.fingerprint(), OTHER_FINGERPRINT, photo.key());
     }
 
