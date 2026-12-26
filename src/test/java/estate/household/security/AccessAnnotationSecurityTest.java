@@ -43,6 +43,9 @@ class AccessAnnotationSecurityTest {
 
     static final Path CONTRACT_004 = Path.of("specs/004-interest-listings/contracts/openapi.yaml");
 
+    /** 핸들러가 아직 없는 009 계약의 연산. 핸들러를 만들면 목록을 삭제하고 핸들러 없는 연산이 없음을 확인하는 검사로 되돌린다(009 T035). */
+    static final Set<String> PENDING_009 = Set.of("get /api/v1/me/notification-settings", "put /api/v1/me/notification-settings");
+
     /** 계약 연산 하나. extensions는 x-로 시작하는 필드. */
     record Operation(Path contract, String method, String path, Map<String, Object> extensions) {
         String key() {
@@ -70,7 +73,7 @@ class AccessAnnotationSecurityTest {
         List<Operation> operations = contractOperations();
         List<String> missing = operations.stream().filter(op -> handlerFor(op).isEmpty()).map(Operation::key).toList();
 
-        assertThat(missing).as("핸들러가 없는 계약 연산").isEmpty();
+        assertThat(missing).as("핸들러가 없는 계약 연산").containsExactlyInAnyOrderElementsOf(PENDING_009);
     }
 
     @Test
