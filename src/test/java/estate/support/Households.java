@@ -164,6 +164,11 @@ public final class Households {
                 .param("on", on).param("lead", leadHours).param("u", person.userId()).update());
     }
 
+    /** 이 사용자의 알림 설정 행을 SQL로 삭제한다. 삭제한 행이 하나가 아니면 예외. */
+    public void deleteAlertSetting(long userId) {
+        requireOne(jdbc.sql("delete from notification_setting where user_id = :u").param("u", userId).update());
+    }
+
     /** 이 사람이 가구에 들어온 시각을 SQL로 바꾼다. 바뀐 행이 하나가 아니면 예외. */
     public void joinedAt(Person person, Instant at) {
         requireOne(jdbc.sql("update household_member set joined_at = :at where user_id = :u")

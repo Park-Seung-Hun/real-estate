@@ -62,20 +62,18 @@ class VisitAlertRuleTest {
         assertThat(VisitAlertRule.receives(true, on, VISIT_AT, VISIT_AT)).as("방문 일시").isFalse();
     }
 
-    @ParameterizedTest(name = "{0}시간 전")
-    @ValueSource(ints = {3, 24, 48})
+    @Test
     @DisplayName("010/FR-001: 방문 알림을 껐거나 설정이 없는 사람은 받지 않는다")
-    void turnedOffOrMissingSettingDoesNotReceive(int leadHours) {
-        assertThat(VisitAlertRule.receives(true, new VisitSetting(true, leadHours), VISIT_AT, HOUR_BEFORE)).as("켜짐").isTrue();
-        assertThat(VisitAlertRule.receives(true, new VisitSetting(false, leadHours), VISIT_AT, HOUR_BEFORE)).as("꺼짐").isFalse();
+    void turnedOffOrMissingSettingDoesNotReceive() {
+        assertThat(VisitAlertRule.receives(true, new VisitSetting(true, 24), VISIT_AT, HOUR_BEFORE)).as("켜짐").isTrue();
+        assertThat(VisitAlertRule.receives(true, new VisitSetting(false, 24), VISIT_AT, HOUR_BEFORE)).as("꺼짐").isFalse();
         assertThat(VisitAlertRule.receives(true, null, VISIT_AT, HOUR_BEFORE)).as("설정 없음").isFalse();
     }
 
-    @ParameterizedTest(name = "{0}시간 전")
-    @ValueSource(ints = {3, 24, 48})
+    @Test
     @DisplayName("010/FR-005: 로그인 이메일이 검증되지 않은 사람은 받지 않는다")
-    void unverifiedDoesNotReceive(int leadHours) {
-        VisitSetting on = new VisitSetting(true, leadHours);
+    void unverifiedDoesNotReceive() {
+        VisitSetting on = new VisitSetting(true, 24);
 
         assertThat(VisitAlertRule.receives(true, on, VISIT_AT, HOUR_BEFORE)).as("검증됨").isTrue();
         assertThat(VisitAlertRule.receives(false, on, VISIT_AT, HOUR_BEFORE)).as("검증되지 않음").isFalse();

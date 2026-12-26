@@ -127,30 +127,18 @@ class MailChannelTest {
         assertThat(mail.headerNames()).isEqualTo(plain.headerNames());
     }
 
-    @Test
-    @DisplayName("010/FR-007: 방문 알림의 제목과 본문이 정한 문구와 글자까지 같고 링크는 그 매물의 매물 상세다")
-    void visitMail() {
-        Mail mail = sent(visitMessage(COMPLEX_NAME, "2026-12-26T05:30:00Z"));
+    @ParameterizedTest(name = "한국 시간 {1}")
+    @CsvSource({"2026-12-26T05:30:00Z, 2026-12-26 14:30", "2026-12-25T16:05:00Z, 2026-12-26 01:05"})
+    @DisplayName("010/FR-007: 방문 알림의 제목과 본문이 정한 문구와 글자까지 같고 링크는 그 매물의 매물 상세다. 방문 일시는 한국 시간이라 UTC로 전날인 시각은 다음 날로 적힌다")
+    void visitMail(String visitAt, String koreanTime) {
+        Mail mail = sent(visitMessage(COMPLEX_NAME, visitAt));
 
-        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을 1단지 2026-12-26 14:30");
+        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을 1단지 " + koreanTime);
         assertThat(mail.body()).isEqualTo("""
                 예시마을 1단지 방문 일정이 있습니다.
-                방문 일시: 2026-12-26 14:30
+                방문 일시: %s
                 매물 상세: https://example.com/complexes/11/listings/501
-                방문 알림은 서비스의 알림 설정에서 끌 수 있습니다.""");
-    }
-
-    @Test
-    @DisplayName("010/FR-007: 방문 일시는 한국 시간이라 UTC로 전날인 시각이 제목과 본문에 다음 날로 적힌다")
-    void visitTimeIsInKoreanTime() {
-        Mail mail = sent(visitMessage(COMPLEX_NAME, "2026-12-25T16:05:00Z"));
-
-        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을 1단지 2026-12-26 01:05");
-        assertThat(mail.body()).isEqualTo("""
-                예시마을 1단지 방문 일정이 있습니다.
-                방문 일시: 2026-12-26 01:05
-                매물 상세: https://example.com/complexes/11/listings/501
-                방문 알림은 서비스의 알림 설정에서 끌 수 있습니다.""");
+                방문 알림은 서비스의 알림 설정에서 끌 수 있습니다.""".formatted(koreanTime));
     }
 
     @Test

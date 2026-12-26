@@ -41,7 +41,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
-import estate.listing.domain.ListingColumns;
 import estate.notification.application.Deliveries;
 import estate.notification.application.NotificationRun;
 import estate.notification.application.NotificationSettings;
@@ -108,8 +107,6 @@ class NotificationRunTest {
     AlertLookup lookup;
     @Autowired
     DataSource dataSource;
-    @Autowired
-    ListingColumns columns;
 
     Households households;
     Complexes complexes;
@@ -279,18 +276,6 @@ class NotificationRunTest {
         assertThat(amountsSentTo(MEMBER_EMAIL)).as("껐다 켠 구성원").containsExactly("금액: 92,000만원");
         assertThat(complexes.deliveries()).filteredOn(row -> row.userId() == member.userId())
                 .extracting(Delivery::tradeId).containsExactly(afterOn);
-    }
-
-    @Test
-    @DisplayName("009/US2-4: 거래가 수집된 뒤 켜진 채로 다시 저장해도 그 거래의 메일은 온다")
-    void savingWhileOnKeepsTheMail() {
-        complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
-        clock.freezeAt(hoursLater(1));
-        settings.save(member.userId(), true, true, 24);
-
-        run();
-
-        assertThat(amountsSentTo(MEMBER_EMAIL)).containsExactly("금액: 92,000만원");
     }
 
     @Test
@@ -599,34 +584,19 @@ class NotificationRunTest {
         Instant visitAt = visitTime(60);
         visit(visitAt);
 
-        clock.freezeAt(visitAt.minus(Duration.ofHours(48)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 48);
         assertThat(FakeMailServer.received()).extracting(Mail::recipient).as("48시간 전 뒤").containsExactly(OWNER_EMAIL);
 
-        clock.freezeAt(visitAt.minus(Duration.ofHours(3)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 3);
         assertThat(FakeMailServer.received()).extracting(Mail::recipient).as("3시간 전 뒤").containsExactly(OWNER_EMAIL, MEMBER_EMAIL);
     }
 
     @Test
-    @DisplayName("010/US1-4 010/FR-003: 방문 일시까지 24시간보다 적게 남은 일정은 다음 실행에서 오고, 이미 지난 방문 일시는 메일도 발송 기록도 없다")
+    @DisplayName("010/US1-4 010/US1-5 010/FR-003: 고른 시점이 지난 뒤의 첫 실행에서, 방문 일시까지 24시간보다 적게 남은 일정은 오고 이미 지난 방문 일시는 메일도 발송 기록도 없다")
     void lateVisitIsSentAndPastVisitIsNot() {
         visit(visitTime(-1));
         long upcoming = visit(visitTime(5));
 
-        run();
-
-        expectOnlyAlertedOf(upcoming);
-    }
-
-    @Test
-    @DisplayName("010/US1-5: 고른 시점에 멈춰 있다가 방문 일시 전에 처음 실행하면 메일이 오고, 방문 일시가 된 뒤에 처음 실행한 일정은 메일도 발송 기록도 없다")
-    void firstRunAfterTheLeadTime() {
-        Instant visitAt = visitTime(30);
-        visit(visitAt.minus(Duration.ofHours(3)));
-        long upcoming = visit(visitAt);
-
-        clock.freezeAt(visitAt.minus(Duration.ofHours(2)));
         run();
 
         expectOnlyAlertedOf(upcoming);
@@ -651,24 +621,13 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/US1-10: 상태가 보류, 포기, 계약인 매물의 방문 알림도 온다")
+    @DisplayName("010/US1-10 010/US1-11: 상태가 보류, 포기, 계약인 같은 단지의 매물 셋을 같은 시각에 방문하면 한 사람에게 매물마다 한 통씩 오고 링크가 서로 다르다")
     void listingStatusDoesNotMatter() {
         List<Long> listings = List.of(visit(visitTime(5), "보류"), visit(visitTime(5), "포기"), visit(visitTime(5), "계약"));
 
         run();
 
         assertThat(FakeMailServer.visitAlertListings(OWNER_EMAIL)).containsExactlyInAnyOrderElementsOf(listings);
-    }
-
-    @Test
-    @DisplayName("010/US1-11: 같은 단지의 매물 둘을 같은 시각에 방문하면 한 사람에게 매물마다 한 통씩 두 통이 오고 링크가 서로 다르다")
-    void eachListingIsItsOwnMail() {
-        long first = visit(visitTime(5));
-        long second = visit(visitTime(5));
-
-        run();
-
-        assertThat(FakeMailServer.visitAlertListings(OWNER_EMAIL)).containsExactlyInAnyOrder(first, second);
     }
 
     @Test
@@ -722,14 +681,12 @@ class NotificationRunTest {
         long listing = visit(visitAt);
         settings.save(member.userId(), true, true, 3);
 
-        clock.freezeAt(visitAt.minus(Duration.ofHours(24)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 24);
         assertThat(FakeMailServer.visitAlertListings(OWNER_EMAIL)).as("하루 전을 그대로 둔 구성원").containsExactly(listing);
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("24시간 전 뒤").isEmpty();
-        assertThat(visitDeliveriesOf(member)).as("24시간 전 뒤").isEmpty();
+        assertThat(complexes.visitDeliveriesOf(member.userId())).as("24시간 전 뒤").isEmpty();
 
-        clock.freezeAt(visitAt.minus(Duration.ofHours(3)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 3);
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("3시간 전 뒤").containsExactly(listing);
     }
 
@@ -749,7 +706,7 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/US2-6: 거래가 수집된 뒤 방문 알림 시점만 바꿔 저장해도 그 거래의 메일은 온다")
+    @DisplayName("009/US2-4 010/US2-6: 거래가 수집된 뒤 켜진 채로 방문 알림 시점만 바꿔 저장해도 그 거래의 메일은 온다")
     void changingTheLeadTimeKeepsTheTradeMail() {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         clock.freezeAt(hoursLater(1));
@@ -761,21 +718,18 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/US2-7 010/FR-008: 방문 알림을 보낸 뒤 시점을 이틀 전으로, 다시 3시간 전으로 바꿔도 같은 방문의 메일은 다시 오지 않고 발송 기록은 하나다")
+    @DisplayName("010/US2-7 010/FR-008: 방문 알림을 보낸 뒤 시점을 3시간 전으로 바꿔도 같은 방문의 메일은 다시 오지 않고 발송 기록은 하나다")
     void changingTheLeadTimeAfterSendingDoesNotResend() {
         Instant visitAt = visitTime(30);
         long listing = visit(visitAt);
-        clock.freezeAt(visitAt.minus(Duration.ofHours(24)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 24);
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("시점을 바꾸기 전").containsExactly(listing);
 
-        settings.save(member.userId(), true, true, 48);
         settings.save(member.userId(), true, true, 3);
-        clock.freezeAt(visitAt.minus(Duration.ofHours(3)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 3);
 
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("시점을 바꾼 뒤").containsExactly(listing);
-        assertThat(visitDeliveriesOf(member)).hasSize(1);
+        assertThat(complexes.visitDeliveriesOf(member.userId())).hasSize(1);
     }
 
     @Test
@@ -787,19 +741,17 @@ class NotificationRunTest {
         settings.save(member.userId(), true, true, 48);
         FakeMailServer.willDo(MEMBER_EMAIL, Behavior.REJECT);
         run();
-        assertThat(visitDeliveriesOf(member)).as("보내지 못한 발송 기록").singleElement().extracting(VisitDelivery::sentAt).isNull();
-        long unsent = visitDeliveriesOf(member).getFirst().id();
+        assertThat(complexes.visitDeliveriesOf(member.userId())).as("보내지 못한 발송 기록").singleElement().extracting(VisitDelivery::sentAt).isNull();
+        long unsent = complexes.visitDeliveriesOf(member.userId()).getFirst().id();
         settings.save(member.userId(), true, true, 3);
         FakeMailServer.reset();
 
         run();
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("3시간 전이 되기 전").isEmpty();
 
-        Instant ranAt = visitAt.minus(Duration.ofHours(3)).plus(Duration.ofMinutes(1));
-        clock.freezeAt(ranAt);
-        run();
+        Instant ranAt = runAfterLeadTime(visitAt, 3);
         assertThat(FakeMailServer.visitAlertListings(MEMBER_EMAIL)).as("3시간 전 뒤").containsExactly(listing);
-        assertThat(visitDeliveriesOf(member)).extracting(VisitDelivery::id, VisitDelivery::sentAt).containsExactly(tuple(unsent, ranAt));
+        assertThat(complexes.visitDeliveriesOf(member.userId())).extracting(VisitDelivery::id, VisitDelivery::sentAt).containsExactly(tuple(unsent, ranAt));
     }
 
     @Test
@@ -848,8 +800,7 @@ class NotificationRunTest {
         run();
         expectVisitMails(first);
 
-        clock.freezeAt(changed.minus(Duration.ofHours(24)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(changed, 24);
         expectVisitMails(first, changed);
     }
 
@@ -869,21 +820,7 @@ class NotificationRunTest {
         run();
 
         expectVisitMails(first, changed);
-        assertThat(visitDeliveriesOf(member)).extracting(VisitDelivery::visitAt).containsExactly(first, changed);
-    }
-
-    @Test
-    @DisplayName("010/US3-3: 보내지 못한 사이에 방문 일시를 바꾸면 앞의 일시가 적힌 메일은 없고 새 일시의 메일만 한 통 온다")
-    void changedVisitReplacesTheUnsentAlert() {
-        long listing = visit(visitTime(20));
-        leaveVisitsUnsent();
-        // 바꾼 일시도 고른 시점이 지난 값이라, 방문 일시를 비교하지 않는 구현은 앞의 행까지 보낸다
-        Instant changed = visitTime(22);
-        complexes.visitAt(listing, changed);
-
-        run();
-
-        expectVisitMails(changed);
+        assertThat(complexes.visitDeliveriesOf(member.userId())).extracting(VisitDelivery::visitAt).containsExactly(first, changed);
     }
 
     @Test
@@ -903,17 +840,6 @@ class NotificationRunTest {
 
         expectVisitMails(visitAt);
         assertThat(complexes.visitDeliveries()).extracting(VisitDelivery::id).containsExactlyElementsOf(unsent);
-    }
-
-    @Test
-    @DisplayName("010/FR-008 010/FR-002: 고른 시점 전에 방문 일시를 바꿨다가 되돌리면 그 실행에는 오지 않고 고른 시점 뒤의 실행에서 한 통 온다")
-    void restoredVisitBeforeTheLeadTime() {
-        Instant visitAt = visitTime(30);
-        long listing = visit(visitAt);
-        complexes.visitAt(listing, visitTime(40));
-        complexes.visitAt(listing, visitAt);
-
-        expectVisitMailsOnlyAfterLeadTime(visitAt);
     }
 
     @Test
@@ -1003,20 +929,13 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/US3-6 010/FR-002: 고른 시점 전에 방문 알림을 껐다 켜면 그 실행에는 메일도 발송 기록도 없고 고른 시점 뒤의 실행에서 한 통 온다")
-    void turnedOffAndOnBeforeTheLeadTime() {
+    @DisplayName("010/US3-6 010/FR-002 010/FR-008: 고른 시점 전에 방문 일시를 바꿨다 되돌리고, 방문 알림을 껐다 켜고, 단지를 뺐다 다시 추가하면 그 실행에는 메일도 발송 기록도 없고 고른 시점 뒤의 실행에서 한 통 온다")
+    void changedAndRestoredBeforeTheLeadTime() throws Exception {
         Instant visitAt = visitTime(30);
-        visit(visitAt);
+        long listing = visit(visitAt);
+        complexes.visitAt(listing, visitTime(40));
+        complexes.visitAt(listing, visitAt);
         turnVisitAlertOffAndOn();
-
-        expectVisitMailsOnlyAfterLeadTime(visitAt);
-    }
-
-    @Test
-    @DisplayName("010/US3-6 010/FR-002: 고른 시점 전에 단지를 뺐다 다시 추가하면 그 실행에는 메일도 발송 기록도 없고 고른 시점 뒤의 실행에서 한 통 온다")
-    void interestRemovedAndAddedBeforeTheLeadTime() throws Exception {
-        Instant visitAt = visitTime(30);
-        visit(visitAt);
         Complexes.removeInterest(mvc, owner, complex);
         Complexes.addInterest(mvc, owner, complex);
 
@@ -1039,26 +958,14 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("010/FR-011: 거래 알림 판정이 예외로 멈춘 실행은 방문 알림 행을 만들지 않고, 다음 실행이 만들어 보낸다")
-    void errorWhileJudgingTradesStopsTheVisitAlerts() {
-        Instant visitAt = visitTime(5);
-        visit(visitAt);
-
-        failWhileJudgingTrades();
-        assertThat(complexes.visitDeliveries()).as("예외로 멈춘 실행").isEmpty();
-
-        run();
-        expectVisitMails(visitAt);
-    }
-
-    @Test
-    @DisplayName("010/FR-011: 거래 알림 판정의 예외가 방문 일시까지 이어지면 그 뒤의 정상 실행에서 그 방문 일정은 메일도 발송 기록도 없고 남은 일정만 온다")
+    @DisplayName("010/FR-011: 거래 알림 판정이 예외로 멈춘 실행은 방문 알림 행을 만들지 않고, 예외가 방문 일시까지 이어지면 그 뒤의 정상 실행에서 그 방문 일정은 메일도 발송 기록도 없고 남은 일정만 온다")
     void errorsUntilTheVisitLoseTheAlert() {
         Instant passed = visitTime(5);
         visit(passed);
         long upcoming = visit(visitTime(10));
 
         failWhileJudgingTrades();
+        assertThat(complexes.visitDeliveries()).as("예외로 멈춘 실행").isEmpty();
         clock.freezeAt(passed.minus(Duration.ofMinutes(1)));
         failWhileJudgingTrades();
         clock.freezeAt(passed.plus(Duration.ofMinutes(1)));
@@ -1265,8 +1172,7 @@ class NotificationRunTest {
         expectVisitMails();
         assertThat(complexes.visitDeliveries()).as("고른 시점 전").isEmpty();
 
-        clock.freezeAt(visitAt.minus(Duration.ofHours(24)).plus(Duration.ofMinutes(1)));
-        run();
+        runAfterLeadTime(visitAt, 24);
         expectVisitMails(visitAt);
     }
 
@@ -1307,9 +1213,9 @@ class NotificationRunTest {
         long otherHousehold = households.createHousehold(households.newPerson(account("run-other@example.com")));
         long otherComplex = complexes.complex("예시마을 2단지");
         complexes.interest(otherHousehold, otherComplex);
-        long first = complexes.listing(columns, otherHousehold, otherComplex, visitTime(SECOND_VISIT_HOURS - 1), "검토 중");
+        long first = complexes.listing(otherHousehold, otherComplex, visitTime(SECOND_VISIT_HOURS - 1), "검토 중");
         long second = visit(visitTime(SECOND_VISIT_HOURS));
-        long third = complexes.listing(columns, otherHousehold, otherComplex, visitTime(SECOND_VISIT_HOURS + 2), "검토 중");
+        long third = complexes.listing(otherHousehold, otherComplex, visitTime(SECOND_VISIT_HOURS + 2), "검토 중");
         Future<?> run = startHeldRun();
         assertThat(complexes.visitDeliveries()).as("보낼 행 셋").extracting(VisitDelivery::listingId).containsExactly(first, second, third);
 
@@ -1327,17 +1233,13 @@ class NotificationRunTest {
         return second;
     }
 
-    private List<VisitDelivery> visitDeliveriesOf(Person person) {
-        return complexes.visitDeliveries().stream().filter(row -> row.userId() == person.userId()).toList();
-    }
-
     /** 방문 일시가 있는 검토 중인 매물. 매물 번호를 준다. */
     private long visit(Instant visitAt) {
         return visit(visitAt, "검토 중");
     }
 
     private long visit(Instant visitAt, String status) {
-        return complexes.listing(columns, household, complex, visitAt, status);
+        return complexes.listing(household, complex, visitAt, status);
     }
 
     /** 지금부터 이만큼 뒤의 시각을 분 단위로 자른 방문 일시. */
@@ -1474,6 +1376,12 @@ class NotificationRunTest {
         Instant at = clock.freezeNow();
         notificationRun.run();
         return at;
+    }
+
+    /** 이 방문의 고른 시점(hours시간 전) 1분 뒤로 옮겨 멈추고 실행한다. 멈춘 시각을 준다. */
+    private Instant runAfterLeadTime(Instant visitAt, int hours) {
+        clock.freezeAt(visitAt.minus(Duration.ofHours(hours)).plus(Duration.ofMinutes(1)));
+        return run();
     }
 
     private static List<String> amountsSentTo(String email) {

@@ -110,30 +110,13 @@ class NotificationSettingSecurityTest {
     @Test
     @DisplayName("009/FR-019 009/US2-6: 틀린 본문의 저장은 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD, 400의 순서로 거절되고 설정이 그대로다")
     void saveIsRejectedInOrder() throws Exception {
-        String invalid = "{\"tradeAlertOn\": \"true\", " + VISIT_DEFAULTS + "}";
-
-        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
-        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid)).andReturn(), 401, UNAUTHENTICATED);
-        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid).cookie(world.loner().cookie())).andReturn(), 403, ORIGIN_REJECTED);
-        expectExactProblem(save(world.loner(), invalid), 403, NO_HOUSEHOLD);
-        expectExactProblem(save(world.memberA(), invalid), 400, INVALID_TRADE_ALERT_ON);
-
-        expectSetting(world.loner(), null);
-        expectSetting(world.memberA(), null);
+        expectRejectedInOrder("{\"tradeAlertOn\": \"true\", " + VISIT_DEFAULTS + "}", INVALID_TRADE_ALERT_ON);
     }
 
     @Test
     @DisplayName("010/FR-016 010/US2-10: 시점이 틀린 본문의 저장은 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD, 400의 순서로 거절되고 설정이 그대로다")
     void saveWithInvalidLeadHoursIsRejectedInOrder() throws Exception {
-        String invalid = "{\"tradeAlertOn\": true, \"visitAlertOn\": false, \"visitAlertLeadHours\": 12}";
-
-        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid)).andReturn(), 401, UNAUTHENTICATED);
-        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid).cookie(world.loner().cookie())).andReturn(), 403, ORIGIN_REJECTED);
-        expectExactProblem(save(world.loner(), invalid), 403, NO_HOUSEHOLD);
-        expectExactProblem(save(world.memberA(), invalid), 400, INVALID_LEAD_HOURS);
-
-        expectSetting(world.loner(), null);
-        expectSetting(world.memberA(), null);
+        expectRejectedInOrder("{\"tradeAlertOn\": true, \"visitAlertOn\": false, \"visitAlertLeadHours\": 12}", INVALID_LEAD_HOURS);
     }
 
     @Test
@@ -250,6 +233,18 @@ class NotificationSettingSecurityTest {
 
         expectSetting(world.ownerA(), ownerOnAt);
         expectSetting(world.ownerB(), otherOwnerOnAt);
+    }
+
+    /** 틀린 본문의 저장이 401, 다른 Origin 403, 가구 없음 403, 400의 순서로 거절되고 가구 없는 사람과 member의 설정이 그대로임을 확인한다. */
+    private void expectRejectedInOrder(String invalid, String expectedProblem) throws Exception {
+        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
+        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid)).andReturn(), 401, UNAUTHENTICATED);
+        expectExactProblem(mvc.perform(saveFromOtherOrigin(invalid).cookie(world.loner().cookie())).andReturn(), 403, ORIGIN_REJECTED);
+        expectExactProblem(save(world.loner(), invalid), 403, NO_HOUSEHOLD);
+        expectExactProblem(save(world.memberA(), invalid), 400, expectedProblem);
+
+        expectSetting(world.loner(), null);
+        expectSetting(world.memberA(), null);
     }
 
     /** 같은 본문을 켜진 owner와 꺼진 member가 보내 둘 다 이 400이고 설정이 그대로임을 확인한다. */

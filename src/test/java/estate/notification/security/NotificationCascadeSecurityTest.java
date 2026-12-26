@@ -36,7 +36,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-import estate.listing.domain.ListingColumns;
 import estate.notification.application.NotificationRun;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
@@ -86,8 +85,6 @@ class NotificationCascadeSecurityTest {
     DataSource dataSource;
     @Autowired
     NotificationRun notificationRun;
-    @Autowired
-    ListingColumns columns;
 
     Households households;
     Complexes complexes;
@@ -229,16 +226,8 @@ class NotificationCascadeSecurityTest {
         int logStart = output.getAll().length();
 
         try (HouseholdLock deletion = HouseholdLock.holdingUser(dataSource, deletedId)) {
-            deletion.execute("delete from household_member where user_id = " + deletedId);
-            deletion.execute("delete from notification_setting where user_id = " + deletedId);
-            deletion.execute("delete from \"user\" where id = " + deletedId);
-            Future<?> run = pool.submit(notificationRun::run);
-            deletion.awaitWaiting(1);
-            assertThat(run.isDone()).as("커밋 전에 끝난 실행").isFalse();
-
-            deletion.commit();
-
-            run.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            deleteUser(deletion, deletedId);
+            runUntilCommitted(deletion);
         }
 
         expectRunSummary(logSince(logStart, output), "알림 발송: 만듦 1, 보냄 1, 실패 0, 건너뜀 0");
@@ -384,9 +373,7 @@ class NotificationCascadeSecurityTest {
         long listing = visit(households.householdIdOf(other.person()), complex, 5);
 
         try (HouseholdLock deletion = HouseholdLock.holdingUser(dataSource, deletedId)) {
-            deletion.execute("delete from household_member where user_id = " + deletedId);
-            deletion.execute("delete from notification_setting where user_id = " + deletedId);
-            deletion.execute("delete from \"user\" where id = " + deletedId);
+            deleteUser(deletion, deletedId);
             runUntilCommitted(deletion);
         }
 
@@ -408,6 +395,13 @@ class NotificationCascadeSecurityTest {
         }
         assertThat(jdbc.sql("select count(*) from listing where id = :id").param("id", listing).query(Long.class).single()).as("매물").isZero();
         assertThat(complexes.visitDeliveries()).as("방문 알림 행").isEmpty();
+    }
+
+    /** 이 잠금의 트랜잭션에서 구성원 행, 알림 설정, 사용자 행을 삭제한다. 커밋하지 않는다. */
+    private static void deleteUser(HouseholdLock deletion, long userId) throws Exception {
+        deletion.execute("delete from household_member where user_id = " + userId);
+        deletion.execute("delete from notification_setting where user_id = " + userId);
+        deletion.execute("delete from \"user\" where id = " + userId);
     }
 
     /** 삭제한 채 커밋하지 않은 동안 실행을 시작해 기다리는 것을 확인하고, 커밋한 뒤 예외 없이 끝날 때까지 기다린다. */
@@ -433,7 +427,7 @@ class NotificationCascadeSecurityTest {
 
     /** 지금부터 이만큼 뒤에 방문하는 매물. 매물 번호를 준다. */
     private long visit(long householdId, long complexId, int hours) {
-        return complexes.listing(columns, householdId, complexId, visitTime(hours), "검토 중");
+        return complexes.listing(householdId, complexId, visitTime(hours), "검토 중");
     }
 
     private Instant visitTime(int hours) {
@@ -500,9 +494,9 @@ class NotificationCascadeSecurityTest {
             insertTradeDeliveries(person);
         }
 
-        long a1 = complexes.listing(columns, household, complex, VISIT_AT, "검토 중");
-        long a2 = complexes.listing(columns, household, complex, VISIT_AT, "검토 중");
-        long b1 = complexes.listing(columns, householdB, complex, VISIT_AT, "검토 중");
+        long a1 = complexes.listing(household, complex, VISIT_AT, "검토 중");
+        long a2 = complexes.listing(household, complex, VISIT_AT, "검토 중");
+        long b1 = complexes.listing(householdB, complex, VISIT_AT, "검토 중");
         for (Person person : List.of(owner, member, left)) {
             insertVisitDeliveries(person, a1);
             insertVisitDeliveries(person, a2);
@@ -600,8 +594,8 @@ class NotificationCascadeSecurityTest {
                 jdbc.sql("select row_to_json(u)::text from \"user\" u where id = :u").param("u", person.userId())
                         .query(String.class).optional(),
                 households.alertSetting(person.userId()),
-                complexes.deliveries().stream().filter(row -> row.userId() == person.userId()).toList(),
-                complexes.visitDeliveries().stream().filter(row -> row.userId() == person.userId()).toList());
+                complexes.deliveriesOf(person.userId()),
+                complexes.visitDeliveriesOf(person.userId()));
     }
 
     private ResultActions withdraw(Person person) throws Exception {

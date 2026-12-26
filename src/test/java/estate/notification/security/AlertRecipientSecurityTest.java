@@ -25,7 +25,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
-import estate.listing.domain.ListingColumns;
 import estate.notification.application.NotificationRun;
 import estate.notification.application.NotificationSettings;
 import estate.notification.port.AlertKind;
@@ -73,8 +72,6 @@ class AlertRecipientSecurityTest {
     NotificationSettings settings;
     @Autowired
     NotificationChannel channel;
-    @Autowired
-    ListingColumns columns;
 
     Households households;
     Complexes complexes;
@@ -140,8 +137,7 @@ class AlertRecipientSecurityTest {
     @DisplayName("009/FR-001 009/SC-004: 제거된 사람에게는 메일도 발송 기록도 없다")
     void removedPerson() throws Exception {
         Recipient member = joinEligible(login("removed", true));
-        mvc.perform(Households.write(delete("/api/v1/household/members/" + member.person().userId()), eligible.person()))
-                .andExpect(status().isNoContent());
+        removeByEligible(member);
 
         expectNothingFor(member);
     }
@@ -150,7 +146,7 @@ class AlertRecipientSecurityTest {
     @DisplayName("009/FR-001 009/SC-004: 삭제된 가구의 사람에게는 메일도 발송 기록도 없다")
     void personOfDeletedHousehold() throws Exception {
         Recipient other = ownerWatching(complex, dayBefore);
-        mvc.perform(Households.write(delete("/api/v1/household"), other.person())).andExpect(status().isNoContent());
+        deleteHousehold(other);
 
         expectNothingFor(other);
     }
@@ -251,8 +247,7 @@ class AlertRecipientSecurityTest {
     void removedBeforeSending() throws Exception {
         Recipient member = joinEligible(login("removed", true));
         leaveUnsent(member);
-        mvc.perform(Households.write(delete("/api/v1/household/members/" + member.person().userId()), eligible.person()))
-                .andExpect(status().isNoContent());
+        removeByEligible(member);
 
         expectHeldBack(member);
     }
@@ -262,7 +257,7 @@ class AlertRecipientSecurityTest {
     void householdDeletedBeforeSending() throws Exception {
         Recipient other = ownerWatching(complex, dayBefore);
         leaveUnsent(other);
-        mvc.perform(Households.write(delete("/api/v1/household"), other.person())).andExpect(status().isNoContent());
+        deleteHousehold(other);
 
         expectHeldBack(other);
     }
@@ -416,8 +411,7 @@ class AlertRecipientSecurityTest {
     void visitAlertWithoutSettingRow() throws Exception {
         visitOf(eligible, complex);
         Recipient member = joinEligible(login("no-setting", true));
-        assertThat(jdbc.sql("delete from notification_setting where user_id = :u").param("u", member.person().userId()).update())
-                .as("삭제한 설정 행").isEqualTo(1);
+        households.deleteAlertSetting(member.person().userId());
 
         expectNoVisitAlertFor(member);
     }
@@ -593,7 +587,7 @@ class AlertRecipientSecurityTest {
 
         assertThat(FakeMailServer.visitAlertListings(eligible.email())).as("조건을 만족하는 사람의 메일").hasSize(1);
         assertThat(FakeMailServer.visitAlertListings(excluded.email())).as("받으면 안 되는 사람의 메일").isEmpty();
-        assertThat(visitDeliveriesOf(excluded)).as("받으면 안 되는 사람의 발송 기록").isEmpty();
+        assertThat(complexes.visitDeliveriesOf(excluded.person().userId())).as("받으면 안 되는 사람의 발송 기록").isEmpty();
     }
 
     /** 실행하고, eligible이 이 매물의 방문 알림 한 통만 받았고 다른 매물의 발송 기록이 없음을 확인한다. */
@@ -608,7 +602,7 @@ class AlertRecipientSecurityTest {
     private VisitDelivery leaveVisitUnsent(Recipient changing, long listing) {
         List.of(eligible, changing).forEach(recipient -> FakeMailServer.willDo(recipient.email(), Behavior.REJECT));
         run();
-        List<VisitDelivery> rows = visitDeliveriesOf(changing).stream().filter(row -> row.listingId() == listing).toList();
+        List<VisitDelivery> rows = complexes.visitDeliveriesOf(changing.person().userId()).stream().filter(row -> row.listingId() == listing).toList();
         assertThat(rows).as("보내지 못한 발송 기록").singleElement().extracting(VisitDelivery::visitAt, VisitDelivery::sentAt)
                 .containsExactly(visitAt, null);
         FakeMailServer.reset();
@@ -627,13 +621,9 @@ class AlertRecipientSecurityTest {
         assertThat(complexes.visitDeliveries()).as("보낸 시각이 빈 채 남은 발송 기록").contains(unsent);
     }
 
-    private List<VisitDelivery> visitDeliveriesOf(Recipient recipient) {
-        return complexes.visitDeliveries().stream().filter(row -> row.userId() == recipient.person().userId()).toList();
-    }
-
     /** 이 사람의 가구가 이 단지에 둔, visitAt에 방문하는 매물. 매물 번호를 준다. */
     private long visitOf(Recipient recipient, long complexId) {
-        return complexes.listing(columns, households.householdIdOf(recipient.person()), complexId, visitAt, "검토 중");
+        return complexes.listing(households.householdIdOf(recipient.person()), complexId, visitAt, "검토 중");
     }
 
     /** eligible의 가구에 관심 단지 하나를 더한다. */
@@ -658,7 +648,7 @@ class AlertRecipientSecurityTest {
         both.forEach(recipient -> FakeMailServer.willDo(recipient.email(), Behavior.REJECT));
         run();
         for (Recipient recipient : both) {
-            assertThat(deliveriesOf(recipient)).as("보내지 못한 발송 기록").singleElement()
+            assertThat(complexes.deliveriesOf(recipient.person().userId())).as("보내지 못한 발송 기록").singleElement()
                     .extracting(Delivery::tradeId, Delivery::sentAt).containsExactly(trade, null);
         }
         FakeMailServer.reset();
@@ -672,12 +662,8 @@ class AlertRecipientSecurityTest {
 
         assertThat(FakeMailServer.receivedBy(eligible.email())).as("바뀌지 않은 사람의 메일").hasSize(1);
         assertThat(FakeMailServer.receivedBy(changed.email())).as("자격이 없어진 사람의 메일").isEmpty();
-        assertThat(deliveriesOf(changed)).as("자격이 없어진 사람의 발송 기록").singleElement()
+        assertThat(complexes.deliveriesOf(changed.person().userId())).as("자격이 없어진 사람의 발송 기록").singleElement()
                 .extracting(Delivery::sentAt).isNull();
-    }
-
-    private List<Delivery> deliveriesOf(Recipient recipient) {
-        return complexes.deliveries().stream().filter(row -> row.userId() == recipient.person().userId()).toList();
     }
 
     /** 실행하고, excluded에게는 메일도 발송 기록도 없고 같은 실행에서 eligible에게는 한 통이 갔음을 확인한다. */
@@ -686,7 +672,7 @@ class AlertRecipientSecurityTest {
 
         assertThat(FakeMailServer.receivedBy(eligible.email())).as("조건을 만족하는 사람의 메일").hasSize(1);
         assertThat(FakeMailServer.receivedBy(excluded.email())).as("받으면 안 되는 사람의 메일").isEmpty();
-        assertThat(deliveriesOf(excluded)).as("받으면 안 되는 사람의 발송 기록").isEmpty();
+        assertThat(complexes.deliveriesOf(excluded.person().userId())).as("받으면 안 되는 사람의 발송 기록").isEmpty();
     }
 
     private void run() {

@@ -17,7 +17,6 @@ import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
-import estate.listing.domain.ListingColumns;
 import estate.support.Households.Person;
 
 /**
@@ -179,6 +178,11 @@ public final class Complexes {
                 }).list();
     }
 
+    /** 이 사용자의 거래 알림 발송 기록(번호 순서). */
+    public List<Delivery> deliveriesOf(long userId) {
+        return deliveries().stream().filter(row -> row.userId() == userId).toList();
+    }
+
     /** 방문 알림 발송 기록 행. sentAt이 null이면 보내지 못한 것이다. */
     public record VisitDelivery(long id, long userId, long listingId, Instant visitAt, Instant createdAt, Instant sentAt) {
     }
@@ -203,6 +207,11 @@ public final class Complexes {
                             rs.getTimestamp("visit_at").toInstant(), rs.getTimestamp("created_at").toInstant(),
                             sentAt == null ? null : sentAt.toInstant());
                 }).list();
+    }
+
+    /** 이 사용자의 방문 알림 발송 기록(번호 순서). */
+    public List<VisitDelivery> visitDeliveriesOf(long userId) {
+        return visitDeliveries().stream().filter(row -> row.userId() == userId).toList();
     }
 
     /** 이 가구와 단지의 관심 단지 행의 added_at(없으면 빈 목록). */
@@ -233,14 +242,14 @@ public final class Complexes {
         }
     }
 
-    /** 매물 하나. visitAt이 null이면 방문 일시가 없다. 동, 호, 주소는 가짜 값의 암호문이다. 호가 행이 없어 매물 상세 조회는 404다. 매물 번호를 준다. */
-    public long listing(ListingColumns columns, long householdId, long complexId, Instant visitAt, String status) {
+    /** 매물 하나. visitAt이 null이면 방문 일시가 없다. 동, 호, 주소는 복호화하지 않는 경로용 가짜 바이트다. 호가 행이 없어 매물 상세 조회는 404다. 매물 번호를 준다. */
+    public long listing(long householdId, long complexId, Instant visitAt, String status) {
         long id = jdbc.sql("select nextval('listing_id_seq')").query(Long.class).single();
         jdbc.sql("""
                 insert into listing (id, household_id, complex_id, dong, ho, exclusive_area, address, visit_at, status)
                 values (:id, :h, :c, :dong, :ho, 84.97, :address, :visit, :status)""")
-                .param("id", id).param("h", householdId).param("c", complexId).param("dong", columns.encryptDong(id, "101동"))
-                .param("ho", columns.encryptHo(id, "1203호")).param("address", columns.encryptAddress(id, "예시동 123-4"))
+                .param("id", id).param("h", householdId).param("c", complexId).param("dong", new byte[] {1, 2, 3})
+                .param("ho", new byte[] {7, 8, 9}).param("address", new byte[] {4, 5, 6})
                 .param("visit", timestamp(visitAt)).param("status", status).update();
         return id;
     }
