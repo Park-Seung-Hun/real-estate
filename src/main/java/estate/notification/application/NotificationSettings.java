@@ -2,15 +2,17 @@ package estate.notification.application;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import estate.notification.domain.NotificationSetting;
 import estate.notification.domain.NotificationSettingRepository;
 
-/** 사용자의 알림 설정 행 만들기와 탈퇴 때의 삭제(research R8, R9). */
+/** 사용자의 알림 설정 행 만들기, 조회, 저장과 탈퇴 때의 삭제(research R8, R9). */
 @Service
 public class NotificationSettings {
 
@@ -34,6 +36,25 @@ public class NotificationSettings {
                 .param("userId", userId)
                 .param("onAt", Timestamp.from(clock.instant()))
                 .update();
+    }
+
+    /** 행이 없으면 만들지 않고 기본값(켜짐)이다. */
+    @Transactional(readOnly = true)
+    public boolean tradeAlertOn(long userId) {
+        return settings.findById(userId).map(NotificationSetting::isTradeAlertOn).orElse(true);
+    }
+
+    /** 지금은 잠그기 전에 읽는다. 겹친 켜기 둘 뒤에는 먼저 처리한 요청의 시각이 남는다(research R8). */
+    @Transactional
+    public void save(long userId, boolean tradeAlertOn) {
+        Instant now = clock.instant();
+        ensure(userId);
+        NotificationSetting setting = settings.findByIdForUpdate(userId).orElseThrow();
+        if (tradeAlertOn) {
+            setting.turnOn(now);
+        } else {
+            setting.turnOff();
+        }
     }
 
     /** 그 사용자의 발송 기록과 설정을 삭제한다. 사용자 행 삭제보다 먼저 부른다. */

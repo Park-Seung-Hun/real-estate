@@ -18,4 +18,19 @@ public class NotificationSetting {
 
     protected NotificationSetting() {
     }
+
+    public boolean isTradeAlertOn() {
+        return tradeAlertOnAt != null;
+    }
+
+    /** 이미 켜져 있으면 켠 시각을 바꾸지 않는다(FR-016). */
+    public void turnOn(Instant now) {
+        if (tradeAlertOnAt == null) {
+            tradeAlertOnAt = now;
+        }
+    }
+
+    public void turnOff() {
+        tradeAlertOnAt = null;
+    }
 }

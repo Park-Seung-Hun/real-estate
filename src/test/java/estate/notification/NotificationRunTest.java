@@ -23,6 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 import estate.notification.application.NotificationRun;
+import estate.notification.application.NotificationSettings;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.FakeMailServer;
@@ -36,7 +37,7 @@ import estate.support.MutableClock;
 import estate.support.SessionRows;
 
 /**
- * 알림 실행 한 번이 관심 단지의 새 거래와 해제를 구성원에게 보내는 시나리오(009 US1). 받으면 안 되는 사람은 AlertRecipientSecurityTest가 본다.
+ * 알림 실행 한 번이 관심 단지의 새 거래와 해제를 구성원에게 보내는 시나리오(009 US1)와 알림 설정을 저장한 뒤의 발송(US2). 받으면 안 되는 사람은 AlertRecipientSecurityTest가 본다.
  * 준비한 상태: 엿새 전부터 모든 조건을 만족하는 owner와 member가 있는 가구와 그 관심 단지 하나.
  */
 @LoginIntegrationTest
@@ -57,6 +58,8 @@ class NotificationRunTest {
     MutableClock clock;
     @Autowired
     NotificationRun notificationRun;
+    @Autowired
+    NotificationSettings settings;
 
     Households households;
     Complexes complexes;
@@ -180,6 +183,50 @@ class NotificationRunTest {
         expectMailsAndSent(1, true);
     }
 
+    @Test
+    @DisplayName("009/US2-2: 한 사람이 거래 알림을 끄면 그 뒤에 수집된 거래는 같은 가구의 다른 구성원에게만 온다")
+    void turnedOffMemberGetsNoMail() {
+        settings.save(member.userId(), false);
+        clock.freezeAt(hoursLater(1));
+        complexes.changedTrade(complex, "신규", 92000, hoursLater(1));
+
+        run();
+
+        assertThat(FakeMailServer.received()).extracting(Mail::recipient).containsExactly(OWNER_EMAIL);
+        assertThat(complexes.deliveries()).extracting(Delivery::userId).containsExactly(owner.userId());
+    }
+
+    @Test
+    @DisplayName("009/US2-3: 거래 알림을 끈 동안 수집된 거래는 다시 켠 뒤에도 오지 않고 켠 뒤에 수집된 거래는 온다")
+    void onlyTradesAfterTurningOnAgain() {
+        clock.freezeAt(hoursLater(1));
+        settings.save(member.userId(), false);
+        complexes.changedTrade(complex, "신규", 80000, hoursLater(2));
+        clock.freezeAt(hoursLater(3));
+        settings.save(member.userId(), true);
+        long afterOn = complexes.changedTrade(complex, "신규", 92000, hoursLater(4));
+        clock.freezeAt(hoursLater(5));
+
+        run();
+
+        assertThat(amountsSentTo(OWNER_EMAIL)).as("계속 켜 둔 구성원").containsExactlyInAnyOrder("금액: 80,000만원", "금액: 92,000만원");
+        assertThat(amountsSentTo(MEMBER_EMAIL)).as("껐다 켠 구성원").containsExactly("금액: 92,000만원");
+        assertThat(complexes.deliveries()).filteredOn(row -> row.userId() == member.userId())
+                .extracting(Delivery::tradeId).containsExactly(afterOn);
+    }
+
+    @Test
+    @DisplayName("009/US2-4: 거래가 수집된 뒤 켜진 채로 다시 저장해도 그 거래의 메일은 온다")
+    void savingWhileOnKeepsTheMail() {
+        complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+        clock.freezeAt(hoursLater(1));
+        settings.save(member.userId(), true);
+
+        run();
+
+        assertThat(amountsSentTo(MEMBER_EMAIL)).containsExactly("금액: 92,000만원");
+    }
+
     /** 실행하고 그 실행의 로그에서 끝에 남기는 줄만 준다. */
     private List<String> runSummaries(CapturedOutput output) {
         int logStart = output.getAll().length();
@@ -219,5 +266,9 @@ class NotificationRunTest {
 
     private Instant daysAgo(int days) {
         return now.minus(Duration.ofDays(days));
+    }
+
+    private Instant hoursLater(int hours) {
+        return now.plus(Duration.ofHours(hours));
     }
 }
