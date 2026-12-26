@@ -617,7 +617,7 @@ describe('실거래 추이(006/US3)', () => {
 })
 
 describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
-  it('US2-6, FR-008: 관심 단지가 아니면 추가 버튼이 보이고 매물 목록과 등록 버튼, 남은 매물 안내가 없다', async () => {
+  it('009/US4-3 009/FR-024 004/US2-6 004/FR-008: 관심 단지가 아니면 추가 버튼이 보이고 매물 목록과 등록 버튼, 남은 매물 안내가 없다', async () => {
     server()
     await openDetail()
     expectNotInterestView()
@@ -651,9 +651,10 @@ describe('관심 단지 여부, 추가, 빼기(US2-6, US2-7, US2-9)', () => {
     screen.getByText('등록한 매물 2건과 임장 기록 1개가 남아 있습니다. 임장 후보로 다시 추가하면 보입니다.')
   })
 
-  it('FR-009: 관심 단지이면 빼기, 등록한 매물 절, 매물 없음 문구, 매물 등록 버튼이 보인다', async () => {
+  it('009/US4-1 009/FR-024 004/FR-009: 관심 단지이면 단지 이름과 빼기, 등록한 매물 절, 매물 없음 문구, 매물 등록 버튼이 보인다', async () => {
     server({ interest: true })
     await openDetail()
+    screen.getByRole('heading', { name: NAME })
     expectInterestView()
   })
 
