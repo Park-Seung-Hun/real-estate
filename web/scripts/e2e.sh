@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Playwright e2e: 테스트 키 생성, postgres와 garage와 가짜 구글 서버 컨테이너, 가짜 지오코더, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
+# Playwright e2e: 테스트 키 생성, postgres와 garage와 가짜 구글 서버와 가짜 메일 서버(mailpit) 컨테이너, 가짜 지오코더, e2e 프로필 앱 jar를 띄우고 테스트 뒤 정리한다.
 # e2e용 사진 버킷(estate-photos-e2e)은 실행마다 비운다. 개발용 버킷은 건드리지 않는다.
 # 키(사진 버킷 키 포함)와 구글 값은 화면과 파일에 쓰지 않고 이 프로세스의 환경 변수로만 앱에 넘긴다.
 set -euo pipefail
@@ -9,6 +9,8 @@ WEB="$ROOT/web"
 PORT=8081
 MOCK_PORT=9090
 GEOCODER_PORT=9091
+SMTP_PORT=1025
+MAILPIT_PORT=8025
 LOG_DIR="$WEB/test-results"
 APP_LOG="$LOG_DIR/app.log"
 dc() { docker compose -f "$ROOT/compose.yaml" "$@"; }
@@ -31,7 +33,7 @@ cleanup() {
     kill "$GEOCODER_PID" 2>/dev/null || true
     wait "$GEOCODER_PID" 2>/dev/null || true
   fi
-  dc --profile e2e rm -sf mock-oauth2 >/dev/null || echo "mock-oauth2 정리 실패" >&2
+  dc --profile e2e rm -sf mock-oauth2 mailpit >/dev/null || echo "mock-oauth2, mailpit 정리 실패" >&2
   if [ "$POSTGRES_STARTED" = 1 ]; then dc stop postgres >/dev/null || echo "postgres 정리 실패" >&2; fi
   if [ "$GARAGE_STARTED" = 1 ]; then dc stop garage >/dev/null || echo "garage 정리 실패" >&2; fi
   exit "$code"
@@ -44,7 +46,7 @@ fail() { echo "e2e: $*" >&2; exit 1; }
 # 아무것도 띄우기 전에 준비물부터 확인한다
 JAR="$(ls "$ROOT"/build/libs/*.jar 2>/dev/null | grep -v -- '-plain\.jar$' | head -n 1 || true)"
 [ -n "$JAR" ] || fail "앱 jar가 없습니다. 저장소 루트에서 ./gradlew bootJar 를 먼저 실행하세요."
-for p in "$PORT" "$MOCK_PORT" "$GEOCODER_PORT"; do
+for p in "$PORT" "$MOCK_PORT" "$GEOCODER_PORT" "$SMTP_PORT" "$MAILPIT_PORT"; do
   if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then fail "포트 $p 를 이미 쓰고 있어 아무것도 띄우지 않았습니다."; fi
 done
 (cd "$WEB" && node -e "import('@playwright/test').then(m => process.exit(require('fs').existsSync(m.chromium.executablePath()) ? 0 : 1))") \
@@ -83,6 +85,13 @@ for _ in $(seq 60); do
 done
 curl -fs -o /dev/null "http://localhost:$MOCK_PORT/google/.well-known/openid-configuration" || fail "가짜 구글 서버가 60초 안에 뜨지 않았습니다."
 
+dc --profile e2e up -d mailpit
+for _ in $(seq 60); do
+  curl -fs -o /dev/null "http://localhost:$MAILPIT_PORT/readyz" && break
+  sleep 1
+done
+curl -fs -o /dev/null "http://localhost:$MAILPIT_PORT/readyz" || fail "가짜 메일 서버가 60초 안에 뜨지 않았습니다."
+
 node "$WEB/tests/e2e/fake-geocoder.mjs" &
 GEOCODER_PID=$!
 for _ in $(seq 60); do
@@ -92,6 +101,8 @@ for _ in $(seq 60); do
 done
 curl -fs -o /dev/null "http://localhost:$GEOCODER_PORT/req/address" || fail "가짜 지오코더가 60초 안에 뜨지 않았습니다."
 
+# 환경 변수는 프로필 yml보다 우선한다. 셸에 ESTATE_MAIL_HOST가 있어도 메일이 밖으로 나가지 않게 덮는다
+ESTATE_MAIL_HOST=localhost \
 ESTATE_COLUMN_KEYS="1:$(openssl rand -base64 32)" \
 ESTATE_COLUMN_KEY_ACTIVE=1 \
 ESTATE_LOGIN_COOKIE_KEY="$(openssl rand -base64 32)" \
