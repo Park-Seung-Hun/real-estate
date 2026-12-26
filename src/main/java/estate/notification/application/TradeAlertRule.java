@@ -10,6 +10,9 @@ public final class TradeAlertRule {
 
     private static final Duration DEADLINE = Duration.ofDays(3);
 
+    private TradeAlertRule() {
+    }
+
     public static Instant oldest(Instant now) {
         return now.minus(DEADLINE);
     }
