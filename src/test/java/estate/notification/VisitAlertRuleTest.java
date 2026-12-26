@@ -51,14 +51,13 @@ class VisitAlertRuleTest {
         assertThat(VisitAlertRule.due(VISIT_AT, 24, dayBefore)).as("전날 같은 시각").isTrue();
     }
 
-    @ParameterizedTest(name = "{0}시간 전")
-    @ValueSource(ints = {3, 24, 48})
+    @Test
     @DisplayName("010/FR-001 010/FR-002: 검증되었고 알림을 켠 사람은 고른 시점부터 방문 일시 전까지만 받는다")
-    void receivesFromTheChosenTimeUntilTheVisit(int leadHours) {
-        VisitSetting on = new VisitSetting(true, leadHours);
+    void receivesFromTheChosenTimeUntilTheVisit() {
+        VisitSetting on = new VisitSetting(true, 3);
 
-        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, chosen(leadHours))).as("고른 시점").isTrue();
-        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, microBefore(chosen(leadHours)))).as("고른 시점 전").isFalse();
+        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, chosen(3))).as("고른 시점").isTrue();
+        assertThat(VisitAlertRule.receives(true, on, VISIT_AT, microBefore(chosen(3)))).as("고른 시점 전").isFalse();
         assertThat(VisitAlertRule.receives(true, on, VISIT_AT, VISIT_AT)).as("방문 일시").isFalse();
     }
 

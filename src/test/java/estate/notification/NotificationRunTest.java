@@ -208,8 +208,7 @@ class NotificationRunTest {
         run();
 
         assertThat(amountsSentTo(MEMBER_EMAIL)).containsExactly("금액: 92,000만원");
-        assertThat(complexes.deliveries()).filteredOn(row -> row.userId() == member.userId())
-                .extracting(Delivery::tradeId).containsExactly(recent);
+        assertThat(complexes.deliveriesOf(member.userId())).extracting(Delivery::tradeId).containsExactly(recent);
     }
 
     @Test
@@ -274,8 +273,7 @@ class NotificationRunTest {
 
         assertThat(amountsSentTo(OWNER_EMAIL)).as("계속 켜 둔 구성원").containsExactlyInAnyOrder("금액: 80,000만원", "금액: 92,000만원");
         assertThat(amountsSentTo(MEMBER_EMAIL)).as("껐다 켠 구성원").containsExactly("금액: 92,000만원");
-        assertThat(complexes.deliveries()).filteredOn(row -> row.userId() == member.userId())
-                .extracting(Delivery::tradeId).containsExactly(afterOn);
+        assertThat(complexes.deliveriesOf(member.userId())).extracting(Delivery::tradeId).containsExactly(afterOn);
     }
 
     @Test
@@ -931,6 +929,7 @@ class NotificationRunTest {
     @Test
     @DisplayName("010/US3-6 010/FR-002 010/FR-008: 고른 시점 전에 방문 일시를 바꿨다 되돌리고, 방문 알림을 껐다 켜고, 단지를 뺐다 다시 추가하면 그 실행에는 메일도 발송 기록도 없고 고른 시점 뒤의 실행에서 한 통 온다")
     void changedAndRestoredBeforeTheLeadTime() throws Exception {
+        // 세 동작을 모두 되돌린 상태는 기본 사례와 같으므로, 실패하면 동작을 하나씩 빼며 원인을 찾는다
         Instant visitAt = visitTime(30);
         long listing = visit(visitAt);
         complexes.visitAt(listing, visitTime(40));
