@@ -1,6 +1,10 @@
 spring:
   application:
     name: estate
+  servlet:
+    multipart:
+      # multipart를 받는 경로가 없다. 켜 두면 multipart로 표시한 업로드의 본문을 접근 확인 전에 해석해 임시 파일에 쓴다
+      enabled: false
   jpa:
     open-in-view: false
     hibernate:

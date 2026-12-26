@@ -95,6 +95,10 @@ class VisitPhotoSecurityTest {
     private static final byte[] NOT_A_PHOTO = (Jpegs.MARKER + " 사진이 아닌 본문").getBytes(StandardCharsets.UTF_8);
     /** 아무 데도 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값. */
     private static final List<String> MISSING = List.of(String.valueOf(Long.MAX_VALUE), "0", "abc", "9223372036854775808");
+    private static final String BOUNDARY = "photo-boundary";
+    private static final String MULTIPART = MediaType.MULTIPART_FORM_DATA_VALUE + "; boundary=" + BOUNDARY;
+    /** boundary가 없는 것과 있는 것. */
+    private static final List<String> MULTIPART_TYPES = List.of(MediaType.MULTIPART_FORM_DATA_VALUE, MULTIPART);
 
     @LocalServerPort
     int port;
@@ -181,6 +185,52 @@ class VisitPhotoSecurityTest {
 
         assertThat(bodies.get(1)).isEqualTo(bodies.get(0));
         photos.expectExactly(List.of());
+    }
+
+    @Test
+    @DisplayName("008/FR-010 008/FR-011 008/FR-012 실서버: Content-Type을 multipart/form-data로 표시한 업로드도 본문보다 접근을 먼저 확인한다. 다른 가구의 기록과 없는 기록이면 1MB를 넘는 본문이어도 image/jpeg로 보낸 것과 글자까지 같은 404, 같은 가구의 남의 기록이면 403 PERMISSION_DENIED이고 사진 행과 파일이 없다")
+    void multipartUploadIsRejectedLikeAnyOther() throws Exception {
+        String log = String.valueOf(VisitLogs.create(mvc, owner.cookie(), listing, today));
+        // multipart 해석의 기본 파일 상한(1MB)을 넘고 업로드 상한 안이다
+        List<byte[]> bodies = List.of(PHOTO, multipart(PHOTO), multipart(new byte[2 * 1024 * 1024]));
+
+        for (byte[] body : bodies) {
+            for (String id : List.of(log, MISSING.getFirst())) {
+                HttpResponse<String> asJpeg = uploadToServer(world.ownerB(), id, body);
+                expectExactProblem(asJpeg, 404, ResponseOrderSecurityTest.NOT_FOUND);
+                for (String type : MULTIPART_TYPES) {
+                    HttpResponse<String> response = uploadToServer(world.ownerB(), id, type, body);
+                    expectExactProblem(response, 404, ResponseOrderSecurityTest.NOT_FOUND);
+                    assertThat(response.body()).isEqualTo(asJpeg.body());
+                }
+            }
+            for (String type : MULTIPART_TYPES) {
+                expectExactProblem(uploadToServer(member, log, type, body), 403, VisitLogSecurityTest.PERMISSION_DENIED);
+            }
+        }
+        photos.expectExactly(List.of());
+    }
+
+    @Test
+    @DisplayName("008/FR-006 008/FR-011 실서버: 내 기록의 업로드는 Content-Type이 아니라 내용으로 판단한다. multipart/form-data로 표시해도 본문이 올바른 JPEG면 201이고 그 사진이 보이며, JPEG를 파트에 담은 multipart 본문은 pointer #의 400이고 사진 행과 파일이 그대로다")
+    void multipartUploadIsJudgedByContent() throws Exception {
+        long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
+        String logId = String.valueOf(log);
+
+        for (String type : MULTIPART_TYPES) {
+            assertThat(uploadToServer(owner, logId, type, PHOTO).statusCode()).as(type).isEqualTo(201);
+        }
+        List<Photo> kept = photos.rows(log);
+        assertThat(kept).hasSize(2);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+        for (Photo photo : kept) {
+            expectViewed(owner, photo.id(), PHOTO);
+        }
+
+        for (String type : MULTIPART_TYPES) {
+            expectExactProblem(uploadToServer(owner, logId, type, multipart(PHOTO)), 400, INVALID_PHOTO);
+        }
+        photos.expectOnly(before, kept);
     }
 
     @Test
@@ -549,10 +599,21 @@ class VisitPhotoSecurityTest {
     }
 
     private HttpResponse<String> uploadToServer(Person person, String visitLogId, byte[] body) throws Exception {
+        return uploadToServer(person, visitLogId, MediaType.IMAGE_JPEG_VALUE, body);
+    }
+
+    private HttpResponse<String> uploadToServer(Person person, String visitLogId, String contentType, byte[] body) throws Exception {
         return server.send(HttpRequest.newBuilder(server.url(VisitPhotos.uploadPath(visitLogId)))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-                .header(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG_VALUE).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
+                .header(HttpHeaders.CONTENT_TYPE, contentType).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
                 .header(HttpHeaders.COOKIE, sessionCookie(person)));
+    }
+
+    /** 파일 파트 하나에 이 내용을 담은 올바른 multipart 본문. */
+    private static byte[] multipart(byte[] file) {
+        String head = "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n"
+                + "Content-Type: image/jpeg\r\n\r\n";
+        return (head + text(file) + "\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.ISO_8859_1);
     }
 
     private HttpResponse<String> viewOnServer(Person person, long photoId) throws Exception {
