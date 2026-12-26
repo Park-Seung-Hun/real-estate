@@ -55,14 +55,18 @@ public class NotificationRun {
             if (!tryLock(statement)) {
                 return;
             }
-            try {
+            // 해제를 자원으로 둔다. finally에서 풀면 해제 실패가 원래 오류를 덮고, 자원이면 suppressed로 붙는다
+            try (Unlock _ = () -> statement.execute("select pg_advisory_unlock(" + LOCK_KEY + ")")) {
                 judgeAndSend();
-            } finally {
-                statement.execute("select pg_advisory_unlock(" + LOCK_KEY + ")");
             }
         } catch (SQLException e) {
             throw new IllegalStateException("알림 실행의 잠금 실패", e);
         }
+    }
+
+    private interface Unlock extends AutoCloseable {
+        @Override
+        void close() throws SQLException;
     }
 
     private static boolean tryLock(Statement statement) throws SQLException {

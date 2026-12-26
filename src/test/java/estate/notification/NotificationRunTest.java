@@ -72,6 +72,9 @@ class NotificationRunTest {
     static final String OWNER_EMAIL = "run-owner@example.com";
     static final String MEMBER_EMAIL = "run-member@example.com";
     static final long TIMEOUT_SECONDS = 30;
+    /** 이 데이터베이스의 권고 잠금. */
+    static final String FROM_ADVISORY_LOCKS = " from pg_locks l join pg_database d on d.oid = l.database"
+            + " where l.locktype = 'advisory' and d.datname = current_database()";
 
     @Autowired
     MockMvc mvc;
@@ -462,13 +465,14 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("009/FR-010: 메일을 보내는 동안 그 수신자의 가구 나가기는 기다리지 않고 끝난다")
-    void leavingDoesNotWaitForSending() throws Exception {
+    @DisplayName("009/FR-010 009/FR-021: 메일을 보내는 동안 그 수신자의 가구 나가기와 탈퇴는 기다리지 않고 끝난다")
+    void leavingAndWithdrawingDoNotWaitForSending() throws Exception {
         complexes.delivery(member.userId(), complexes.changedTrade(complex, "신규", 92000, daysAgo(4)), "거래 신규", now, null);
         Future<?> run = startHeldRun();
         assertThat(channel.sent()).extracting(NotificationMessage::userId).containsExactly(member.userId());
 
         assertThat(pool.submit(this::leaveMember).get(5, TimeUnit.SECONDS)).isEqualTo(204);
+        assertThat(pool.submit(this::withdrawMember).get(5, TimeUnit.SECONDS)).isEqualTo(204);
 
         assertThat(run.isDone()).as("아직 보내는 중").isFalse();
         finish(run);
@@ -511,6 +515,24 @@ class NotificationRunTest {
         refuseDeliveriesOf(member);
         assertThatThrownBy(this::run).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(advisoryLocks()).as("예외로 멈춘 뒤").isZero();
+    }
+
+    @Test
+    @DisplayName("009/FR-011 009/FR-012: 판정하다 오류가 나면서 잠금의 연결까지 끊겨도 원래 오류가 드러나고, 다음 실행은 다시 잠금을 얻어 보낸다")
+    void lostLockConnectionKeepsTheOriginalError() {
+        complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
+        IllegalStateException original = new IllegalStateException("거래 변경을 읽지 못함");
+        TradeChangeSource disconnecting = at -> {
+            // 연결이 끝날 때까지 5초까지 기다리고, 끝났으면 참이다
+            assertThat(jdbc.sql("select pg_terminate_backend(l.pid, 5000)" + FROM_ADVISORY_LOCKS).query(Boolean.class).list())
+                    .as("끊은 잠금의 연결").containsExactly(true);
+            throw original;
+        };
+
+        assertThatThrownBy(newRun(disconnecting, mailChannel, lookup)::run).isSameAs(original);
+
+        run();
+        expectMailsAndSent(1, true);
     }
 
     @Test
@@ -580,6 +602,10 @@ class NotificationRunTest {
     }
 
     private NotificationRun newRun(NotificationChannel channel, AlertLookup lookup) {
+        return newRun(source, channel, lookup);
+    }
+
+    private NotificationRun newRun(TradeChangeSource source, NotificationChannel channel, AlertLookup lookup) {
         Deliveries deliveries = new Deliveries(jdbc, clock, channel, lookup);
         return new NotificationRun(channel, source, new TradeAlertJudge(lookup, deliveries), deliveries, clock, dataSource);
     }
@@ -605,6 +631,10 @@ class NotificationRunTest {
 
     private int leaveMember() throws Exception {
         return mvc.perform(Households.write(delete("/api/v1/household/membership"), member)).andReturn().getResponse().getStatus();
+    }
+
+    private int withdrawMember() throws Exception {
+        return mvc.perform(Households.write(delete("/api/v1/me"), member)).andReturn().getResponse().getStatus();
     }
 
     /** 이 거래를 처음 읽을 때 한 번만 실패하고 나머지는 주입받은 조회에 맡긴다. */
@@ -669,8 +699,7 @@ class NotificationRunTest {
     }
 
     private long advisoryLocks() {
-        return jdbc.sql("select count(*) from pg_locks l join pg_database d on d.oid = l.database"
-                + " where l.locktype = 'advisory' and d.datname = current_database()").query(Long.class).single();
+        return jdbc.sql("select count(*)" + FROM_ADVISORY_LOCKS).query(Long.class).single();
     }
 
     /** 실행하고 그 실행의 로그만 준다. */
