@@ -216,6 +216,18 @@ const inputsDisabled = () =>
     .map((control) => control.disabled)
 const all = (disabled: boolean) => Array<boolean>(7).fill(disabled)
 
+/** 다음에 읽는 파일 하나를 돌려준 함수를 부를 때까지 늦춘다. */
+function holdPhoto() {
+  let finish = () => {}
+  vi.mocked(toPhoto).mockImplementationOnce(async (file) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    return fakeToPhoto(file)
+  })
+  return () => finish()
+}
+
 /** 새 기록에 사진 1번부터 count번까지 골라 저장하고, 업로드가 멈춘 안내가 보일 때까지 기다린다. */
 async function saveUntilFailed(count: number, replies: Outcome[], left: number) {
   server({ uploads: replies })
@@ -504,10 +516,10 @@ describe('업로드 실패와 이어 하기(008/US1-9, 008/US1-19, 008/FR-003, 0
   })
 })
 
-describe('기다리는 동안의 버튼(008/FR-021)', () => {
+describe('기다리는 동안의 버튼과 입력란(008/FR-021, 008/FR-003, 008 research R9)', () => {
   /**
    * 사진 두 장을 고르고 저장하면서, 두 번째 사진을 줄이는 동안과 저장(method path)과 첫 업로드의 응답 전에 names와 모든 "빼기"가 비활성이고
-   * 다시 눌러도 요청이 늘지 않는지 본다.
+   * 다시 눌러도 요청이 늘지 않는지 본다. 입력란은 사진을 줄이는 동안 활성이고 저장과 첫 업로드의 응답 전에 비활성이다.
    */
   async function expectDisabledWhileWaiting(names: string[], method: string, path: string, saved: number[]) {
     const disabled = () => [...names, ...removeNames().map(String)].map((name) => button(name).disabled)
@@ -516,13 +528,7 @@ describe('기다리는 동안의 버튼(008/FR-021)', () => {
     await pickPhotos(1)
     expect(disabled()).toEqual(none)
 
-    let finish = () => {}
-    vi.mocked(toPhoto).mockImplementationOnce(async (file) => {
-      await new Promise<void>((resolve) => {
-        finish = resolve
-      })
-      return fakeToPhoto(file)
-    })
+    const finish = holdPhoto()
     pick(2)
     await waitFor(() => expect(disabled()).toEqual(every))
     press(SAVE_LOG)
@@ -540,6 +546,7 @@ describe('기다리는 동안의 버튼(008/FR-021)', () => {
     expect(disabled()).toEqual([...every, true])
     expect(changes()).toEqual([`${method} ${path}`])
 
+    expect(inputsDisabled()).toEqual(all(false))
     const upload = holdNext('POST', PHOTOS_PATH)
     act(() => saving.release())
     await waitFor(() => expect(upload.held).toBe(true))
@@ -553,14 +560,16 @@ describe('기다리는 동안의 버튼(008/FR-021)', () => {
     await savedToDetail()
     expect(changes()).toEqual([`${method} ${path}`, UPLOAD, UPLOAD])
   }
+    expect(inputsDisabled()).toEqual(all(true))
 
-  it('008/FR-021: 새 기록에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "항목 편집"이 비활성이고 다시 눌러도 요청이 하나다', async () => {
+  it('008/FR-021 008/FR-003 008 research R9: 새 기록에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "항목 편집"이 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
     server()
     await openForm()
     await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, EDIT_ITEMS], 'POST', LOGS_PATH, [])
   })
 
-  it('008/FR-021: 수정 화면에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "기록 삭제"가 비활성이고 다시 눌러도 요청이 하나다', async () => {
+    expect(inputsDisabled()).toEqual(all(true))
+  it('008/FR-021 008/FR-003 008 research R9: 수정 화면에서 사진을 줄이는 동안과 저장과 업로드의 응답 전에 "기록 저장", "사진 추가", "빼기", "기록 삭제"가 비활성이고 다시 눌러도 요청이 하나이며, 입력란은 사진을 줄이는 동안 활성이고 저장과 업로드의 응답 전에 비활성이다', async () => {
     await openEditWith([11])
     await expectDisabledWhileWaiting([SAVE_LOG, ADD_PHOTO, DELETE_LOG], 'PUT', LOG_PATH, [11])
   })

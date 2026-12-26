@@ -70,8 +70,10 @@ export function VisitLogFormPage({
   const [score, setScore] = useState('')
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [failure, setFailure] = useState<string | null>(null)
-  // 저장, 삭제, 업로드의 응답 전이거나 고른 사진을 줄이는 동안
+  // 저장, 삭제, 업로드의 응답 전. 버튼과 입력란이 비활성이다
   const [saving, setSaving] = useState(false)
+  // 고른 사진을 줄이는 동안. 버튼만 비활성이다
+  const [reading, setReading] = useState(false)
   // 이 화면에서 저장한 기록의 번호. 있으면 다시 눌러도 기록을 보내지 않고 남은 사진만 업로드한다(research R9)
   const [savedId, setSavedId] = useState<number | null>(null)
   const [photoIds, setPhotoIds] = useState<number[]>([])
@@ -209,7 +211,7 @@ export function VisitLogFormPage({
   const pick = async (files: File[]) => {
     if (sending.current) return
     sending.current = true
-    setSaving(true)
+    setReading(true)
     setPhotoNotice(null)
     let room = MAX_PHOTOS - photoIds.length - picked.length
     let notice: string | null = null
@@ -228,7 +230,7 @@ export function VisitLogFormPage({
       setPicked((previous) => [...previous, photo])
     }
     sending.current = false
-    setSaving(false)
+    setReading(false)
     setPhotoNotice(notice)
   }
 
@@ -303,7 +305,7 @@ export function VisitLogFormPage({
 
   const control = (field: Field) => ({
     id: field,
-    disabled: savedId !== null,
+    disabled: saving || savedId !== null,
     'aria-invalid': errors[field] ? true : undefined,
     'aria-describedby': errors[field] ? `${field}-error` : undefined,
   })
@@ -354,7 +356,7 @@ export function VisitLogFormPage({
                   <button
                     className="button"
                     type="button"
-                    disabled={saving || savedId !== null}
+                    disabled={saving || reading || savedId !== null}
                     onClick={() => navigate(pathname, { state: { ...state, checklist: true } })}
                   >
                     항목 편집
@@ -363,14 +365,14 @@ export function VisitLogFormPage({
                 {!editing && boxes.length === 0 && <p>체크할 항목이 없습니다. 항목 편집에서 추가하세요.</p>}
                 {boxes.map((box) => (
                   <label key={box.key} className="check">
-                    <input type="checkbox" checked={box.checked} disabled={savedId !== null} onChange={box.toggle} />
+                    <input type="checkbox" checked={box.checked} disabled={saving || savedId !== null} onChange={box.toggle} />
                     {box.label}
                   </label>
                 ))}
                 <VisitPhotoFields
                   saved={photoIds}
                   picked={picked}
-                  disabled={saving}
+                  disabled={saving || reading}
                   notice={photoNotice}
                   onPick={pick}
                   onRemove={unpick}
@@ -391,12 +393,12 @@ export function VisitLogFormPage({
                 {uploadFailed && (
                   <p>{`기록은 저장했습니다. 사진 ${picked.length}장을 업로드하지 못했습니다. 다시 시도하세요.`}</p>
                 )}
-                <button className="button" type="submit" disabled={saving}>
+                <button className="button" type="submit" disabled={saving || reading}>
                   기록 저장
                 </button>
               </form>
               {editing && (
-                <button className="button" type="button" disabled={saving} onClick={() => setConfirming(true)}>
+                <button className="button" type="button" disabled={saving || reading} onClick={() => setConfirming(true)}>
                   기록 삭제
                 </button>
               )}
@@ -404,11 +406,11 @@ export function VisitLogFormPage({
                 <div className="sheet-backdrop">
                   <div className="sheet" role="dialog" aria-modal="true" aria-label="기록 삭제">
                     <p>임장 기록이 삭제되고 되돌릴 수 없습니다.</p>
-                    <button className="button" type="button" disabled={saving} onClick={() => remove(visitLogId)}>
+                    <button className="button" type="button" disabled={saving || reading} onClick={() => remove(visitLogId)}>
                       삭제
                     </button>
                     {/* 보낸 삭제는 되돌릴 수 없어 응답 전에는 취소도 막는다 */}
-                    <button className="button" type="button" disabled={saving} onClick={() => setConfirming(false)}>
+                    <button className="button" type="button" disabled={saving || reading} onClick={() => setConfirming(false)}>
                       취소
                     </button>
                   </div>
