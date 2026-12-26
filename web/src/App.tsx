@@ -22,6 +22,7 @@ import { InterestListPage } from './pages/InterestListPage'
 import { InvitePage } from './pages/InvitePage'
 import { LoginPage } from './pages/LoginPage'
 import { NoHouseholdPage } from './pages/NoHouseholdPage'
+import { NotificationSettingsPage } from './pages/NotificationSettingsPage'
 import { ReauthFailedPage } from './pages/ReauthFailedPage'
 import { RetryPage } from './pages/RetryPage'
 import { VisitLogFormPage } from './pages/VisitLogFormPage'
@@ -322,6 +323,16 @@ function Shell() {
                 onDeleted={goHome}
                 onUnauthenticated={onUnauthenticated}
               />
+            ) : (
+              home
+            )
+          }
+        />
+        <Route
+          path="/notification-settings"
+          element={
+            session === 'household' ? (
+              <NotificationSettingsPage snapshot={snapshot} onNoHousehold={goHome} onUnauthenticated={onUnauthenticated} />
             ) : (
               home
             )

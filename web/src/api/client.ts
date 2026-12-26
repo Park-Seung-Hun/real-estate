@@ -312,3 +312,13 @@ export const deleteVisitPhoto = async (visitPhotoId: number): Promise<void> => {
 }
 
 export const visitPhotoUrl = (visitPhotoId: number) => `/api/v1/household/visit-photos/${visitPhotoId}`
+
+// 009의 형식(specs/009-trade-alerts/contracts/openapi.yaml)
+export type NotificationSettings = { tradeAlertOn: boolean; emailVerified: boolean }
+
+export const getNotificationSettings = async (): Promise<NotificationSettings> =>
+  (await request('GET', '/api/v1/me/notification-settings')).json()
+
+export const updateNotificationSettings = async (tradeAlertOn: boolean): Promise<void> => {
+  await request('PUT', '/api/v1/me/notification-settings', { tradeAlertOn })
+}

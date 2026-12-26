@@ -1,6 +1,6 @@
 /**
  * T024 US1 화면 시나리오(spec US1-1~US1-12, SC-001, FR-001~FR-004, FR-027, research R11).
- * 공개 표면: 가구 있음의 `/`는 제목(heading) "관심 단지", 버튼 "단지 추가", "가족 초대", "로그아웃"이고 마운트하면
+ * 공개 표면: 가구 있음의 `/`는 제목(heading) "관심 단지", 버튼 "단지 추가", "알림 설정", "가족 초대", "로그아웃"이고 마운트하면
  * `GET /api/v1/household/interest-complexes`를 보낸다. 목록 항목 하나는 `<button>` 하나이고 누르면 `/complexes/{complexId}`다.
  * "단지 추가"는 접근성 이름이 "단지 추가"인 dialog를 열고 `GET /api/v1/complexes`를 보낸다. 시트는 제목(heading) "단지 추가",
  * 자리표시 "단지 이름" 입력란, 버튼 "닫기"이고 항목은 `<button>`이다. R11 문구는 각각 한 요소의 글자 전체다.
@@ -10,7 +10,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bodyText,
+  button,
   callsOf,
+  expectInOrder,
   holdNext,
   is,
   me,
@@ -23,12 +25,15 @@ import {
   press,
   type Reply,
   serverError,
+  SETTINGS_PATH,
+  settingsReply,
   settle,
   watchNavigation,
 } from './api-mock'
 
 const HOME = '관심 단지'
 const ADD = '단지 추가'
+const SETTINGS = '알림 설정'
 const FAMILY = '가족 초대'
 const LOGOUT = '로그아웃'
 const CLOSE = '닫기'
@@ -113,6 +118,7 @@ function server(initial: Partial<State> = {}) {
     if (is(call, 'GET', HOUSEHOLD_PATH)) return state.household
     if (is(call, 'GET', '/api/v1/household/invitations')) return { status: 200, body: { invitations: state.invitations } }
     if (is(call, 'GET', LIST_PATH)) return state.household === noHousehold ? noHousehold : state.list
+    if (is(call, 'GET', SETTINGS_PATH)) return settingsReply()
     if (is(call, 'GET', SHEET_PATH)) return state.household === noHousehold ? noHousehold : state.sheet
     if (is(call, 'POST', HOUSEHOLD_PATH)) {
       state.household = members
@@ -153,13 +159,13 @@ function namesIn(sheet: ReturnType<typeof within>) {
 }
 
 describe('첫 화면(US1-1)', () => {
-  it('US1-1, FR-002, 004/SC-001: 가구 있음이면 다른 입력 없이 /가 관심 단지 목록이고 목록을 한 번 요청하며 버튼 셋이 있다', async () => {
+  it('009/US2-1 004/US1-1 004/FR-002 004/SC-001: 가구 있음이면 다른 입력 없이 /가 관심 단지 목록이고 목록을 한 번 요청하며 버튼 넷이 있다', async () => {
     server()
     openPage('/')
     await screen.findByText('예시마을 가단지')
     await settle()
     screen.getByRole('heading', { name: HOME })
-    for (const name of [ADD, FAMILY, LOGOUT]) screen.getByRole('button', { name })
+    for (const name of [ADD, SETTINGS, FAMILY, LOGOUT]) screen.getByRole('button', { name })
     expect(window.location.pathname).toBe('/')
     expect(callsOf(api, 'GET', LIST_PATH)).toHaveLength(1)
     expect(screen.queryByText(TITLE)).toBeNull()
@@ -247,6 +253,27 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
     await screen.findByText(RETRY)
     screen.getByRole('heading', { name: HOME })
     expect(screen.queryByText(EMPTY_LIST)).toBeNull()
+  })
+})
+
+describe('알림 설정 버튼(009/US2-1)', () => {
+  it('009/US2-1 009/FR-017: 단지 추가와 가족 초대 사이의 알림 설정을 누르면 알림 설정 화면이다', async () => {
+    server()
+    openPage('/')
+    await screen.findByText('예시마을 가단지')
+    expectInOrder(button(ADD), button(SETTINGS), button(FAMILY))
+    press(SETTINGS)
+    await screen.findByRole('heading', { name: SETTINGS })
+    await settle()
+    expect(window.location.pathname).toBe('/notification-settings')
+    expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
+  })
+
+  it('009/US2-1 009/FR-017: 관심 단지가 없어도 알림 설정 버튼이 있다', async () => {
+    server({ list: interestList([]) })
+    openPage('/')
+    await screen.findByText(EMPTY_LIST)
+    button(SETTINGS)
   })
 })
 

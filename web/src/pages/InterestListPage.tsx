@@ -45,6 +45,9 @@ export function InterestListPage({ onLogout, ...handlers }: { onLogout: () => vo
       <button className="button" type="button" onClick={() => setAdding(true)}>
         단지 추가
       </button>
+      <button className="button" type="button" onClick={() => navigate('/notification-settings')}>
+        알림 설정
+      </button>
       <button className="button" type="button" onClick={() => navigate('/household')}>
         가족 초대
       </button>
