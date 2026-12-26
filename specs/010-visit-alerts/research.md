@@ -192,16 +192,16 @@ flowchart TD
 
   | 바뀌는 것 | 수정할 009 테스트 |
   |---|---|
-  | `NotificationMessage`가 두 종류로 나뉨 | `MailChannelTest`, `NotificationLeakSecurityTest`(인증 실패를 만드는 호출), `NotificationRunTest`(테스트가 만든 채널) |
-  | `AlertLookup`에 메서드 둘 추가 | `NotificationRunTest`(테스트가 만든 조회) |
+  | `NotificationMessage`가 두 종류로 나뉨 | `MailChannelTest`, `NotificationLeakSecurityTest`(인증 실패를 만드는 호출), `AlertRecipientSecurityTest`(채널에 바로 넘기는 메시지) |
+  | `AlertLookup`에 메서드 둘 추가 | `NotificationRunTest`, `MailChannelTest`(테스트가 만든 조회) |
   | `NotificationRun`이 방문 알림 판정을 받음 | `NotificationRunTest`(직접 만든 실행) |
   | `trade_id`의 NOT NULL이 없어지고 종류가 셋이 됨 | `NotificationSchemaTest`(비울 수 없는 열의 기대값, 종류의 허용 값 밖을 거절하는 사례가 `방문`을 거절 대상으로 사용한 경우) |
   | 저장 메서드의 인자가 늘어남 | `NotificationSettingsTest`, `NotificationRunTest`, `AlertRecipientSecurityTest`(설정을 저장 메서드로 바꾼 경우) |
   | 응답과 본문의 필드가 늘어남 | `NotificationSettingSecurityTest`, `NotificationSettingsApiTest`, `AlertRecipientSecurityTest`(설정을 PUT으로 바꾼 경우), `web/tests/unit/api-mock.ts`, `notification-settings.test.tsx`, `notification-settings-security.test.tsx` |
-  | 알림 설정 화면의 체크박스가 둘이 됨 | `web/tests/e2e/trade-alerts.spec.ts`, `notification-settings.test.tsx`, `notification-settings-security.test.tsx`. 009의 테스트가 체크박스를 이름("거래 알림")으로 찾는지 확인하고 아니면 수정 |
-  | 빼기 알림 문구 | `complex-detail.test.tsx`, `web/tests/e2e/interest-listings.spec.ts` |
+  | 알림 설정 화면의 체크박스가 둘이 됨 | `web/tests/e2e/trade-alerts.spec.ts`, `notification-settings.test.tsx`, `notification-settings-security.test.tsx`. 009의 테스트가 체크박스를 이름("거래 알림")으로 찾으므로 이 때문에 수정할 것은 없음 |
+  | 빼기 알림 문구 | `complex-detail.test.tsx`, `web/tests/e2e/interest-listings.spec.ts`, `web/tests/e2e/visit-log.spec.ts` |
 
-  `AlertRecipientSecurityTest`, `NotificationLeakSecurityTest`, `NotificationSettingSecurityTest`, `notification-settings-security.test.tsx`는 보안 경계 파일이라 구현과 다른 쪽이 수정합니다. 009는 아직 구현 전이라 이 표가 빠뜨린 것이 있을 수 있으므로, 구현할 때 저장 메서드와 `PUT /api/v1/me/notification-settings`를 호출하는 009 테스트를 검색해 함께 맞춥니다(T020, T023).
+  `AlertRecipientSecurityTest`, `NotificationLeakSecurityTest`, `NotificationSettingSecurityTest`, `notification-settings-security.test.tsx`는 보안 경계 파일이라 구현과 다른 쪽이 수정합니다. 표는 구현된 009의 코드와 대조했습니다. 구현할 때 저장 메서드와 `PUT /api/v1/me/notification-settings`를 호출하는 009 테스트를 검색해 함께 맞춥니다(T020, T023).
 - 테스트 이름의 ID: 이 기능이 기대값을 바꿔 009 명세의 문장과 달라진 테스트는 이름의 009 ID를 그 기대값을 정한 010의 ID로 바꿉니다(빼기 알림 문구는 `009/US2-9 009/FR-020`에서 `010/US2-14 010/FR-017`). 인자나 본문에 새 필드만 추가하고 확인하는 동작이 그대로면 이름을 바꾸지 않습니다.
 
 - 계약 대조 테스트(`AccessAnnotationSecurityTest`)는 수정하지 않습니다. 이 기능의 계약에는 009가 이미 만든 연산 둘만 있고 권한 표기도 같습니다.

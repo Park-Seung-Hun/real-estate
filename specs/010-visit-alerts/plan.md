@@ -113,7 +113,7 @@ web/
     ├── unit/                                  # 알림 설정 화면, 메일 링크, 빼기 문구
     └── e2e/
         ├── interest-listings.spec.ts          # 빼기 알림 문구
-        ├── trade-alerts.spec.ts               # 체크박스를 이름으로 찾기(필요할 때만)
+        ├── visit-log.spec.ts                  # 빼기 알림 문구
         ├── support.ts                         # 몇 시간 뒤의 방문 일시로 매물 등록
         └── visit-alerts.spec.ts               # 새 파일. 대표 흐름과 360px
 ```
