@@ -32,7 +32,7 @@ public class WithdrawService {
         this.notificationSettings = notificationSettings;
     }
 
-    /** 재인증을 확인하고, 사용자 행과 그 사용자의 알림 기록, 알림 설정, 모든 세션 행을 삭제한다. 다른 기기가 먼저 탈퇴해 사용자 행이 없으면 401, 가구 구성원이면 409 HAS_HOUSEHOLD. */
+    /** 재인증을 확인하고, 사용자 행과 그 사용자의 발송 기록, 알림 설정, 모든 세션 행을 삭제한다. 다른 기기가 먼저 탈퇴해 사용자 행이 없으면 401, 가구 구성원이면 409 HAS_HOUSEHOLD. */
     @Transactional
     public void withdraw(long userId, Instant lastGoogleAuthAt) {
         reauthJudge.require(lastGoogleAuthAt);
