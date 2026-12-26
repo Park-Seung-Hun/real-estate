@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,11 +29,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.ObjectMapper;
 
 import estate.common.crypto.ColumnCipher;
 import estate.listing.application.VisitPhotoFiles;
 import estate.listing.photo.PhotoBucketPair;
+import estate.listing.photo.PhotoProperties;
 import estate.listing.photo.PhotoStore;
 
 /**
@@ -202,7 +206,9 @@ public class VisitPhotos {
 
     /** {@link #pairWithoutDatabase}를 넣어 직접 만든 VisitPhotoFiles. 행 삭제에는 실제 jdbc를 쓴다. {@code @Transactional}이 걸리지 않으므로 부르는 쪽이 트랜잭션을 연다. */
     public VisitPhotoFiles filesWithoutFingerprint() {
-        return new VisitPhotoFiles(jdbc, store, pairWithoutDatabase(store));
+        PhotoProperties properties = new PhotoProperties("http://127.0.0.1:1", "garage", "photos-test", "test-photo-access-key",
+                "test-photo-secret-key", Duration.ofSeconds(1), DataSize.ofMegabytes(5), 100);
+        return new VisitPhotoFiles(jdbc, store, pairWithoutDatabase(store), properties, Clock.systemUTC());
     }
 
     /** 사진 업로드의 경로. visitLogId는 번호가 아닌 값일 수 있다. */
