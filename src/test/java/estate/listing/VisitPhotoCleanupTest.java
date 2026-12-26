@@ -163,8 +163,10 @@ class VisitPhotoCleanupTest {
     @Test
     @DisplayName("008/FR-018 008/FR-019 008/US4-2: 1,000개와 1개의 두 묶음 가운데 첫 묶음의 삭제가 실패하면 그 묶음의 파일만 남고 다음 묶음은 삭제되며, 로그에 두 수가 있고 다음 실행이 남은 것을 삭제한다")
     void failedBatchDoesNotStopTheNext(CapturedOutput output) {
-        orphans(1001);
-        store.failNextDeleteWith(new StoreException("사진 파일 삭제에 실패했습니다: 가짜 저장소의 실패"));
+        String first = orphan();
+        orphans(1000);
+        // StoreException이 아니고 메시지에 키가 든 실패여도 다음 묶음을 잇고 로그에 키를 적지 않는다
+        store.failNextDeleteWith(new IllegalStateException("삭제 실패: " + first));
 
         List<String> logged = cleanUp(output);
 
