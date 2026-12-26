@@ -1,7 +1,7 @@
 package estate.notification.port;
 
 public enum AlertKind {
-    TRADE_NEW("거래 신규"), TRADE_CANCELED("거래 해제");
+    TRADE_NEW("거래 신규"), TRADE_CANCELED("거래 해제"), VISIT("방문");
 
     private final String dbValue;
 

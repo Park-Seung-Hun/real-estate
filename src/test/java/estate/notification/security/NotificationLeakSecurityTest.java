@@ -38,7 +38,7 @@ import estate.channel.mail.MailChannelProperties;
 import estate.notification.application.NotificationRun;
 import estate.notification.application.RecipientAddresses;
 import estate.notification.port.AlertKind;
-import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeAlertMessage;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.FakeMailServer;
@@ -194,7 +194,7 @@ class NotificationLeakSecurityTest {
     }
 
     private boolean send(JavaMailSenderImpl sender, long deliveryId) {
-        return new MailChannel(sender, addresses, properties).send(new NotificationMessage(deliveryId, person.userId(),
+        return new MailChannel(sender, addresses, properties).send(new TradeAlertMessage(deliveryId, person.userId(),
                 AlertKind.TRADE_NEW, complex, "예시마을 1단지", LocalDate.of(2026, 12, 10), new BigDecimal("84.97"), 7, 90000));
     }
 

@@ -3,9 +3,11 @@ package estate.channel.mail;
 import static estate.support.LogCapture.DELIVERY_FAILED;
 import static estate.support.LogCapture.expectDeliveryFailure;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.List;
@@ -34,11 +36,13 @@ import estate.notification.port.AlertKind;
 import estate.notification.port.AlertLookup;
 import estate.notification.port.NotificationMessage;
 import estate.notification.port.Recipient;
+import estate.notification.port.TradeAlertMessage;
 import estate.notification.port.TradeDetail;
+import estate.notification.port.VisitAlertMessage;
 import estate.support.FakeMailServer;
 import estate.support.FakeMailServer.Mail;
 
-/** 메일 어댑터가 가짜 메일 서버로 보낸 메일의 수신자, 제목, 본문과 준비 여부(009 research R7). 값은 모두 가짜다. */
+/** 메일 어댑터가 가짜 메일 서버로 보낸 메일의 수신자, 제목, 본문과 준비 여부(009 research R7, 010 research R7). 값은 모두 가짜다. */
 @ExtendWith(OutputCaptureExtension.class)
 class MailChannelTest {
 
@@ -121,6 +125,56 @@ class MailChannelTest {
     }
 
     @Test
+    @DisplayName("010/FR-007: 방문 알림의 제목과 본문이 정한 문구와 글자까지 같고 링크는 그 매물의 매물 상세다")
+    void visitMail() {
+        Mail mail = sent(visitMessage(COMPLEX_NAME, "2026-12-26T05:30:00Z"));
+
+        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을 1단지 2026-12-26 14:30");
+        assertThat(mail.body()).isEqualTo("""
+                예시마을 1단지 방문 일정이 있습니다.
+                방문 일시: 2026-12-26 14:30
+                매물 상세: https://example.com/complexes/11/listings/501
+                방문 알림은 서비스의 알림 설정에서 끌 수 있습니다.""");
+    }
+
+    @Test
+    @DisplayName("010/FR-007: 방문 일시는 한국 시간이라 UTC로 전날인 시각이 제목과 본문에 다음 날로 적힌다")
+    void visitTimeIsInKoreanTime() {
+        Mail mail = sent(visitMessage(COMPLEX_NAME, "2026-12-25T16:05:00Z"));
+
+        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을 1단지 2026-12-26 01:05");
+        assertThat(mail.body()).isEqualTo("""
+                예시마을 1단지 방문 일정이 있습니다.
+                방문 일시: 2026-12-26 01:05
+                매물 상세: https://example.com/complexes/11/listings/501
+                방문 알림은 서비스의 알림 설정에서 끌 수 있습니다.""");
+    }
+
+    @Test
+    @DisplayName("010/FR-007: 방문 알림에서도 단지 이름의 줄바꿈은 하나하나 공백이 되어 메일 머리글과 수신자를 늘리지 않는다")
+    void lineBreakInComplexNameAddsNoHeaderToVisitMail() {
+        Mail plain = sent(visitMessage(COMPLEX_NAME, "2026-12-26T05:30:00Z"));
+        FakeMailServer.reset();
+
+        // sent가 받은 메일이 수신자 한 명의 한 통뿐임을 확인한다
+        Mail mail = sent(visitMessage("예시마을\r\nBcc: other@example.com", "2026-12-26T05:30:00Z"));
+
+        assertThat(mail.subject()).isEqualTo("[방문 알림] 예시마을  Bcc: other@example.com 2026-12-26 14:30");
+        assertThat(mail.body().lines()).hasSize(4).startsWith("예시마을  Bcc: other@example.com 방문 일정이 있습니다.");
+        assertThat(mail.headerNames()).isEqualTo(plain.headerNames());
+    }
+
+    @Test
+    @DisplayName("010/FR-007: 거래 알림 메시지는 거래의 두 종류로만 만들어지고 방문 종류는 거절한다")
+    void tradeMessageRejectsVisitKind() {
+        assertThat(message(AlertKind.TRADE_NEW, COMPLEX_NAME, AREA, 7, 92000)).as("거래 신규").isNotNull();
+        assertThat(message(AlertKind.TRADE_CANCELED, COMPLEX_NAME, AREA, 7, 92000)).as("거래 해제").isNotNull();
+
+        assertThatIllegalArgumentException().as("방문")
+                .isThrownBy(() -> message(AlertKind.VISIT, COMPLEX_NAME, AREA, 7, 92000));
+    }
+
+    @Test
     @DisplayName("009/FR-013: 메일 서버 호스트가 비면 준비되지 않은 상태이고 만들 때만 WARN 한 줄을 남긴다")
     void withoutHostWarnsOnce(CapturedOutput output) {
         MailChannel channel = channel(new MailChannelProperties("", "", ""));
@@ -187,7 +241,11 @@ class MailChannelTest {
     }
 
     private static NotificationMessage message(AlertKind kind, String complexName, BigDecimal area, int floor, long amount) {
-        return new NotificationMessage(DELIVERY_ID, USER_ID, kind, 11, complexName, LocalDate.of(2026, 12, 10), area, floor, amount);
+        return new TradeAlertMessage(DELIVERY_ID, USER_ID, kind, 11, complexName, LocalDate.of(2026, 12, 10), area, floor, amount);
+    }
+
+    private static NotificationMessage visitMessage(String complexName, String visitAt) {
+        return new VisitAlertMessage(DELIVERY_ID, USER_ID, 11, complexName, 501, Instant.parse(visitAt));
     }
 
     /** 보내기가 참이고 받은 메일이 수신자의 한 통뿐임을 확인한 뒤 그 메일을 준다. */

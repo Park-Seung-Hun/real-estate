@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 import estate.notification.port.AlertKind;
 import estate.notification.port.AlertLookup;
 import estate.notification.port.NotificationChannel;
-import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeAlertMessage;
 import estate.notification.port.TradeDetail;
 
 /** 발송 기록. 트랜잭션을 열지 않아 행마다 커밋된다(research R6). */
@@ -59,7 +59,7 @@ public class Deliveries {
                 TradeDetail trade = lookup.trade(row.tradeId());
                 if (!stillReceives(row.userId(), trade)) {
                     skipped++;
-                } else if (channel.send(new NotificationMessage(row.id(), row.userId(), row.kind(), trade.complexId(),
+                } else if (channel.send(new TradeAlertMessage(row.id(), row.userId(), row.kind(), trade.complexId(),
                         trade.complexName(), trade.dealDate(), trade.exclusiveArea(), trade.floor(), trade.amount()))) {
                     jdbc.sql("update notification_delivery set sent_at = :sentAt where id = :id and sent_at is null")
                             .param("sentAt", Timestamp.from(clock.instant()))

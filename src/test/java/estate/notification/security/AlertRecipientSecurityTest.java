@@ -30,6 +30,7 @@ import estate.notification.application.NotificationSettings;
 import estate.notification.port.AlertKind;
 import estate.notification.port.NotificationChannel;
 import estate.notification.port.NotificationMessage;
+import estate.notification.port.TradeAlertMessage;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.FakeMailServer;
@@ -293,7 +294,7 @@ class AlertRecipientSecurityTest {
     void changedToUnverifiedEmailAfterTheCheck() throws Exception {
         Recipient member = login("changed", true);
         // 보내기 전의 확인이 끝난 상태를 만들려고 채널을 바로 부른다
-        NotificationMessage checked = new NotificationMessage(4201, member.person().userId(), AlertKind.TRADE_NEW, complex,
+        NotificationMessage checked = new TradeAlertMessage(4201, member.person().userId(), AlertKind.TRADE_NEW, complex,
                 "예시마을 1단지", LocalDate.of(2026, 12, 10), new BigDecimal("84.97"), 7, 90000);
         assertThat(channel.send(checked)).as("검증된 상태의 발송").isTrue();
         assertThat(FakeMailServer.received()).as("검증된 상태의 메일").singleElement()
