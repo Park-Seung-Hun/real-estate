@@ -20,16 +20,14 @@ RAW_BUCKET="${ESTATE_RAW_S3_BUCKET:-estate-raw}"
 PHOTO_BUCKET="${ESTATE_PHOTO_S3_BUCKET:-estate-photos}"
 # 비우는 버킷이라 환경 변수로 바꿀 수 없다
 E2E_PHOTO_BUCKET="estate-photos-e2e"
+# 세 버킷(원본 응답, 개발용 사진, e2e용 사진)의 이름은 어느 옵션에서나 서로 달라야 한다.
+# 겹치면 한 키가 다른 용도의 버킷에 권한을 얻고, 그 버킷의 파일이 사진 정리나 e2e 비우기의 대상이 된다
+[ "$RAW_BUCKET" != "$PHOTO_BUCKET" ] || fail "원본 응답 버킷과 개발용 사진 버킷의 이름이 같습니다. 서로 다른 이름을 주세요."
+[ "$RAW_BUCKET" != "$E2E_PHOTO_BUCKET" ] || fail "원본 응답 버킷에 e2e용 사진 버킷의 이름을 줄 수 없습니다. e2e 준비가 그 버킷을 비웁니다."
+[ "$PHOTO_BUCKET" != "$E2E_PHOTO_BUCKET" ] || fail "개발용 사진 버킷에 e2e용 사진 버킷의 이름을 줄 수 없습니다. e2e 준비가 그 버킷을 비웁니다."
 if [ "$MODE" = --e2e ]; then PHOTO_BUCKET="$E2E_PHOTO_BUCKET"; fi
 KEY_NAME="collector"
 PHOTO_KEY_NAME="api-$PHOTO_BUCKET"
-
-# 버킷 이름이 겹치면 한 키가 다른 용도의 버킷에 권한을 얻고, 그 버킷의 파일이 사진 정리나 e2e 비우기의 대상이 된다
-[ "$RAW_BUCKET" != "$PHOTO_BUCKET" ] || fail "원본 응답 버킷과 사진 버킷의 이름이 같습니다. 서로 다른 이름을 주세요."
-[ "$RAW_BUCKET" != "$E2E_PHOTO_BUCKET" ] || fail "원본 응답 버킷에 e2e용 사진 버킷의 이름을 줄 수 없습니다. e2e 준비가 그 버킷을 비웁니다."
-if [ "$MODE" != --e2e ] && [ "$PHOTO_BUCKET" = "$E2E_PHOTO_BUCKET" ]; then
-    fail "개발용 사진 버킷에 e2e용 사진 버킷의 이름을 줄 수 없습니다. e2e 준비가 그 버킷을 비웁니다."
-fi
 
 g() { docker compose exec -T garage /garage "$@" 2>/dev/null; }
 
