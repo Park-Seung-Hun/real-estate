@@ -313,12 +313,18 @@ export const deleteVisitPhoto = async (visitPhotoId: number): Promise<void> => {
 
 export const visitPhotoUrl = (visitPhotoId: number) => `/api/v1/household/visit-photos/${visitPhotoId}`
 
-// 009의 형식(specs/009-trade-alerts/contracts/openapi.yaml)
-export type NotificationSettings = { tradeAlertOn: boolean; emailVerified: boolean }
+// 009의 형식에 010이 방문 알림의 두 필드를 더한다(specs/010-visit-alerts/contracts/openapi.yaml)
+export type VisitAlertLeadHours = 3 | 24 | 48
+export type NotificationSettings = {
+  tradeAlertOn: boolean
+  visitAlertOn: boolean
+  visitAlertLeadHours: VisitAlertLeadHours
+  emailVerified: boolean
+}
 
 export const getNotificationSettings = async (): Promise<NotificationSettings> =>
   (await request('GET', '/api/v1/me/notification-settings')).json()
 
-export const updateNotificationSettings = async (tradeAlertOn: boolean): Promise<void> => {
-  await request('PUT', '/api/v1/me/notification-settings', { tradeAlertOn })
+export const updateNotificationSettings = async (settings: Omit<NotificationSettings, 'emailVerified'>): Promise<void> => {
+  await request('PUT', '/api/v1/me/notification-settings', settings)
 }

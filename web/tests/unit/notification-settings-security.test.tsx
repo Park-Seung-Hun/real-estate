@@ -1,5 +1,6 @@
 /**
  * 009 T030 B5: 알림 설정 화면의 조회와 저장이 받은 401, 403과 늦은 응답(009 spec US2-6, FR-025, research R10, R11, 004 research R11).
+ * 010 T022 B5: 방문 알림과 시점을 바꿔 보낸 저장과 앞 사람의 시점이 담긴 조회에도 같은 규칙이 걸린다(010 spec US2-12, FR-015, research R11).
  * 공개 표면: `/notification-settings`(제목 "알림 설정")는 마운트하면 `GET /api/v1/me/notification-settings`를 보내고, 버튼 "저장"은 같은
  * 경로에 PUT을 보낸다. 버튼 "<"는 관심 단지 목록(`/`)으로 간다. 로그인 화면은 링크 "Google 계정으로 로그인", 가구 없음 화면은
  * "아직 가구가 없습니다."다.
@@ -10,9 +11,10 @@
  * 4. 로그아웃했거나 다른 사람이 로그인한 뒤 온 앞 사람의 응답은 401과 403도 버리고, 가구 목록도 다시 읽지 않는다.
  * 모든 사례가 대상 요청의 응답을 붙잡아, 요청이 나간 것과 옮겨 간 화면이 안정된 것을 본 뒤에 놓는다.
  */
-import { act, cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  bodiesOf,
   bodyText,
   holdNext,
   householdReads,
@@ -38,6 +40,8 @@ import { checkbox, interestList, RETRY } from './listing-page'
 const PAGE = '/notification-settings'
 const SETTINGS = '알림 설정'
 const TRADE_ALERT = '거래 알림'
+const VISIT_ALERT = '방문 알림'
+const THREE_HOURS = '3시간 전'
 const UNVERIFIED = '구글에서 검증되지 않은 이메일이라 알림을 보내지 않습니다'
 const SAVE = '저장'
 const SAVED = '저장했습니다.'
@@ -79,8 +83,9 @@ const householdGone = (s: State): Reply => {
 /**
  * 알림 설정 화면을 열어 대상 요청(조회 GET, 저장 PUT)을 보내고 그 응답을 붙잡는다. 붙잡은 응답은 answer 하나뿐이고 나머지 요청은
  * 서버 상태대로 답한다. answer의 401은 세션을 끝내지 않아, 다른 요청이 대신 로그인 화면으로 보내지 못한다.
+ * changeVisit이면 저장하기 전에 방문 알림을 끄고 "3시간 전"을 고르며, 나간 본문에 두 값이 있는지 본다.
  */
-async function sendAndHold(method: 'GET' | 'PUT', answer: Answer) {
+async function sendAndHold(method: 'GET' | 'PUT', answer: Answer, changeVisit = false) {
   const state: State = { session: true, household: members, settings: settingsReply(), list: interestList }
   const first = once<State>(answer)
   api = mockApi((call) => {
@@ -102,9 +107,16 @@ async function sendAndHold(method: 'GET' | 'PUT', answer: Answer) {
   await screen.findByRole('heading', { name: SETTINGS })
   if (method === 'PUT') {
     await screen.findByRole('checkbox', { name: TRADE_ALERT })
+    if (changeVisit) {
+      fireEvent.click(checkbox(VISIT_ALERT))
+      fireEvent.click(screen.getByRole('radio', { name: THREE_HOURS }))
+    }
     press(SAVE)
   }
   await waitFor(() => expect(hold.held).toBe(true))
+  if (changeVisit) {
+    expect(bodiesOf(api, 'PUT', SETTINGS_PATH)).toStrictEqual([{ tradeAlertOn: true, visitAlertOn: false, visitAlertLeadHours: 3 }])
+  }
   await settle()
   return { state, hold }
 }
@@ -146,8 +158,8 @@ async function expectNoHouseholdScreen(readsBefore: number) {
 }
 
 /** 떠난 뒤 온 200, 204, 500은 관심 단지 목록을 바꾸지 않는다. */
-async function expectLateIgnored(method: 'GET' | 'PUT', answer: Answer) {
-  const { hold } = await sendAndHold(method, answer)
+async function expectLateIgnored(method: 'GET' | 'PUT', answer: Answer, changeVisit = false) {
+  const { hold } = await sendAndHold(method, answer, changeVisit)
   await leave()
   act(() => hold.release())
   await settle()
@@ -172,13 +184,13 @@ async function expectIgnoredAfterLogout(method: 'GET' | 'PUT', answer: Answer) {
 
 /**
  * 로그아웃한 뒤 다른 사람이 로그인했다. 로그인은 문서를 새로 여는 일이라, 앞 사람의 App을 내리고 같은 문서에 새 App을 그려 만든다.
- * 새 사람은 알림을 껐고 이메일이 검증되지 않아 앞 사람(켜짐, 검증됨)의 값이 섞이면 화면이 달라진다.
+ * 새 사람은 거래 알림을 껐고 시점이 3시간 전이며 이메일이 검증되지 않아 앞 사람(켜짐, 다른 시점, 검증됨)의 값이 섞이면 화면이 달라진다.
  */
 async function expectIgnoredAfterOtherLogin(method: 'GET' | 'PUT', answer: Answer) {
   const { state, hold } = await sendAndHold(method, answer)
   await leaveAndLogout()
   cleanup()
-  Object.assign(state, { session: true, household: members, settings: settingsReply(false, false) })
+  Object.assign(state, { session: true, household: members, settings: settingsReply(false, false, true, 3) })
   openPage(PAGE)
   await screen.findByText(UNVERIFIED)
   await settle()
@@ -189,6 +201,7 @@ async function expectIgnoredAfterOtherLogin(method: 'GET' | 'PUT', answer: Answe
   screen.getByRole('heading', { name: SETTINGS })
   screen.getByText(UNVERIFIED)
   expect(checkbox(TRADE_ALERT).checked).toBe(false)
+  expect((screen.getByRole('radio', { name: THREE_HOURS }) as HTMLInputElement).checked).toBe(true)
   expect(window.location.pathname).toBe(PAGE)
   for (const text of [SAVED, RETRY, NO_HOUSEHOLD, LOGIN]) expect(bodyText()).not.toContain(text)
   expect(householdReads(api)).toHaveLength(reads)
@@ -293,6 +306,27 @@ describe('화면을 떠난 뒤, 같은 로그인 세션(규칙 1~3)', () => {
     act(() => hold.release())
     await expectNoHouseholdScreen(reads)
   })
+
+  it('010/FR-015 010/US2-12: 방문 알림과 시점을 바꿔 저장하고 떠난 뒤 온 204는 관심 단지 목록을 바꾸지 않는다', () =>
+    expectLateIgnored('PUT', noContent, true))
+
+  it('010/FR-015 010/US2-12: 방문 알림과 시점을 바꿔 저장하고 떠난 뒤 온 500은 관심 단지 목록을 바꾸지 않는다', () =>
+    expectLateIgnored('PUT', serverError, true))
+
+  it('010/FR-015 010/US2-12: 방문 알림과 시점을 바꿔 저장하고 떠난 뒤 온 401은 로그인 화면이다', async () => {
+    const { hold } = await sendAndHold('PUT', unauthenticated, true)
+    await leave()
+    act(() => hold.release())
+    await expectLoginScreen()
+  })
+
+  it('010/FR-015 010/US2-12: 방문 알림과 시점을 바꿔 저장하고 떠난 뒤 온 403 NO_HOUSEHOLD는 가구를 다시 읽어 가구 없음 화면이다', async () => {
+    const { hold } = await sendAndHold('PUT', householdGone, true)
+    await leave()
+    const reads = householdReads(api).length
+    act(() => hold.release())
+    await expectNoHouseholdScreen(reads)
+  })
 })
 
 describe('로그아웃한 뒤(규칙 4)', () => {
@@ -306,8 +340,8 @@ describe('로그아웃한 뒤(규칙 4)', () => {
 })
 
 describe('다른 사람이 로그인한 뒤(규칙 4)', () => {
-  it('009/FR-025: 다른 사람이 로그인한 뒤 온 앞 사람의 조회 200은 버린다', () =>
-    expectIgnoredAfterOtherLogin('GET', settingsReply()))
+  it('010/FR-015 010/US2-12 009/FR-025: 다른 사람이 로그인한 뒤 온 앞 사람의 조회 200은 버린다', () =>
+    expectIgnoredAfterOtherLogin('GET', settingsReply(true, true, true, 48)))
 
   it('009/FR-025: 다른 사람이 로그인한 뒤 온 앞 사람의 저장 204는 버린다', () =>
     expectIgnoredAfterOtherLogin('PUT', noContent))

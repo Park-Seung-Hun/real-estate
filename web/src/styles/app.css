@@ -137,6 +137,25 @@ body {
   min-height: 44px;
 }
 
+/* 방문 알림 시점의 세 칸. fieldset의 기본 최소 너비는 좁은 화면에서 넘친다 */
+.leads {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+}
+
+.leads legend {
+  padding: 0;
+}
+
+.leads label {
+  flex: 1;
+  justify-content: center;
+  border: 1px solid #333;
+  border-radius: 8px;
+}
+
 .compare {
   width: 100%;
   border-collapse: collapse;
