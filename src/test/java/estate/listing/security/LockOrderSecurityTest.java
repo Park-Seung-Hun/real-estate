@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import javax.sql.DataSource;
 
@@ -43,11 +44,14 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import estate.common.crypto.ColumnCipher;
 import estate.support.Complexes;
+import estate.support.FakePhotoStore;
 import estate.support.HouseholdLock;
 import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Households.World;
+import estate.support.Jpegs;
 import estate.support.ListingWrite;
 import estate.support.LoginClient;
 import estate.support.LoginIntegrationTest;
@@ -56,6 +60,8 @@ import estate.support.RealServerClient;
 import estate.support.SessionRows;
 import estate.support.VisitLogs;
 import estate.support.VisitLogs.Item;
+import estate.support.VisitPhotos;
+import estate.support.VisitPhotos.Photo;
 
 /**
  * T028 B5(관심 단지 몫): 관심 단지 추가와 빼기의 가구 행 공유 잠금(research R6, US2-11).
@@ -75,6 +81,8 @@ import estate.support.VisitLogs.Item;
  * 가구 행에서 줄 서는 순서(007 research R7).
  * 007 B5(매물 삭제, 제거, 나가기 몫): 기록 작성과 매물 삭제가 매물 행에서, 기록 작성과 제거, 나가기, 매물 삭제와 제거, 나가기, 가구 삭제가
  * 가구 행에서 줄 서는 순서(007 research R6).
+ * 008 B5(제거, 나가기, 장수 몫): 구성원 제거, 나가기와 사진 업로드가 가구 행에서, 열 장째 업로드 둘이 매물 행에서 줄 서는 순서와, 파일을 저장하는 동안
+ * 두 행이 잠겨 있지 않음(008 research R5). 업로드는 잠그기 전에 파일을 저장하므로 거절되어도 파일은 남는다.
  */
 @LoginIntegrationTest
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -98,6 +106,10 @@ class LockOrderSecurityTest {
     DataSource dataSource;
     @Autowired
     MutableClock clock;
+    @Autowired
+    FakePhotoStore store;
+    @Autowired
+    ColumnCipher cipher;
 
     Households households;
     Complexes complexes;
@@ -1050,6 +1062,129 @@ class LockOrderSecurityTest {
         expectNoHousehold(deletion.get(10, TimeUnit.SECONDS));
         assertThat(listingRows(w.householdA())).isEmpty();
         assertThat(householdCount(w.householdA())).isZero();
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US1-18: 가구 행 잠금 뒤에 구성원 제거, 그 구성원의 사진 업로드가 줄 서면 제거가 204, 업로드가 403 NO_HOUSEHOLD이고 사진 행이 없으며 먼저 저장한 파일은 남는다(업로드의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서, 구성원 다시 확인을 지우면 403 NO_HOUSEHOLD가 아니게 되어 실패)")
+    void uploadAfterMemberRemovalIsForbidden() throws Exception {
+        World w = households.world();
+        expectUploadForbiddenAfter(w, write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA()));
+    }
+
+    @Test
+    @DisplayName("008/FR-017: 가구 행 잠금 뒤에 나가기, 그 사람의 사진 업로드가 줄 서면 나가기가 204, 업로드가 403 NO_HOUSEHOLD이고 사진 행이 없으며 먼저 저장한 파일은 남는다(업로드의 가구 행 공유 잠금을 지우면 awaitWaiting(2)에서, 구성원 다시 확인을 지우면 403 NO_HOUSEHOLD가 아니게 되어 실패)")
+    void uploadAfterLeavingIsForbidden() throws Exception {
+        World w = households.world();
+        expectUploadForbiddenAfter(w, write(delete("/api/v1/household/membership"), w.memberA()));
+    }
+
+    @Test
+    @DisplayName("008/FR-017 008/US1-18: 가구 행 잠금 뒤에 구성원의 사진 업로드, 그 구성원의 제거가 줄 서면 업로드가 201, 제거가 204이고 그 사진이 작성자가 비워진 기록에 남는다(업로드의 가구 행 공유 잠금을 지우면 업로드가 기다리지 않아 awaitWaiting(1)에서 실패)")
+    void memberRemovalAfterUploadKeepsPhoto() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+
+        Future<MvcResult> upload;
+        Future<MvcResult> removal;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            upload = submit(() -> upload(w.memberA(), log));
+            lock.awaitWaiting(1);
+            removal = submit(() -> mvc.perform(write(delete("/api/v1/household/members/" + w.memberA().userId()), w.ownerA())).andReturn());
+            lock.awaitWaiting(2);
+            assertThat(upload.isDone()).as("가구 행 잠금이 있는 동안 업로드가 끝나면 안 된다").isFalse();
+            assertThat(removal.isDone()).isFalse();
+
+            lock.rollback();
+        }
+
+        expectStatus(upload.get(10, TimeUnit.SECONDS), 201);
+        expectStatus(removal.get(10, TimeUnit.SECONDS), 204);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        List<Photo> kept = photos.rows(log);
+        assertThat(kept).as("업로드한 사진이 남는다").hasSize(1);
+        photos.expectExactly(kept);
+        assertThat(new VisitLogs(jdbc).rows(listing).getFirst()).as("기록의 작성자가 비어 있다").startsWith(log + "|" + listing + "|-|");
+    }
+
+    @Test
+    @DisplayName("008/FR-005 008/SC-008: 매물 행 잠금 뒤에 사진이 아홉 장인 기록의 업로드 둘이 줄 서면 먼저 줄 선 업로드가 201, 뒤의 업로드가 409 VISIT_PHOTO_LIMIT이고 사진 행이 열 개다(업로드의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(1)에서, 잠근 뒤의 장수 확인을 지우면 뒤의 업로드도 201이 되어 실패)")
+    void queuedTenthPhotosKeepOne() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+        VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
+        IntStream.range(0, 9).forEach(i -> photos.insert(log));
+
+        Future<MvcResult> first;
+        Future<MvcResult> second;
+        try (HouseholdLock lock = HouseholdLock.holdingListing(dataSource, listing)) {
+            first = submit(() -> upload(w.memberA(), log));
+            lock.awaitWaiting(1);
+            second = submit(() -> upload(w.memberA(), log));
+            lock.awaitWaiting(2);
+            assertThat(first.isDone()).as("매물 행 잠금이 있는 동안 업로드가 끝나면 안 된다").isFalse();
+            assertThat(second.isDone()).isFalse();
+            assertThat(store.keys()).as("두 업로드 모두 이른 장수 확인을 지나 파일을 저장했다").hasSize(11);
+
+            lock.rollback();
+        }
+
+        expectStatus(first.get(10, TimeUnit.SECONDS), 201);
+        expectExactProblem(second.get(10, TimeUnit.SECONDS), 409, VisitPhotoSecurityTest.VISIT_PHOTO_LIMIT);
+        assertThat(photos.rows(log)).as("한 기록의 사진 행").hasSize(10);
+    }
+
+    @Test
+    @DisplayName("008/FR-017: 업로드가 파일을 저장하는 동안 다른 연결이 가구 행과 매물 행을 기다리지 않고 잠글 수 있고 업로드는 201이다(두 행 가운데 하나라도 잠근 채 파일을 저장하면 for update nowait가 실패)")
+    void rowsAreNotLockedWhileSavingFile() throws Exception {
+        World w = households.world();
+        long listing = listingWithInterest(w);
+        long log = savedLog(w.memberA(), listing, -1);
+        List<String> locked = new ArrayList<>();
+        store.duringSave(() -> {
+            try (HouseholdLock other = openTransaction(w)) {
+                other.execute("select id from household where id = " + w.householdA() + " for update nowait");
+                locked.add("가구");
+                other.execute("select id from listing where id = " + listing + " for update nowait");
+                locked.add("매물");
+            } catch (Exception e) {
+                throw new IllegalStateException("저장하는 동안 행을 잠그지 못했다", e);
+            }
+        });
+
+        MvcResult upload = upload(w.memberA(), log);
+
+        assertThat(locked).as("파일을 저장하는 동안 잠근 행").containsExactly("가구", "매물");
+        expectStatus(upload, 201);
+    }
+
+    /** memberA가 가구를 떠나는 요청 뒤에 그 사람의 사진 업로드가 가구 행에서 줄 서면 떠나기 204, 업로드 403이고 사진 행은 없으며 저장한 파일은 남는다. */
+    private void expectUploadForbiddenAfter(World w, MockHttpServletRequestBuilder departure) throws Exception {
+        long log = savedLog(w.memberA(), listingWithInterest(w), -1);
+
+        Future<MvcResult> departed;
+        Future<MvcResult> upload;
+        try (HouseholdLock lock = HouseholdLock.holding(dataSource, w.householdA())) {
+            departed = submit(() -> mvc.perform(departure).andReturn());
+            lock.awaitWaiting(1);
+            upload = submit(() -> upload(w.memberA(), log));
+            lock.awaitWaiting(2);
+            assertThat(departed.isDone()).as("가구 행 잠금이 있는 동안 떠나기가 끝나면 안 된다").isFalse();
+            assertThat(upload.isDone()).isFalse();
+            assertThat(store.keys()).as("업로드는 잠그기 전에 파일을 저장한다").hasSize(1);
+
+            lock.rollback();
+        }
+
+        expectStatus(departed.get(10, TimeUnit.SECONDS), 204);
+        expectNoHousehold(upload.get(10, TimeUnit.SECONDS));
+        assertThat(new VisitPhotos(jdbc, store, cipher).rows(log)).as("사진 행이 없다").isEmpty();
+        assertThat(store.keys()).as("저장한 파일은 남아 정리 대상이 된다").hasSize(1);
+    }
+
+    private MvcResult upload(Person person, long visitLogId) throws Exception {
+        return VisitPhotos.upload(mvc, person.cookie(), visitLogId, Jpegs.baseline(8, 8));
     }
 
     /** memberA의 기록 작성 뒤에 그 사람이 가구를 떠나는 요청이 가구 행에서 줄 서면 작성 201, 떠나기 204이고 그 기록의 작성자가 비어 있다. */

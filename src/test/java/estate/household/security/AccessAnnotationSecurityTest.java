@@ -45,8 +45,6 @@ class AccessAnnotationSecurityTest {
 
     /** 008 계약에서 핸들러가 아직 없는 연산. 핸들러를 만들 때마다 빼고, 다 만들면 이 목록을 없애고 검사를 isEmpty로 되돌린다. */
     static final Set<String> PENDING_008 = Set.of(
-            "post /api/v1/household/visit-logs/{visitLogId}/photos",
-            "get /api/v1/household/visit-photos/{visitPhotoId}",
             "delete /api/v1/household/visit-photos/{visitPhotoId}");
 
     /** 계약 연산 하나. extensions는 x-로 시작하는 필드. */

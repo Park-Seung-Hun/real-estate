@@ -116,7 +116,7 @@ class VisitLogTest {
 
         JsonNode log = onlyLog(owner);
         assertThat(log.propertyNames()).containsExactlyInAnyOrder("visitLogId", "mine", "authorLeft", "authorDisplayName", "visitedOn",
-                "score", "memo", "checks", "createdAt", "updatedAt");
+                "score", "memo", "checks", "createdAt", "updatedAt", "visitPhotoIds");
         assertThat(log.path("visitLogId").longValue()).isEqualTo(id);
         assertThat(log.path("visitedOn").stringValue()).isEqualTo(visitedOn.toString());
         assertThat(log.path("score").intValue()).isEqualTo(4);
