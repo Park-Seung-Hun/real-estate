@@ -7,6 +7,10 @@ import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +21,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 
 import estate.common.crypto.ColumnCipher;
@@ -146,6 +153,35 @@ class MailChannelTest {
                 .containsPattern(FAILED + ".*(?<!\\d)" + DELIVERY_ID + "(?!\\d)")
                 .containsPattern(FAILED + ".*\\b\\w+Exception\\b");
         assertThat(output.getAll()).doesNotContain(RECIPIENT);
+    }
+
+    @Test
+    @DisplayName("009/FR-008 009/SC-003: 메일을 접수한 뒤 연결을 닫다 실패하면(실패한 메일 목록이 빈 MailSendException) 보낸 것으로 답하고 실패 로그가 없다")
+    void closeFailureAfterAcceptanceIsSent(CapturedOutput output) {
+        assertThat(sendThrowing(new MailSendException("닫다 실패", new MessagingException("연결 끊김"), Map.of()))).isTrue();
+
+        assertThat(output.getAll()).doesNotContain(FAILED);
+    }
+
+    @Test
+    @DisplayName("009/FR-009 009/SC-003: 실패한 메일 목록이 있는 MailSendException과 인증 실패는 보내지 못한 것으로 답한다")
+    void failedMessageAndAuthenticationFailureAreNotSent() {
+        MessagingException rejected = new MessagingException("거절");
+
+        assertThat(sendThrowing(new MailSendException("거절", rejected, Map.of("실패한 메일", rejected)))).as("실패한 메일 있음").isFalse();
+        assertThat(sendThrowing(new MailAuthenticationException("인증 실패"))).as("인증 실패").isFalse();
+    }
+
+    /** 메일 서버와 통신하는 자리에서 이 예외를 던지는 발송기로 보낸 결과. */
+    private static boolean sendThrowing(MailException failure) {
+        JavaMailSenderImpl sender = new JavaMailSenderImpl() {
+            @Override
+            protected void doSend(MimeMessage[] mimeMessages, Object[] originalMessages) {
+                throw failure;
+            }
+        };
+        return new MailChannel(sender, addresses("user.login_email:" + USER_ID), properties())
+                .send(message(AlertKind.TRADE_NEW, COMPLEX_NAME, AREA, 7, 92000));
     }
 
     private static List<String> notReadyLines(CapturedOutput output) {

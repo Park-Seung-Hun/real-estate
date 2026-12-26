@@ -2,6 +2,7 @@ package estate.channel.mail;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,10 @@ public class MailChannel implements NotificationChannel {
             sender.send(mail);
             return true;
         } catch (Exception e) {
+            // 접수한 뒤 연결을 닫다 실패해도 Spring은 예외를 던지고, 이때는 실패한 메일 목록이 비어 있다(research R7)
+            if (e instanceof MailSendException failure && failure.getFailedMessages().isEmpty()) {
+                return true;
+            }
             // 메일 예외의 메시지와 원인에는 수신 주소가 들어가므로 클래스 이름만 남긴다(research R7)
             log.warn("알림 발송 실패: 발송 기록={}, 예외={}", message.deliveryId(), e.getClass().getSimpleName());
             return false;
