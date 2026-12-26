@@ -159,13 +159,16 @@ public class VisitPhotos {
         assertThat(store.marker()).as("표식이 그대로").isEqualTo(marker);
         assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("저장소가 받은 삭제. 짝을 확인하지 못하면 없다")
                 .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS ? keys : List.of());
-        expectKeptWarning(LogCapture.logSince(logStart, output), photos);
+        assertThat(expectKeptWarning(LogCapture.logSince(logStart, output), photos)).as("경고에 적힌 종류")
+                .contains(trouble == StoreTrouble.DELETE_CALL_FAILS ? "가짜 저장소의 실패" : "짝 확인 실패");
     }
 
-    /** 삭제하지 못한 파일의 수를 적은 경고가 있고 그 오브젝트 키가 없는 로그다. */
-    public static void expectKeptWarning(String log, List<Photo> photos) {
-        assertThat(log).contains("사진 파일 " + photos.size() + "개를 삭제하지 못했습니다")
-                .doesNotContain(photos.stream().map(Photo::uuid).toList());
+    /** 삭제하지 못한 파일의 수를 적은 WARN이 한 줄이고 그 오브젝트 키가 없는 로그다. 그 줄을 준다. */
+    public static String expectKeptWarning(String log, List<Photo> photos) {
+        List<String> warnings = log.lines().filter(line -> line.contains("사진 파일 " + photos.size() + "개를 삭제하지 못했습니다")).toList();
+        assertThat(warnings).as("파일을 남겼다는 경고").hasSize(1).allMatch(line -> line.contains("WARN"));
+        assertThat(log).doesNotContain(photos.stream().map(Photo::uuid).toList());
+        return warnings.get(0);
     }
 
     private List<Map<String, Object>> visitLogRows() {
