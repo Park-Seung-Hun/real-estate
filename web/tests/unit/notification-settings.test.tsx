@@ -107,12 +107,6 @@ describe('화면(US2-1, US2-5)', () => {
     expect(callsOf(api, 'GET', SETTINGS_PATH)).toHaveLength(1)
   })
 
-  it('009/US2-1 009/FR-017: 알림을 끈 사람에게는 거래 알림이 체크되지 않은 상태로 보인다', async () => {
-    server({ on: false })
-    await openSettings()
-    expect(checkbox(TRADE_ALERT).checked).toBe(false)
-  })
-
   it('009/FR-017: 조회 응답이 오기 전에는 뒤로 버튼과 제목만 있고 응답이 오면 내용이 보인다', async () => {
     server()
     const hold = holdNext('GET', SETTINGS_PATH)
@@ -234,16 +228,6 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
   it('009/US2-8 009/FR-017: 저장 중 연결이 끊기면 안내가 보이고 고른 상태가 남아 다시 저장할 수 있다', () =>
     expectFailureThenSaved(networkError))
 
-  it('009/US2-11 009/FR-017: 저장한 뒤 체크를 바꾸면 "저장했습니다."가 사라진다', async () => {
-    server()
-    await openSettings()
-    press(SAVE)
-    await screen.findByText(SAVED)
-    toggle()
-    expect(screen.queryByText(SAVED)).toBeNull()
-    expect(checkbox(TRADE_ALERT).checked).toBe(false)
-  })
-
   /** 저장을 붙잡은 동안 체크를 changes번 바꾸고 성공 응답을 놓는다. */
   async function saveWhileToggling(changes: number) {
     server()
@@ -252,6 +236,7 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     for (let i = 0; i < changes; i++) toggle()
     act(() => hold.release())
     await settle()
+    expect(button(SAVE).disabled).toBe(false)
     expect(saves()).toEqual([{ tradeAlertOn: true }])
   }
 
@@ -267,18 +252,14 @@ describe('저장(US2-2, US2-8, US2-11)', () => {
     expect(checkbox(TRADE_ALERT).checked).toBe(true)
   })
 
-  it('009/US2-11 009/FR-017: 저장이 진행되는 동안 체크를 바꾸지 않으면 "저장했습니다."가 보인다', async () => {
-    await saveWhileToggling(0)
-    screen.getByText(SAVED)
-  })
-
-  it('009/US2-2 009/US2-11: 저장한 뒤 바꾸고 저장하지 않은 채 나갔다 다시 열면 앞에 저장한 상태다', async () => {
+  it('009/US2-1 009/US2-2 009/US2-11 009/FR-017: 저장한 뒤 체크를 바꾸면 "저장했습니다."가 사라지고, 저장하지 않은 채 나갔다 다시 열면 앞에 저장한 상태다', async () => {
     server()
     await openSettings()
     toggle()
     press(SAVE)
     await screen.findByText(SAVED)
     toggle()
+    expect(screen.queryByText(SAVED)).toBeNull()
     expect(checkbox(TRADE_ALERT).checked).toBe(true)
 
     press(BACK)

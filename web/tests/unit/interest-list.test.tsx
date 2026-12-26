@@ -225,11 +225,12 @@ describe('관심 단지 목록(US1-2~US1-4)', () => {
     expect(itemOf(page(), '예시마을 가단지').queryByText(/해제|거래 없음/)).toBeNull()
   })
 
-  it('US1-4: 관심 단지가 없으면 빈 목록 안내가 보인다', async () => {
+  it('009/US2-1 009/FR-017 004/US1-4: 관심 단지가 없으면 빈 목록 안내와 단지 추가, 알림 설정 버튼이 보인다', async () => {
     server({ list: interestList([]) })
     openPage('/')
     await screen.findByText(EMPTY_LIST)
     screen.getByRole('button', { name: ADD })
+    button(SETTINGS)
   })
 
   it('목록 응답이 오기 전에는 빈 목록 안내가 보이지 않는다', async () => {
@@ -267,13 +268,6 @@ describe('알림 설정 버튼(009/US2-1)', () => {
     await settle()
     expect(window.location.pathname).toBe('/notification-settings')
     expect(screen.queryByRole('heading', { name: HOME })).toBeNull()
-  })
-
-  it('009/US2-1 009/FR-017: 관심 단지가 없어도 알림 설정 버튼이 있다', async () => {
-    server({ list: interestList([]) })
-    openPage('/')
-    await screen.findByText(EMPTY_LIST)
-    button(SETTINGS)
   })
 })
 

@@ -42,6 +42,7 @@ import {
   unauthenticated,
   watchNavigation,
 } from './api-mock'
+import { interestList } from './listing-page'
 
 const LOGIN = 'Google 계정으로 로그인'
 const LOGOUT = '로그아웃'
@@ -70,10 +71,6 @@ const ROW_59_MORE = '2026-07-01 3층 59.98m2 65,000'
 const ROW_84 = '2026-08-02 12층 84.97m2 92,000'
 const ALL_ROWS = [ROW_59, ROW_59_MORE, ROW_84]
 
-const interestList: Reply = {
-  status: 200,
-  body: { interestComplexes: [{ complexId: ID, name: NAME, listingCount: 0, latestTrade: null }] },
-}
 const detailOf = (interest: boolean): Reply => ({
   status: 200,
   body: {

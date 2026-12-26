@@ -30,6 +30,7 @@ import {
   settle,
   watchNavigation,
 } from './api-mock'
+import { interestList } from './listing-page'
 
 const ADD = '임장 후보로 추가'
 const REMOVE = '관심 단지에서 빼기'
@@ -150,9 +151,7 @@ function server({ detail, trades = standardTrades, trend, list, ...initial }: Op
   api = mockApi((call) => {
     if (call.method === 'GET' && call.path === '/api/v1/me') return me
     if (call.method === 'GET' && call.path === '/api/v1/household') return members
-    if (call.method === 'GET' && call.path === LIST_PATH) {
-      return list ?? { status: 200, body: { interestComplexes: [{ complexId: ID, name: NAME, listingCount: 0, latestTrade: null }] } }
-    }
+    if (call.method === 'GET' && call.path === LIST_PATH) return list ?? interestList
     if (call.method === 'GET' && call.path === '/api/v1/complexes') {
       return { status: 200, body: { complexes: [{ complexId: ID, name: NAME, remainingListingCount: 0 }] } }
     }

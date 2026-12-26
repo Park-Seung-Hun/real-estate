@@ -33,7 +33,7 @@ import {
   unauthenticated,
   watchNavigation,
 } from './api-mock'
-import { checkbox, RETRY } from './listing-page'
+import { checkbox, interestList, RETRY } from './listing-page'
 
 const PAGE = '/notification-settings'
 const SETTINGS = '알림 설정'
@@ -51,12 +51,6 @@ const FAMILY = '가족 초대'
 const FAMILY_TITLE = '함께 보는 사람'
 const HOUSEHOLD_PATH = '/api/v1/household'
 const LIST_PATH = '/api/v1/household/interest-complexes'
-
-// 계약(specs/004-interest-listings/contracts/openapi.yaml)의 형식을 따른 가짜 값
-const interestList: Reply = {
-  status: 200,
-  body: { interestComplexes: [{ complexId: 11, name: LISTED, listingCount: 0, latestTrade: null }] },
-}
 
 type State = { session: boolean; household: Reply; settings: Reply; list: Reply }
 type Answer = Reply | ((s: State) => Reply)
