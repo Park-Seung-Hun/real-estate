@@ -84,13 +84,27 @@ export async function addSeedComplexToInterest(page: Page, complex = SEED_COMPLE
   return email
 }
 
+// 지금부터 hours시간 뒤의 한국 시간. 방문 일시 입력란의 형식(YYYY-MM-DDTHH:mm)이고 분 아래는 버린다.
+export function visitAtAfter(hours: number): string {
+  const format = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+  return format.format(Date.now() + hours * 3_600_000).replace(' ', 'T')
+}
+
 // 매물 등록 화면을 채워 저장하고 매물 상세까지 간다. 호는 비울 수 있다.
-export async function registerListing(page: Page, dong: string, ho = '') {
+export async function registerListing(page: Page, dong: string, ho = '', visitAt = '2026-01-10T14:30'): Promise<void> {
   await field(page, '동').fill(dong)
   await field(page, '호').fill(ho)
   await field(page, '호가(만원)').fill('92000')
   await field(page, '호가 출처').selectOption('네이버 부동산')
-  await field(page, '방문 일시').fill('2026-01-10T14:30')
+  await field(page, '방문 일시').fill(visitAt)
   await button(page, '매물 등록').click()
   await expect(button(page, '매물 수정')).toBeVisible()
 }
