@@ -305,7 +305,7 @@ class S3PhotoStoreTest {
         server.start();
         try (S3PhotoStore waiting = store("http://127.0.0.1:" + server.getAddress().getPort(),
                 GarageContainer.PHOTO_BUCKET, Duration.ofSeconds(1))) {
-            // 멈춘 연결을 끊을 때 JDK가 남은 본문을 5초까지 더 기다리는 일이 드물게 있어, 세 번 가운데 가장 짧은 시간을 본다
+            // 드물게 5초가 더 걸려(008 research R8) 세 번 가운데 가장 짧은 시간을 본다
             Duration limit = Duration.ofSeconds(3);
             Duration shortest = Duration.ofDays(1);
             for (int i = 0; i < 3 && shortest.compareTo(limit) > 0; i++) {
