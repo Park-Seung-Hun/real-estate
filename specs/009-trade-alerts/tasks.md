@@ -140,7 +140,7 @@
 ### 구현
 
 - [X] T044 [US3] `src/main/java/estate/notification/application/Deliveries.java`의 보내기에 기한(`created_at`이 `TradeAlertRule.oldest(now)`보다 앞선 행은 읽지 않음), 보내기 전 다시 확인(`AlertLookup.recipients`와 `TradeAlertRule.receives`), 행마다 예외 처리(읽기, 메일 발송, 보낸 시각 기록의 예외를 그 행에서 받아 클래스 이름만 로그, 다음 행으로)를 추가한다(research R6). T042가 통과한다
-- [X] T045 [US3] `src/main/java/estate/notification/application/NotificationRun.java`에 권고 잠금을 추가한다(research R5): 전용 연결 하나에서 `pg_try_advisory_lock`, 획득하지 못하면 끝, `finally`에서 같은 연결로 `pg_advisory_unlock`. 실행 전체를 트랜잭션으로 감싸지 않는다. T043이 통과한다. `WithdrawService`의 사용자 행 잠금을 없앤 구현과 만들기의 사용자 외래 키 위반을 건너뛰지 않는 구현에서 T043이 실패하는지 변이로 확인하고 되돌린다
+- [X] T045 [US3] `src/main/java/estate/notification/application/NotificationRun.java`에 권고 잠금을 추가한다(research R5): 전용 연결 하나에서 `pg_try_advisory_lock`, 획득하지 못하면 끝, 모든 경로에서 같은 연결로 `pg_advisory_unlock`(try-with-resources의 자원). 실행 전체를 트랜잭션으로 감싸지 않는다. T043이 통과한다. `WithdrawService`의 사용자 행 잠금을 없앤 구현과 만들기의 사용자 외래 키 위반을 건너뛰지 않는 구현에서 T043이 실패하는지 변이로 확인하고 되돌린다
 - [X] T046 [US3] 메일 접수 판단 테스트를 `src/test/java/estate/channel/mail/MailChannelTest.java`에 추가(FR-008, FR-009, SC-003, research R7): 가짜 `JavaMailSender`가 실패한 메일 목록이 빈 `MailSendException`을 던지면 `send`가 참, 실패한 메일 목록이 있는 `MailSendException`과 인증 실패를 던지면 거짓 (단위, 기존 파일)
 - [X] T047 [US3] `src/main/java/estate/channel/mail/MailChannel.java`에서 실패한 메일 목록이 빈 `MailSendException`을 보냄으로 판단한다(research R7). T046이 통과한다
 - [X] T048 [P] [US3] 탈퇴 문구를 확인하는 기존 테스트의 기대값에 "알림 설정, 알림 발송 기록"을 추가한다(FR-021, research R10의 문구. 앞 기능이 추가한 자료가 있으면 그대로 둠): `web/tests/unit/withdraw.test.tsx`(이름에 `009/FR-021`을 추가), `web/tests/unit/reauth.test.tsx`, `web/tests/unit/reauth-security.test.tsx`, `web/tests/e2e/login.spec.ts`. `reauth-security.test.tsx`는 보안 경계 테스트라 구현과 다른 쪽이 문구 상수만 수정한다 (웹 화면과 전체 흐름, 기존 파일)
