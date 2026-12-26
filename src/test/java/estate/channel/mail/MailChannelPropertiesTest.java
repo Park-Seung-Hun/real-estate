@@ -27,7 +27,7 @@ class MailChannelPropertiesTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"https://example.com", "https://example.com:65535", "http://localhost:8080"})
+    @ValueSource(strings = {"https://example.com", "https://example.com:1", "https://example.com:65535", "http://localhost:8080"})
     @DisplayName("009/FR-013: 호스트와 발신 주소가 있고 서비스 주소가 https://이거나 호스트가 localhost인 http://이면 준비된 상태다")
     void withAllSettingsIsReady(String linkOrigin) {
         assertThat(new MailChannelProperties(HOST, FROM, linkOrigin).ready()).isTrue();
