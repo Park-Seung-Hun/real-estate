@@ -76,7 +76,7 @@ export const EDIT_LOG_TITLE = '임장 기록 수정'
 export const EDIT_LOG = '수정'
 export const SAVE_LOG = '기록 저장'
 export const DELETE_LOG = '기록 삭제'
-export const DELETE_PHOTO = '사진 삭제'
+const DELETE_PHOTO = '사진 삭제'
 export const LOG_DELETED = '이미 삭제된 임장 기록입니다.'
 export const LOG_DELETE_WARNING = '임장 기록이 삭제되고 되돌릴 수 없습니다.'
 export const EDIT_ITEMS = '항목 편집'
@@ -357,6 +357,11 @@ export const photoDialogButton = (name: string) =>
 export async function openPhotoDialog(order: number) {
   press(`${order}번 사진 삭제`)
   await screen.findByRole('dialog', { name: DELETE_PHOTO })
+}
+/** 저장된 order번째 사진의 "삭제"를 누르고 확인 창의 "삭제"를 누른다. */
+export async function confirmPhotoDelete(order: number) {
+  await openPhotoDialog(order)
+  fireEvent.click(photoDialogButton('삭제'))
 }
 
 export const notFound: Reply = {

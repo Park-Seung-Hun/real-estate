@@ -16,6 +16,7 @@ import {
   bodyText,
   button,
   callsOf,
+  expectInOrder,
   holdNext,
   is,
   leaveToHome,
@@ -34,9 +35,9 @@ import {
   checkbox,
   CHECKLIST_PATH,
   checklistBody,
+  confirmPhotoDelete,
   controls,
   DELETE_LOG,
-  DELETE_PHOTO,
   EDIT_ITEMS,
   fakeToPhoto,
   field,
@@ -223,13 +224,6 @@ async function expectUploadFailed(left: number) {
   expect(progress()).toBeUndefined()
 }
 
-/** 문서에 이 순서로 있다. */
-function expectInOrder(...elements: Element[]) {
-  for (const [index, element] of elements.slice(1).entries()) {
-    expect(elements[index].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  }
-}
-
 /** 방문일, 체크박스 넷, 메모, 점수의 비활성 여부 */
 const inputsDisabled = () =>
   controls()
@@ -279,41 +273,20 @@ describe('고르기(008/US1-1, 008/US1-7, 008/US1-8, 008/US1-11, 008/FR-001, 008
     expect(api.calls.slice(at)).toEqual([])
   })
 
-  it('008/US1-7 008/FR-005: 저장된 사진이 여덟 장이면 고른 세 장 가운데 앞의 두 장만 추가되고 10장 안내가 사진 아래에 보인다', async () => {
-    await openEditWith(EIGHT)
-    pick(1, 2, 3)
-    await screen.findByText(LIMIT)
-    await expectPhotos(EIGHT, [1, 2])
-    expect(notices()).toEqual([LIMIT])
-    expectInOrder(screen.getByRole('img', { name: '10번 사진' }), screen.getByRole('alert'), field('메모'))
-  })
-
-  it('008/US1-8 008/FR-006: 읽을 수 없는 파일과 사진을 함께 고르면 사진만 추가되고 사용할 수 없는 사진 안내가 보인다', async () => {
-    server()
-    await openForm()
-    pick(0, 1)
-    await screen.findByText(UNUSABLE)
-    await expectPhotos([], [1])
-    expect(notices()).toEqual([UNUSABLE])
-  })
-
-  it('008/US1-8 008/FR-005 008/FR-006: 저장된 여덟 장에 읽을 수 없는 파일 하나와 사진 두 장을 고르면 파일은 세지 않아 두 장이 모두 추가되고 사용할 수 없는 사진 안내가 보인다', async () => {
+  it('008/US1-8 008/FR-005 008/FR-006: 저장된 여덟 장에 읽을 수 없는 파일 하나와 사진 두 장을 고르면 파일은 세지 않아 두 장이 모두 추가되고 사용할 수 없는 사진 안내가 보이며, 열 장이 찬 뒤 읽을 수 없는 파일과 사진을 더 고르면 추가되지 않고 10장 안내만 보인다', async () => {
     await openEditWith(EIGHT)
     pick(0, 1, 2)
     await screen.findByText(UNUSABLE)
     await expectPhotos(EIGHT, [1, 2])
     expect(notices()).toEqual([UNUSABLE])
-  })
 
-  it('008/US1-8 008/FR-005 008/FR-006: 저장된 여덟 장에 읽을 수 없는 파일 하나와 사진 세 장을 고르면 두 장만 추가되고 10장 안내만 보인다', async () => {
-    await openEditWith(EIGHT)
-    pick(0, 1, 2, 3)
+    pick(0, 3)
     await screen.findByText(LIMIT)
     await expectPhotos(EIGHT, [1, 2])
     expect(notices()).toEqual([LIMIT])
   })
 
-  it('008/FR-001 008/FR-005 008/FR-006 008 research R9: 저장된 여덟 장에 사진 세 장과 읽을 수 없는 파일을 이 순서로 고르면 앞 파일을 다 읽은 뒤 다음을 읽어 고른 순서대로 두 장이 추가되고, 넘친 사진에서 멈춰 나머지를 읽지 않으며 10장 안내만 보인다', async () => {
+  it('008/US1-7 008/FR-001 008/FR-005 008/FR-006 008 research R9: 저장된 여덟 장에 사진 세 장과 읽을 수 없는 파일을 이 순서로 고르면 앞 파일을 다 읽은 뒤 다음을 읽어 고른 순서대로 두 장이 추가되고, 넘친 사진에서 멈춰 나머지를 읽지 않으며 10장 안내만 보이고, 10장 안내는 사진 아래에 보인다', async () => {
     await openEditWith(EIGHT)
     const finish = holdPhoto()
     pick(1, 2, 3, 0)
@@ -326,6 +299,7 @@ describe('고르기(008/US1-1, 008/US1-7, 008/US1-8, 008/US1-11, 008/FR-001, 008
     await expectPhotos(EIGHT, [1, 2])
     expect(notices()).toEqual([LIMIT])
     expect(toPhoto).toHaveBeenCalledTimes(3)
+    expectInOrder(screen.getByRole('img', { name: '10번 사진' }), screen.getByRole('alert'), field('메모'))
   })
 
   it('008/FR-006 008 research R9: 사진 안내는 다음에 사진을 고르거나 빼거나 저장하면 사라진다', async () => {
@@ -634,27 +608,17 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
       }),
     ).toEqual(ids.map((id) => [viewPath(id), '_blank', 'noopener', viewPath(id), 'lazy']))
 
-  it('008/US1-3 008/FR-007: 매물 상세의 두 사람의 기록마다 체크리스트 결과와 메모 사이에 사진이 저장된 순서대로 보이고, 사진이 없는 기록에는 자리가 없다', async () => {
+  it('008/US1-3 008/US1-12 008/FR-007: 매물 상세의 두 사람의 기록마다 체크리스트 결과와 메모 사이에 사진이 저장된 순서대로 보이고, 사진은 보기 경로를 새 탭으로 여는 링크이며, 사진이 없는 기록에는 자리가 없다', async () => {
     await openDetailWithPhotos()
     const [mine, others, empty] = logCards()
     expect([mine, others, empty].map(imagesIn)).toEqual([savedImages([9, 10, 21]), savedImages([15]), []])
+    expectLinks(mine, [9, 10, 21])
     for (const card of [mine, others]) {
       const checks = card.querySelectorAll('input[type="checkbox"]')
       expectInOrder(checks[checks.length - 1], card.querySelector('.photos')!, card.querySelector('.memo')!)
     }
     expect(empty.querySelector('.photos')).toBeNull()
     expect(screen.queryByRole('heading', { name: '사진' })).toBeNull()
-  })
-
-  it('008/US1-12 008/FR-007: 매물 상세의 사진을 누르면 보기 경로를 새 탭으로 여는 링크다', async () => {
-    await openDetailWithPhotos()
-    expectLinks(logCards()[0], [9, 10, 21])
-  })
-
-  it('008/US1-12 008/FR-007: 수정 화면의 저장된 사진을 누르면 보기 경로를 새 탭으로 여는 링크이고, 고른 사진은 링크가 아니다', async () => {
-    await openEditWith([9, 10])
-    await pickPhotos(1)
-    expectLinks(document.body, [9, 10])
   })
 
   it('008/US1-13 008/FR-007: 매물 상세에서 불러오지 못한 사진의 자리에만 문구가 보이고 다른 사진과 기록의 내용은 그대로다', async () => {
@@ -673,9 +637,10 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
     expect(mine.querySelector('.memo')?.textContent).toBe(memo)
   })
 
-  it('008/US1-13 008/FR-007: 수정 화면에서 불러오지 못한 저장된 사진의 자리에만 문구가 보이고 다른 사진은 그대로다', async () => {
+  it('008/US1-12 008/US1-13 008/FR-007: 수정 화면의 저장된 사진은 보기 경로를 새 탭으로 여는 링크이고 고른 사진은 링크가 아니며, 불러오지 못한 저장된 사진의 자리에만 문구가 보이고 다른 사진은 그대로다', async () => {
     await openEditWith([9, 10])
     await pickPhotos(1)
+    expectLinks(document.body, [9, 10])
     fireEvent.error(screen.getByRole('img', { name: '1번 사진' }))
     const broken = await screen.findByText(BROKEN)
     expectInOrder(broken, screen.getByRole('img', { name: '2번 사진' }))
@@ -688,11 +653,6 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
 
 describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6, 008/FR-008, 008/FR-021)', () => {
   const dialog = () => screen.queryByRole('dialog')
-  /** order번째 사진의 "삭제"를 누르고 확인 창의 "삭제"를 누른다. */
-  async function confirmDelete(order: number) {
-    await openPhotoDialog(order)
-    fireEvent.click(photoDialogButton('삭제'))
-  }
 
   it('008/US2-1 008/FR-008: 저장된 사진의 "삭제"가 확인 창을 열고, 취소하면 요청이 없으며, 확인하면 그 사진만 없어져 남은 사진의 순서를 다시 세고 입력한 값과 고른 사진은 그대로다', async () => {
     await openEditWith([11, 12, 13])
@@ -710,7 +670,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
     expect(changes()).toEqual([])
     await expectPhotos([11, 12, 13], [1])
 
-    await confirmDelete(2)
+    await confirmPhotoDelete(2)
     await expectPhotos([11, 13], [1])
     await settle()
     expect(dialog()).toBeNull()
@@ -736,7 +696,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
 
   it('008/US2-3 008/FR-008: 이미 삭제된 사진이라 404면 확인 창이 닫히고 안내 없이 그 사진만 화면에서 없어진다', async () => {
     await openEditWith([11, 12], { deletes: [notFound] })
-    await confirmDelete(1)
+    await confirmPhotoDelete(1)
     await expectPhotos([12], [])
     await settle()
     expect(changes()).toEqual([deletion(11)])
@@ -752,7 +712,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
     fillTyped()
     await pickPhotos(1)
     const typed = values()
-    await confirmDelete(2)
+    await confirmPhotoDelete(2)
     await screen.findByText(RETRY)
     await settle()
     expect(dialog()).toBeNull()
@@ -762,7 +722,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
     expect(values()).toEqual(typed)
     expect(inputsDisabled()).toEqual(all(false))
 
-    await confirmDelete(2)
+    await confirmPhotoDelete(2)
     await expectPhotos([11], [1])
     expect(changes()).toEqual([deletion(12), deletion(12)])
   }
@@ -778,7 +738,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
     await screen.findByText(UNUSABLE)
     await settle()
     const hold = holdNext('DELETE', viewPath(11))
-    await confirmDelete(1)
+    await confirmPhotoDelete(1)
     await waitFor(() => expect(hold.held).toBe(true))
     await settle()
     expect(notices()).toEqual([])
@@ -795,7 +755,7 @@ describe('저장된 사진의 삭제(008/US2-1, 008/US2-2, 008/US2-3, 008/US2-6,
     expect(disabled()).toEqual([...names.map(() => false), ...locked.map(() => true)])
     const at = changes().length
     const hold = holdNext('DELETE', viewPath(id))
-    await confirmDelete(1)
+    await confirmPhotoDelete(1)
     fireEvent.click(photoDialogButton('삭제'))
     await waitFor(() => expect(hold.held).toBe(true))
     await settle()

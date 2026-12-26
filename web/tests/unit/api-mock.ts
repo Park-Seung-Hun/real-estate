@@ -248,3 +248,9 @@ export const bodyText = () => document.body.textContent ?? ''
 export const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 export const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 export const areaSelect = () => screen.getByRole('combobox', { name: '면적' }) as HTMLSelectElement
+/** 문서에 이 순서로 있다. */
+export function expectInOrder(...elements: Element[]) {
+  for (const [index, element] of elements.slice(1).entries()) {
+    expect(elements[index].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+}

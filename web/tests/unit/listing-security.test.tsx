@@ -63,6 +63,7 @@ import {
   checklistModified,
   complexBody,
   complexNotInterest,
+  confirmPhotoDelete,
   controls,
   DELETE,
   DELETE_WARNING,
@@ -105,10 +106,8 @@ import {
   openAt,
   openEditor,
   openLogDialog,
-  openPhotoDialog,
   openPriceSheet,
   PAGE,
-  photoDialogButton,
   photos,
   PHOTOS_PATH,
   pickPhotos,
@@ -331,8 +330,7 @@ async function reach({ target, page, editor }: Case) {
     fireEvent.click(logDialogButton('삭제'))
   } else if (target === 'deletePhoto') {
     await logFormReady(EDIT_LOG_TITLE)
-    await openPhotoDialog(1)
-    fireEvent.click(photoDialogButton('삭제'))
+    await confirmPhotoDelete(1)
   } else if (target === 'upload') {
     await logFormReady(page === EDIT_LOG_PAGE ? EDIT_LOG_TITLE : WRITE_LOG)
     await pickPhotos(1, 2, 3)
@@ -1052,8 +1050,7 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
         if (c.target === 'saveEdit') {
           press(SAVE_LOG)
         } else if (c.target === 'deletePhoto') {
-          await openPhotoDialog(1)
-          fireEvent.click(photoDialogButton('삭제'))
+          await confirmPhotoDelete(1)
         } else {
           await openLogDialog()
           fireEvent.click(logDialogButton('삭제'))
