@@ -63,6 +63,7 @@ public record MailChannelProperties(String host, String from, String linkOrigin)
             String port = uri.getPort() == -1 ? "" : ":" + uri.getPort();
             // 경로, 질의, #, 사용자 정보가 있으면 다시 조립한 글자와 달라진다
             return allowed && uri.getHost() != null
+                    && (uri.getPort() == -1 || uri.getPort() >= 1 && uri.getPort() <= 65535)
                     && value.equals(uri.getScheme() + "://" + uri.getHost() + port);
         } catch (URISyntaxException e) {
             return false;

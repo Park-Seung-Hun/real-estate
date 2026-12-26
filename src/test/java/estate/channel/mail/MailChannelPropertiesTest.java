@@ -27,7 +27,7 @@ class MailChannelPropertiesTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"https://example.com", "http://localhost:8080"})
+    @ValueSource(strings = {"https://example.com", "https://example.com:65535", "http://localhost:8080"})
     @DisplayName("009/FR-013: 호스트와 발신 주소가 있고 서비스 주소가 https://이거나 호스트가 localhost인 http://이면 준비된 상태다")
     void withAllSettingsIsReady(String linkOrigin) {
         assertThat(new MailChannelProperties(HOST, FROM, linkOrigin).ready()).isTrue();
@@ -47,8 +47,8 @@ class MailChannelPropertiesTest {
     @NullSource
     @ValueSource(strings = {"", "   ", "http://example.com", "http://localhost.example.com", "ftp://example.com",
             "https://example.com/", "https://example.com/app", "https://example.com?from=mail", "https://example.com#top",
-            "https://user@example.com", "https://exam ple.com"})
-    @DisplayName("009/FR-013: 호스트가 있는데 서비스 주소가 비었거나, https://도 호스트가 localhost인 http://도 아니거나, 호스트와 포트 말고 다른 것(경로, 끝의 /, 질의, #, 사용자 정보)이 있거나 주소로 읽을 수 없으면 그 설정의 이름을 알리는 예외다")
+            "https://user@example.com", "https://exam ple.com", "https://example.com:99999", "https://example.com:0"})
+    @DisplayName("009/FR-013: 호스트가 있는데 서비스 주소가 비었거나, https://도 호스트가 localhost인 http://도 아니거나, 호스트와 포트 말고 다른 것(경로, 끝의 /, 질의, #, 사용자 정보, 범위 밖의 포트)이 있거나 주소로 읽을 수 없으면 그 설정의 이름을 알리는 예외다")
     void rejectsInvalidLinkOrigin(String linkOrigin) {
         assertThatThrownBy(() -> new MailChannelProperties(HOST, FROM, linkOrigin))
                 .isInstanceOf(IllegalArgumentException.class)
