@@ -1,6 +1,8 @@
 package estate.listing;
 
+import static estate.support.Households.write;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -36,7 +38,8 @@ import estate.support.VisitPhotos;
 import estate.support.VisitPhotos.Photo;
 
 /**
- * 008 US1 사진 추가와 함께 보기의 서버 시나리오(FR-005~FR-007, FR-009, FR-013)와 업로드 용량의 경계(FR-006).
+ * 008 US1 사진 추가와 함께 보기의 서버 시나리오(FR-005~FR-007, FR-009, FR-013)와 업로드 용량의 경계(FR-006),
+ * US2 사진 하나 삭제의 서버 시나리오(FR-008, FR-009).
  * 메타데이터와 구조의 경계는 JpegMetadataTest가, 거절되는 순서와 다른 가구는 VisitPhotoSecurityTest가 본다. 용량 상한은 이 클래스에서만 작게 둔다.
  */
 @LoginIntegrationTest
@@ -190,6 +193,36 @@ class VisitPhotoTest {
         expectPicture(owner, other.id(), jpeg);
     }
 
+    @Test
+    @DisplayName("008/FR-008 008/FR-009 008/SC-005 008/US2-1: 로그인한 지 10분이 지나 가구 삭제가 401 REAUTH_REQUIRED인 사람도 사진 세 장 가운데 둘째의 삭제는 204이고, 그 사진 행과 파일만 없어지고 목록은 나머지 둘을 원래 순서로 담으며 기록의 createdAt과 updatedAt은 그대로다")
+    void deletingOnePhotoKeepsTheOthers() throws Exception {
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log), photos.insert(log));
+        List<Photo> kept = List.of(saved.get(0), saved.get(2));
+        List<Map<String, Object>> before = photos.expectExactly(saved);
+        JsonNode logBefore = logIn(owner, log);
+        clock.freezeLater(600);
+        expectProblem(mvc.perform(write(delete("/api/v1/household"), owner)).andReturn(), 401, "REAUTH_REQUIRED");
+
+        expectDeleted(saved.get(1));
+
+        photos.expectOnly(before, kept);
+        JsonNode logAfter = logIn(owner, log);
+        assertThat(photoIds(logAfter)).isEqualTo(kept.stream().map(Photo::id).toList());
+        assertThat(logAfter.path("updatedAt").stringValue()).isNotBlank().isEqualTo(logBefore.path("updatedAt").stringValue());
+        assertThat(logAfter.path("createdAt")).isEqualTo(logBefore.path("createdAt"));
+    }
+
+    @Test
+    @DisplayName("008/FR-007 008/FR-008: 사진 세 장 가운데 둘째를 삭제하고 한 장을 업로드하면 새 사진이 삭제한 자리가 아니라 맨 뒤에 붙는다")
+    void photoUploadedAfterDeletionIsLast() throws Exception {
+        List<Photo> saved = List.of(photos.insert(log), photos.insert(log), photos.insert(log));
+        expectDeleted(saved.get(1));
+
+        long uploaded = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.baseline(16, 8));
+
+        assertThat(photoIds(logIn(owner, log))).containsExactly(saved.get(0).id(), saved.get(2).id(), uploaded);
+    }
+
     /** 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */
     private static byte[] jpegOf(int size) {
         byte[] small = Jpegs.baseline(8, 8);
@@ -201,6 +234,10 @@ class VisitPhotoTest {
 
     private MvcResult upload(byte[] body) throws Exception {
         return VisitPhotos.upload(mvc, owner.cookie(), log, body);
+    }
+
+    private void expectDeleted(Photo photo) throws Exception {
+        assertThat(VisitPhotos.delete(mvc, owner.cookie(), photo.id()).getResponse().getStatus()).as("사진 삭제").isEqualTo(204);
     }
 
     private MvcResult view(long photoId) throws Exception {

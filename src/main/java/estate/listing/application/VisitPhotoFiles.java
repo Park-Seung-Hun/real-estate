@@ -38,8 +38,19 @@ public class VisitPhotoFiles {
         if (visitLogIds.isEmpty()) {
             return;
         }
-        List<String> keys = jdbc.sql("delete from visit_photo where visit_log_id = any(:ids) returning storage_key")
-                .param("ids", visitLogIds.toArray(Long[]::new)).query(String.class).list();
+        deleteFilesAfterCommit(
+                jdbc.sql("delete from visit_photo where visit_log_id = any(:ids) returning storage_key")
+                        .param("ids", visitLogIds.toArray(Long[]::new)).query(String.class).list());
+    }
+
+    /** 사진 하나의 행을 삭제하고, 커밋 뒤 짝이 맞으면 파일을 삭제한다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deleteOne(long visitPhotoId) {
+        deleteFilesAfterCommit(jdbc.sql("delete from visit_photo where id = :id returning storage_key")
+                .param("id", visitPhotoId).query(String.class).list());
+    }
+
+    private void deleteFilesAfterCommit(List<String> keys) {
         if (keys.isEmpty()) {
             return;
         }

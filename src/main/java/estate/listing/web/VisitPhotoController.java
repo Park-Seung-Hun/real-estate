@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,7 +21,7 @@ import estate.household.authz.Permission;
 import estate.listing.application.VisitPhotoService;
 
 /**
- * 임장 기록의 사진 업로드와 보기. 본문은 Content-Type이 아니라 내용으로 판단하므로 consumes를 두지 않는다. produces를 두면
+ * 임장 기록의 사진 업로드, 보기, 삭제. 업로드의 본문은 Content-Type이 아니라 내용으로 판단하므로 consumes를 두지 않는다. produces를 두면
  * 그림 요청의 Accept 때문에 오류 응답이 406으로 바뀔 수 있다.
  */
 @RestController
@@ -50,5 +51,12 @@ class VisitPhotoController {
     ResponseEntity<byte[]> view(@PathVariable String visitPhotoId, HouseholdMembership membership) {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).header(HttpHeaders.CONTENT_DISPOSITION, "inline")
                 .body(photos.read(membership.householdId(), PathIds.parse(visitPhotoId)));
+    }
+
+    @DeleteMapping("/api/v1/household/visit-photos/{visitPhotoId}")
+    @Access(Permission.VISIT_LOG_WRITE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@PathVariable String visitPhotoId, HouseholdMembership membership) {
+        photos.delete(membership.householdId(), membership.userId(), PathIds.parse(visitPhotoId));
     }
 }

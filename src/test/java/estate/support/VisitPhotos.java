@@ -139,9 +139,13 @@ public class VisitPhotos {
         return result.getResponse().getContentAsByteArray();
     }
 
-    /** Origin을 붙인 사진 삭제(DELETE). 상태 코드는 확인하지 않는다. */
+    /** Origin을 붙인 사진 삭제(DELETE) 요청. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder deleteRequest(String visitPhotoId) {
+        return Https.https(MockMvcRequestBuilders.delete(photoPath(visitPhotoId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN);
+    }
+
+    /** {@link #deleteRequest}를 이 사람의 쿠키로 보낸다. 상태 코드는 확인하지 않는다. */
     public static MvcResult delete(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
-        return mvc.perform(Https.https(MockMvcRequestBuilders.delete(photoPath(String.valueOf(visitPhotoId))))
-                .header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN).cookie(cookie)).andReturn();
+        return mvc.perform(deleteRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
     }
 }

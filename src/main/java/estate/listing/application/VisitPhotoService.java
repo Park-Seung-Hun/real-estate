@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import estate.common.crypto.ColumnCipher;
@@ -27,7 +28,8 @@ import estate.listing.photo.PhotoProperties;
 import estate.listing.photo.PhotoStore;
 
 /**
- * 임장 기록의 사진 업로드와 보기(008 research R3, R5). 파일 저장소를 호출하는 동안에는 트랜잭션도 행 잠금도 없다.
+ * 임장 기록의 사진 업로드, 보기, 삭제(008 research R3, R5). 업로드와 보기는 트랜잭션과 행 잠금 없이 파일 저장소를 호출하고,
+ * 삭제는 커밋한 뒤에 호출한다.
  * 사진의 내용과 메타데이터와 오브젝트 키는 로그에 쓰지 않는다.
  */
 @Service
@@ -42,6 +44,7 @@ public class VisitPhotoService {
     private final ListingRepository listings;
     private final VisitLogRepository logs;
     private final VisitPhotoRepository photos;
+    private final VisitPhotoFiles photoFiles;
     private final PhotoStore store;
     private final PhotoBucketPair pair;
     private final ColumnCipher cipher;
@@ -49,13 +52,15 @@ public class VisitPhotoService {
     private final int maxUploadBytes;
 
     VisitPhotoService(VisitLogService visitLogs, ListingService listingService, ListingRepository listings,
-            VisitLogRepository logs, VisitPhotoRepository photos, PhotoStore store, PhotoBucketPair pair,
-            ColumnCipher cipher, PlatformTransactionManager transactionManager, PhotoProperties properties) {
+            VisitLogRepository logs, VisitPhotoRepository photos, VisitPhotoFiles photoFiles, PhotoStore store,
+            PhotoBucketPair pair, ColumnCipher cipher, PlatformTransactionManager transactionManager,
+            PhotoProperties properties) {
         this.visitLogs = visitLogs;
         this.listingService = listingService;
         this.listings = listings;
         this.logs = logs;
         this.photos = photos;
+        this.photoFiles = photoFiles;
         this.store = store;
         this.pair = pair;
         this.cipher = cipher;
@@ -68,9 +73,7 @@ public class VisitPhotoService {
         // 잠그기 전의 확인은 거절할 요청의 파일을 저장하지 않으려는 것이고, 결과는 저장한 뒤의 트랜잭션이 정한다
         VisitLog visitLog = findLog(visitLogId);
         long complexId = complexId(householdId, visitLog);
-        if (!Objects.equals(visitLog.getAuthorId(), userId)) {
-            throw new ProblemException(ProblemCode.PERMISSION_DENIED);
-        }
+        requireAuthor(visitLog, userId);
         byte[] jpeg = readPhoto(body);
         requireAcceptable(householdId, complexId, visitLogId);
 
@@ -104,6 +107,18 @@ public class VisitPhotoService {
         return cipher.decryptBytes(stored, key);
     }
 
+    /** 가구 행 잠금, 구성원 확인, 매물 행 잠금 뒤에 사진과 기록을 읽는다. 작성자(403), 관심 단지(409) 순서로 확인한다. */
+    @Transactional
+    public void delete(long householdId, long userId, long visitPhotoId) {
+        listingService.shareHousehold(householdId, userId);
+        long complexId = photos.lockListing(householdId, visitPhotoId).orElseThrow(VisitPhotoService::notFound);
+        // 잠금을 기다리는 동안 삭제되었을 수 있어 잠근 뒤에 처음 읽는다
+        VisitPhoto photo = photos.findById(visitPhotoId).orElseThrow(VisitPhotoService::notFound);
+        requireAuthor(findLog(photo.getVisitLogId()), userId);
+        listingService.requireInterest(householdId, complexId);
+        photoFiles.deleteOne(visitPhotoId);
+    }
+
     private VisitLog findLog(long visitLogId) {
         return logs.findById(visitLogId).orElseThrow(VisitPhotoService::notFound);
     }
@@ -112,6 +127,12 @@ public class VisitPhotoService {
     private long complexId(long householdId, VisitLog visitLog) {
         return listings.findByHouseholdIdAndId(householdId, visitLog.getListingId())
                 .orElseThrow(VisitPhotoService::notFound).getComplexId();
+    }
+
+    private static void requireAuthor(VisitLog visitLog, long userId) {
+        if (!Objects.equals(visitLog.getAuthorId(), userId)) {
+            throw new ProblemException(ProblemCode.PERMISSION_DENIED);
+        }
     }
 
     private byte[] readPhoto(InputStream body) throws IOException {

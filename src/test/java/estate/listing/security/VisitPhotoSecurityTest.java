@@ -7,7 +7,6 @@ import static estate.support.LogCapture.atDebugLevel;
 import static estate.support.LogCapture.logSince;
 import static estate.support.ProblemExpectations.expectExactProblem;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -40,6 +39,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.ObjectMapper;
 
 import estate.common.crypto.ColumnCipher;
@@ -62,11 +62,11 @@ import estate.support.VisitPhotos.Photo;
 
 /**
  * 008 B1: 다른 가구의 사진과 기록은 없는 것과 같은 404다(FR-012).
- * 008 B2: 작성자가 아닌 사람(owner 포함)과 작성자가 비워진 기록의 업로드는 403이고 보기는 구성원 모두 된다. 나가거나 제거된 사람은 볼 수 없다(FR-010, FR-016).
- * 008 B3: 업로드와 보기가 거절되는 순서, 뺀 단지의 409, 본문을 읽기 전에 거절한 큰 업로드의 응답(FR-011, FR-013, research R3).
+ * 008 B2: 작성자가 아닌 사람(owner 포함)과 작성자가 비워진 기록의 업로드와 삭제는 403이고 보기는 구성원 모두 된다. 나가거나 제거된 사람은 볼 수 없다(FR-010, FR-016).
+ * 008 B3: 업로드와 보기와 삭제가 거절되는 순서, 뺀 단지의 409, 본문을 읽기 전에 거절한 큰 업로드의 응답(FR-011, FR-013, research R3).
  * 008 B7: 메타데이터, 오브젝트 키, 저장소 주소가 로그와 응답에 없다(FR-014, FR-019).
  * 008 B10: 저장된 파일은 암호문이고, 파일이나 행의 키를 다른 자리로 옮기면 사진이 나오지 않는다(FR-014, research R5).
- * 008 B11: 다른 데이터베이스와 짝지어진 버킷에는 업로드가 저장되지 않는다(FR-023, FR-024, research R7).
+ * 008 B11: 다른 데이터베이스와 짝지어진 버킷에는 업로드가 저장되지 않고, 삭제는 행만 삭제하고 파일을 남긴다(FR-023, FR-024, research R6, R7).
  * sendError로 끝나는 500과 Tomcat이 읽지 않은 본문을 다루는 방식은 실제 서버로, 나머지는 MockMvc로 본다. 사진은 모두 코드로 만든 가짜다.
  */
 @LoginIntegrationTest
@@ -95,6 +95,11 @@ class VisitPhotoSecurityTest {
     private static final byte[] NOT_A_PHOTO = (Jpegs.MARKER + " 사진이 아닌 본문").getBytes(StandardCharsets.UTF_8);
     /** 아무 데도 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값. */
     private static final List<String> MISSING = List.of(String.valueOf(Long.MAX_VALUE), "0", "abc", "9223372036854775808");
+    private static final String OTHER_ORIGIN = "https://evil.example.com";
+    /** 이 데이터베이스의 것이 아닌 표식. */
+    private static final String OTHER_FINGERPRINT = "1234567890123456789/other_database";
+    /** 짝이 다르다는 경고의 글. */
+    private static final String MISMATCH_WARNING = "사진 버킷이 다른 데이터베이스와 짝지어져 있습니다";
     private static final String BOUNDARY = "photo-boundary";
     private static final String MULTIPART = MediaType.MULTIPART_FORM_DATA_VALUE + "; boundary=" + BOUNDARY;
     /** boundary가 없는 것과 있는 것. */
@@ -264,13 +269,13 @@ class VisitPhotoSecurityTest {
     @Test
     @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 가구를 나가면 그 사진의 보기가 403 NO_HOUSEHOLD, 다른 가구에 들어간 뒤에는 404이고, 남은 owner는 그대로 본다")
     void memberWhoLeftCannotView() throws Exception {
-        expectNotViewableAfter(write(delete("/api/v1/household/membership"), member));
+        expectNotViewableAfter(write(MockMvcRequestBuilders.delete("/api/v1/household/membership"), member));
     }
 
     @Test
     @DisplayName("008/FR-016 008/US3-6: 사진이 있는 기록을 남긴 member가 제거되면 그 사진의 보기가 403 NO_HOUSEHOLD, 다른 가구에 들어간 뒤에는 404이고, 남은 owner는 그대로 본다")
     void removedMemberCannotView() throws Exception {
-        expectNotViewableAfter(write(delete("/api/v1/household/members/" + member.userId()), owner));
+        expectNotViewableAfter(write(MockMvcRequestBuilders.delete("/api/v1/household/members/" + member.userId()), owner));
     }
 
     @Test
@@ -396,7 +401,7 @@ class VisitPhotoSecurityTest {
 
         for (MvcResult result : List.of(uploaded, list, viewed)) {
             assertThat(wholeOf(result)).as(result.getRequest().getMethod() + " " + result.getRequest().getRequestURI())
-                    .doesNotContain(photo.key(), photo.key().substring(photo.key().indexOf('/') + 1), endpoint, bucket);
+                    .doesNotContain(photo.key(), uuidOf(photo), endpoint, bucket);
         }
         expectHeader(viewed, HttpHeaders.CONTENT_TYPE, "image/jpeg");
         expectHeader(viewed, "X-Content-Type-Options", "nosniff");
@@ -446,24 +451,23 @@ class VisitPhotoSecurityTest {
         List<Map<String, Object>> before = photos.expectExactly(kept);
         String fingerprint = photos.fingerprint();
         assertThat(store.marker()).as("전제: 첫 업로드 뒤에는 짝이 맞다").contains(fingerprint);
-        String otherFingerprint = "1234567890123456789/other_database";
-        store.putMarker(otherFingerprint);
+        store.putMarker(OTHER_FINGERPRINT);
         int logStart = output.getAll().length();
 
         HttpResponse<String> rejected = uploadToServer(owner, String.valueOf(log), PHOTO);
 
         expectExactProblem(rejected, 500, SERVER_ERROR);
         photos.expectOnly(before, kept);
-        assertThat(store.marker()).as("표식이 그대로").contains(otherFingerprint);
+        assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
         expectViewed(owner, uploaded, PHOTO);
         expectExactProblem(upload(owner, log, NOT_A_PHOTO), 400, INVALID_PHOTO);
         expectExactProblem(upload(owner, othersLog, PHOTO), 403, VisitLogSecurityTest.PERMISSION_DENIED);
 
         String logged = logSince(logStart, output);
-        assertThat(logged.lines().filter(line -> line.contains("사진 버킷이 다른 데이터베이스와 짝지어져 있습니다")))
+        assertThat(logged.lines().filter(line -> line.contains(MISMATCH_WARNING)))
                 .as("거절한 업로드의 경고 한 줄. 보기와 앞에서 거절된 업로드는 표식을 확인하지 않는다").hasSize(1).allMatch(line -> line.contains("WARN"));
-        assertThat(logged).doesNotContain(fingerprint, otherFingerprint);
-        assertThat(wholeOf(rejected)).doesNotContain(fingerprint, otherFingerprint);
+        assertThat(logged).doesNotContain(fingerprint, OTHER_FINGERPRINT);
+        assertThat(wholeOf(rejected)).doesNotContain(fingerprint, OTHER_FINGERPRINT);
     }
 
     @Test
@@ -489,6 +493,161 @@ class VisitPhotoSecurityTest {
         expectExactProblem(uploadToServer(owner, String.valueOf(log), PHOTO), 500, SERVER_ERROR);
 
         photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-012 008/SC-004 008/US2-4: 다른 가구의 사진의 삭제는 없는 번호, 0, 숫자가 아닌 값, long 범위를 넘는 값과 글자까지 같은 404이고 사진 행과 파일이 그대로이며, 작성자의 같은 삭제는 204다")
+    void otherHouseholdCannotDelete() throws Exception {
+        List<Photo> kept = List.of(photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO));
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+
+        List<String> bodies = new ArrayList<>();
+        for (String id : idsWith(kept.getFirst().id())) {
+            MvcResult result = send(VisitPhotos.deleteRequest(id), world.ownerB());
+            expectExactProblem(result, 404, ResponseOrderSecurityTest.NOT_FOUND);
+            bodies.add(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        }
+
+        assertThat(bodies).as("모든 404 본문이 글자까지 같다").hasSize(5).containsOnly(bodies.getFirst());
+        photos.expectOnly(before, kept);
+        expectDeleted(owner, kept.getFirst());
+        photos.expectOnly(before, List.of());
+    }
+
+    @Test
+    @DisplayName("008/FR-010 008/SC-004 008/US2-4: owner와 member가 서로의 사진이나 작성자가 비워진 기록의 사진을 삭제하면 403 PERMISSION_DENIED이고 사진 행과 파일이 그대로이며, 자기 사진의 삭제는 204이고 그 사진만 없어진다")
+    void onlyTheAuthorCanDelete() throws Exception {
+        Photo ownerPhoto = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        Photo memberPhoto = photos.insert(VisitLogs.create(mvc, member.cookie(), listing, today), PHOTO);
+        Photo left = photos.insert(new VisitLogs(jdbc).insert(listing, null, today, null, null, new LinkedHashMap<>(), clock.instant()), PHOTO);
+        List<Photo> kept = List.of(ownerPhoto, memberPhoto, left);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+
+        for (Photo photo : List.of(memberPhoto, left)) {
+            expectExactProblem(delete(owner, photo), 403, VisitLogSecurityTest.PERMISSION_DENIED);
+        }
+        for (Photo photo : List.of(ownerPhoto, left)) {
+            expectExactProblem(delete(member, photo), 403, VisitLogSecurityTest.PERMISSION_DENIED);
+        }
+        photos.expectOnly(before, kept);
+
+        expectDeleted(owner, ownerPhoto);
+        expectDeleted(member, memberPhoto);
+        photos.expectOnly(before, List.of(left));
+    }
+
+    @Test
+    @DisplayName("008/FR-011: 사진의 삭제는 로그인 없음 401, 다른 Origin 403 ORIGIN_REJECTED, 가구 없음 403 NO_HOUSEHOLD의 순서로 거절되고, 작성자도 다른 Origin이면 403이며 사진 행과 파일이 그대로다")
+    void deletionRequiresLoginOriginAndHousehold() throws Exception {
+        List<Photo> kept = List.of(photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO));
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+
+        // 앞 단계에 걸리는 요청은 뒤 단계에도 걸린다. 순서가 바뀌면 본문이 달라진다
+        expectExactProblem(mvc.perform(deleteFromOtherOrigin(kept.getFirst())).andReturn(), 401, ResponseOrderSecurityTest.UNAUTHENTICATED);
+        for (Person person : List.of(world.loner(), owner)) {
+            expectExactProblem(send(deleteFromOtherOrigin(kept.getFirst()), person), 403, ListingLocationSecurityTest.ORIGIN_REJECTED);
+        }
+        expectExactProblem(delete(world.loner(), kept.getFirst()), 403, ResponseOrderSecurityTest.NO_HOUSEHOLD);
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-011 008/FR-013 008/US2-5: 뺀 단지의 내 사진의 삭제는 409 COMPLEX_NOT_INTEREST, 같은 가구의 남의 사진의 삭제는 403 PERMISSION_DENIED이고 사진 행과 파일이 그대로다")
+    void deletionInRemovedComplexIsConflict() throws Exception {
+        Photo mine = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        Photo others = photos.insert(VisitLogs.create(mvc, member.cookie(), listing, today), PHOTO);
+        List<Photo> kept = List.of(mine, others);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+        Complexes.removeInterest(mvc, owner, complex);
+
+        expectExactProblem(delete(owner, mine), 409, RemovedComplexSecurityTest.COMPLEX_NOT_INTEREST);
+        expectExactProblem(delete(owner, others), 403, VisitLogSecurityTest.PERMISSION_DENIED);
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-008 008/FR-012: 200으로 보이던 내 사진을 삭제하면 그 사진의 보기가 404 NOT_FOUND다")
+    void deletedPhotoIsNotFound() throws Exception {
+        Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        expectViewed(owner, photo.id(), PHOTO);
+
+        expectDeleted(owner, photo);
+
+        expectExactProblem(view(owner, photo.id()), 404, ResponseOrderSecurityTest.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("008/FR-024 008/US1-19: 표식이 다른 fingerprint면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일과 표식은 그대로이고 저장소에 삭제를 요청하지 않는다. 짝이 다르다는 WARN이 한 줄이고 두 fingerprint와 오브젝트 키가 로그에 없다")
+    void mismatchedBucketKeepsFileOfDeletedPhoto(CapturedOutput output) throws Exception {
+        Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        store.putMarker(OTHER_FINGERPRINT);
+        int logStart = output.getAll().length();
+
+        expectDeletedWithoutFile(photo);
+
+        assertThat(store.marker()).as("표식이 그대로").contains(OTHER_FINGERPRINT);
+        String logged = logSince(logStart, output);
+        assertThat(logged.lines().filter(line -> line.contains(MISMATCH_WARNING))).hasSize(1).allMatch(line -> line.contains("WARN"));
+        assertThat(logged).doesNotContain(photos.fingerprint(), OTHER_FINGERPRINT, photo.key());
+    }
+
+    @Test
+    @DisplayName("008/FR-024: 표식이 없으면 내 사진의 삭제는 204이고 사진 행만 없어지며 파일은 그대로이고 저장소에 삭제를 요청하지 않으며 표식이 만들어지지 않는다")
+    void unpairedBucketKeepsFileOfDeletedPhoto() throws Exception {
+        Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
+        store.removeMarker();
+
+        expectDeletedWithoutFile(photo);
+
+        assertThat(store.marker()).as("표식을 만들지 않는다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("008/FR-019 008/SC-007: estate 로거를 DEBUG로 바꿔도 사진 삭제의 성공과 파일 삭제 실패(204이고 파일이 남음)의 로그에 오브젝트 키가 없다")
+    void deletionLeaksNoKey(CapturedOutput output) throws Throwable {
+        long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
+        Photo deleted = photos.insert(log, PHOTO);
+        Photo fileKept = photos.insert(log, PHOTO);
+        int logStart = output.getAll().length();
+
+        atDebugLevel(output, () -> {
+            expectDeleted(owner, deleted);
+            assertThat(store.keys()).as("성공한 삭제").containsExactly(fileKept.key());
+            store.failNext();
+            expectDeleted(owner, fileKept);
+        });
+
+        assertThat(store.deleteCalls()).as("전제: 두 번 모두 파일 삭제를 요청했다").containsExactly(List.of(deleted.key()), List.of(fileKept.key()));
+        assertThat(store.keys()).as("전제: 파일 삭제가 실패했다").containsExactly(fileKept.key());
+        assertThat(logSince(logStart, output)).contains("사진 파일 1개를 삭제하지 못했습니다").doesNotContain(uuidOf(deleted), uuidOf(fileKept));
+    }
+
+    /** 작성자 owner의 삭제가 204이고 사진 행이 없으며, 파일은 그대로이고 저장소가 삭제 요청을 받지 않았다. */
+    private void expectDeletedWithoutFile(Photo photo) throws Exception {
+        photos.expectExactly(List.of(photo));
+        expectDeleted(owner, photo);
+        assertThat(jdbc.sql("select count(*) from visit_photo").query(Long.class).single()).as("사진 행").isZero();
+        assertThat(store.keys()).as("파일이 그대로").containsExactly(photo.key());
+        assertThat(store.deleteCalls()).as("저장소가 받은 삭제").isEmpty();
+    }
+
+    private void expectDeleted(Person author, Photo photo) throws Exception {
+        assertThat(delete(author, photo).getResponse().getStatus()).as("사진 삭제").isEqualTo(204);
+    }
+
+    private MvcResult delete(Person person, Photo photo) throws Exception {
+        return VisitPhotos.delete(mvc, person.cookie(), photo.id());
+    }
+
+    private static MockHttpServletRequestBuilder deleteFromOtherOrigin(Photo photo) {
+        return https(MockMvcRequestBuilders.delete(VisitPhotos.photoPath(String.valueOf(photo.id())))).header(HttpHeaders.ORIGIN, OTHER_ORIGIN);
+    }
+
+    /** 오브젝트 키에서 가구 번호를 뺀 부분. */
+    private static String uuidOf(Photo photo) {
+        return photo.key().substring(photo.key().indexOf('/') + 1);
     }
 
     /** member가 사진이 있는 기록을 남기고 가구를 떠나면 403 NO_HOUSEHOLD, 다른 가구에 들어간 뒤에는 404이고 남은 owner는 그대로 본다. */
@@ -594,7 +753,7 @@ class VisitPhotoSecurityTest {
     }
 
     private static MockHttpServletRequestBuilder uploadFromOtherOrigin(long visitLogId) {
-        return https(post(VisitPhotos.uploadPath(String.valueOf(visitLogId)))).header(HttpHeaders.ORIGIN, "https://evil.example.com")
+        return https(post(VisitPhotos.uploadPath(String.valueOf(visitLogId)))).header(HttpHeaders.ORIGIN, OTHER_ORIGIN)
                 .contentType(MediaType.IMAGE_JPEG).content(NOT_A_PHOTO);
     }
 
