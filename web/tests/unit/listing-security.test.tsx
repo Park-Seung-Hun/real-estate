@@ -1407,6 +1407,7 @@ describe('기록 목록, 작성 화면, 수정 화면 요청의 응답(007/FR-00
     it('008/US2-5: 사진 삭제의 409 COMPLEX_NOT_INTEREST면 문구 없이 바로 단지 상세로 replace 한다', () => expectComplexAfter409(deletePhoto))
 
     it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 204는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, noContent))
+    it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 409는 화면을 옮기지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, complexNotInterest))
     it('008/FR-021: 첫 화면으로 돌아간 뒤 온 사진 삭제의 500은 문구를 보이지 않고 매물과 단지를 다시 읽지 않는다', () => expectHomeKeptAfterChange(deletePhoto, serverError))
   })
 })
