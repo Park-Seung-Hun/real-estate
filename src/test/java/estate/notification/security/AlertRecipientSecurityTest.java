@@ -272,7 +272,7 @@ class AlertRecipientSecurityTest {
     void turnedOffBeforeSending() throws Exception {
         Recipient member = joinEligible(login("off", true));
         leaveUnsent(member);
-        settings.save(member.person().userId(), false);
+        settings.save(member.person().userId(), false, true, 24);
 
         expectHeldBack(member);
     }
@@ -322,8 +322,8 @@ class AlertRecipientSecurityTest {
     void turnedOffAndOnBeforeSending() throws Exception {
         Recipient member = joinEligible(login("off-on", true));
         leaveUnsent(member);
-        settings.save(member.person().userId(), false);
-        settings.save(member.person().userId(), true);
+        settings.save(member.person().userId(), false, true, 24);
+        settings.save(member.person().userId(), true, true, 24);
 
         expectHeldBack(member);
     }

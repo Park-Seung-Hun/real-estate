@@ -39,15 +39,20 @@ public class NotificationSettings {
                 .update();
     }
 
-    /** 행이 없으면 만들지 않고 기본값(켜짐)이다. */
+    public record Settings(boolean tradeAlertOn, boolean visitAlertOn, int visitAlertLeadHours) {}
+
+    /** 행이 없으면 만들지 않고 기본값(거래 알림과 방문 알림 켜짐, 24시간 전)이다. */
     @Transactional(readOnly = true)
-    public boolean tradeAlertOn(long userId) {
-        return settings.findById(userId).map(NotificationSetting::isTradeAlertOn).orElse(true);
+    public Settings find(long userId) {
+        return settings.findById(userId)
+                .map(setting -> new Settings(setting.isTradeAlertOn(), setting.isVisitAlertOn(),
+                        setting.getVisitAlertLeadHours()))
+                .orElse(new Settings(true, true, 24));
     }
 
     /** 지금은 잠그기 전에 읽는다. 겹친 켜기 둘 뒤에는 먼저 처리한 요청의 시각이 남는다(research R8). */
     @Transactional
-    public void save(long userId, boolean tradeAlertOn) {
+    public void save(long userId, boolean tradeAlertOn, boolean visitAlertOn, int visitAlertLeadHours) {
         Instant now = clock.instant();
         ensure(userId);
         NotificationSetting setting = settings.findByIdForUpdate(userId).orElseThrow();
@@ -56,6 +61,7 @@ public class NotificationSettings {
         } else {
             setting.turnOff();
         }
+        setting.changeVisitAlert(visitAlertOn, visitAlertLeadHours);
     }
 
     /** 그 매물들의 방문 알림 발송 기록을 수신자와 관계없이 삭제한다. 매물 행 삭제보다 먼저 부른다. */

@@ -29,7 +29,7 @@ import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
 
-/** 알림 설정 조회와 저장의 시나리오(009 US2). 확인 순서와 틀린 본문의 pointer와 문구는 NotificationSettingSecurityTest가 본다. */
+/** 알림 설정 조회와 저장의 시나리오(009 US2, 010 US2). 확인 순서와 틀린 본문의 pointer와 문구는 NotificationSettingSecurityTest가 본다. */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
 class NotificationSettingsApiTest {
@@ -58,24 +58,42 @@ class NotificationSettingsApiTest {
     @Test
     @DisplayName("009/US2-2: 켜진 사람이 끄고 저장한 뒤 다시 조회하면 꺼져 있다")
     void turnedOffStaysOff() throws Exception {
-        expectSettings(person, true, true);
+        expectSettings(person, true, true, 24, true);
 
-        save(person, false);
+        save(person, false, true, 24);
 
-        expectSettings(person, false, true);
+        expectSettings(person, false, true, 24, true);
+    }
+
+    @Test
+    @DisplayName("010/US2-3 010/US2-4: 시점을 3으로 저장하고 다시 조회하면 3이고, 방문 알림을 끄고 48로 저장하고 다시 조회하면 꺼짐과 48이다")
+    void savedVisitAlertIsReadBack() throws Exception {
+        save(person, true, true, 3);
+        expectSettings(person, true, true, 3, true);
+
+        save(person, true, false, 48);
+        expectSettings(person, true, false, 48, true);
     }
 
     @Test
     @DisplayName("009/US2-5 009/FR-018: 이메일이 검증되지 않은 사람의 조회는 emailVerified가 false이고, 끄는 저장은 204이며 다시 조회하면 꺼져 있다")
     void unverifiedPersonCanSave() throws Exception {
-        String id = "unverified-" + UUID.randomUUID();
-        Person unverified = households.newPerson(GoogleAccount.of(id, id + "@example.com").withEmailVerified(false));
-        households.createHousehold(unverified);
-        expectSettings(unverified, true, false);
+        Person unverified = unverifiedPerson();
+        expectSettings(unverified, true, true, 24, false);
 
-        save(unverified, false);
+        save(unverified, false, true, 24);
 
-        expectSettings(unverified, false, false);
+        expectSettings(unverified, false, true, 24, false);
+    }
+
+    @Test
+    @DisplayName("010/US2-9: 이메일이 검증되지 않은 사람이 방문 알림을 끄고 시점을 바꾸는 저장도 204이고 다시 조회하면 바뀌어 있다")
+    void unverifiedPersonCanSaveTheVisitAlert() throws Exception {
+        Person unverified = unverifiedPerson();
+
+        save(unverified, true, false, 3);
+
+        expectSettings(unverified, true, false, 3, false);
     }
 
     @Test
@@ -83,9 +101,21 @@ class NotificationSettingsApiTest {
     void readWithoutRowDoesNotCreateIt() throws Exception {
         deleteSetting();
 
-        expectSettings(person, true, true);
+        expectSettings(person, true, true, 24, true);
 
         assertThat(households.alertSetting(person.userId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("010/FR-012: 설정 행이 없는 사람의 조회는 200에 방문 알림 켜짐과 24이고 행을 만들지 않으며, 저장하면 보낸 값의 행이 생긴다")
+    void visitAlertWithoutRow() throws Exception {
+        deleteSetting();
+
+        expectSettings(person, true, true, 24, true);
+        assertThat(households.alertSetting(person.userId())).as("조회 뒤의 행").isEmpty();
+
+        save(person, false, false, 3);
+        assertThat(households.alertSetting(person.userId())).contains(new AlertSetting(null, false, 3));
     }
 
     @Test
@@ -94,7 +124,7 @@ class NotificationSettingsApiTest {
         deleteSetting();
         Instant savedAt = clock.freezeLater(60);
 
-        save(person, true);
+        save(person, true, true, 24);
 
         assertThat(households.alertSetting(person.userId())).contains(new AlertSetting(savedAt));
     }
@@ -104,19 +134,30 @@ class NotificationSettingsApiTest {
     void turnOffWithoutRowCreatesIt() throws Exception {
         deleteSetting();
 
-        save(person, false);
+        save(person, false, true, 24);
 
         assertThat(households.alertSetting(person.userId())).contains(new AlertSetting(null));
     }
 
-    private void expectSettings(Person who, boolean tradeAlertOn, boolean emailVerified) throws Exception {
-        ResultActions settings = mvc.perform(secure(get(PATH), who)).andExpect(status().isOk());
-        settings.andExpect(jsonPath("$.tradeAlertOn").value(tradeAlertOn)).andExpect(jsonPath("$.emailVerified").value(emailVerified));
+    /** 이메일이 검증되지 않은 채 가구를 만든 사람. */
+    private Person unverifiedPerson() throws Exception {
+        String id = "unverified-" + UUID.randomUUID();
+        Person unverified = households.newPerson(GoogleAccount.of(id, id + "@example.com").withEmailVerified(false));
+        households.createHousehold(unverified);
+        return unverified;
     }
 
-    private void save(Person who, boolean tradeAlertOn) throws Exception {
-        mvc.perform(write(put(PATH), who).contentType(MediaType.APPLICATION_JSON).content("{\"tradeAlertOn\": " + tradeAlertOn + "}"))
-                .andExpect(status().isNoContent());
+    private void expectSettings(Person who, boolean tradeAlertOn, boolean visitAlertOn, int visitAlertLeadHours, boolean emailVerified)
+            throws Exception {
+        ResultActions settings = mvc.perform(secure(get(PATH), who)).andExpect(status().isOk());
+        settings.andExpect(jsonPath("$.tradeAlertOn").value(tradeAlertOn)).andExpect(jsonPath("$.visitAlertOn").value(visitAlertOn))
+                .andExpect(jsonPath("$.visitAlertLeadHours").value(visitAlertLeadHours)).andExpect(jsonPath("$.emailVerified").value(emailVerified));
+    }
+
+    private void save(Person who, boolean tradeAlertOn, boolean visitAlertOn, int visitAlertLeadHours) throws Exception {
+        String body = "{\"tradeAlertOn\": " + tradeAlertOn + ", \"visitAlertOn\": " + visitAlertOn
+                + ", \"visitAlertLeadHours\": " + visitAlertLeadHours + "}";
+        mvc.perform(write(put(PATH), who).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
     }
 
     /** 로그인이 만든 설정 행을 SQL로 삭제한다. */
