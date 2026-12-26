@@ -1233,7 +1233,7 @@ class LockOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-017: 매물 행 잠금 뒤에 기록 삭제, 그 기록의 사진 삭제가 줄 서면 기록 삭제가 204, 사진 삭제가 404 NOT_FOUND이고 사진 행과 파일이 없다(사진 삭제의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(2)에서, 잠근 뒤 사진을 다시 읽지 않으면 404가 아니게 되어 실패)")
+    @DisplayName("008/FR-017: 매물 행 잠금 뒤에 기록 삭제, 그 기록의 사진 삭제가 줄 서면 기록 삭제가 204, 사진 삭제가 404 NOT_FOUND이고 사진 행과 파일이 없다(사진 삭제의 매물 행 for update를 지우면 기다리지 않아 awaitWaiting(2)에서, 잠근 뒤 사진과 기록을 모두 다시 읽지 않으면 404가 아니게 되어 실패)")
     void photoDeletionAfterLogDeletionIsNotFound() throws Exception {
         World w = households.world();
         long listing = listingWithInterest(w);

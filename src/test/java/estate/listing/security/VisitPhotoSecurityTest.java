@@ -568,7 +568,7 @@ class VisitPhotoSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-008 008/FR-012: 200으로 보이던 내 사진을 삭제하면 그 사진의 보기가 404 NOT_FOUND다")
+    @DisplayName("008/FR-008: 200으로 보이던 내 사진을 삭제하면 그 사진의 보기가 404 NOT_FOUND다")
     void deletedPhotoIsNotFound() throws Exception {
         Photo photo = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today), PHOTO);
         expectViewed(owner, photo.id(), PHOTO);
