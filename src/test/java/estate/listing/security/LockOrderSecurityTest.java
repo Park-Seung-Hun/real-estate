@@ -41,6 +41,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -1136,13 +1137,16 @@ class LockOrderSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-017: 업로드가 파일을 저장하는 동안 다른 연결이 가구 행과 매물 행을 기다리지 않고 잠글 수 있고 업로드는 201이다(두 행 가운데 하나라도 잠근 채 파일을 저장하면 for update nowait가 실패)")
+    @DisplayName("008/FR-017: 업로드가 파일을 저장하는 동안 트랜잭션이 없고 다른 연결이 가구 행과 매물 행을 기다리지 않고 잠글 수 있으며 업로드는 201이다(두 행 가운데 하나라도 잠근 채 파일을 저장하면 for update nowait가 실패)")
     void rowsAreNotLockedWhileSavingFile() throws Exception {
         World w = households.world();
         long listing = listingWithInterest(w);
         long log = savedLog(w.memberA(), listing, -1);
         List<String> locked = new ArrayList<>();
+        List<Boolean> inTransaction = new ArrayList<>();
         store.duringSave(() -> {
+            // 저장하는 동작은 업로드 요청의 스레드에서 실행된다
+            inTransaction.add(TransactionSynchronizationManager.isActualTransactionActive());
             try (HouseholdLock other = openTransaction(w)) {
                 other.execute("select id from household where id = " + w.householdA() + " for update nowait");
                 locked.add("가구");
@@ -1155,6 +1159,7 @@ class LockOrderSecurityTest {
 
         MvcResult upload = upload(w.memberA(), log);
 
+        assertThat(inTransaction).as("파일을 저장하는 동안 업로드의 트랜잭션").containsExactly(false);
         assertThat(locked).as("파일을 저장하는 동안 잠근 행").containsExactly("가구", "매물");
         expectStatus(upload, 201);
     }
