@@ -44,12 +44,27 @@ import estate.listing.photo.PhotoStore;
  */
 public class VisitPhotos {
 
-    /** 사진 행의 번호와 오브젝트 키. */
-    public record Photo(long id, String key) {
+    /** 사진 행의 번호와 오브젝트 키, 축소본 파일도 있는지. 축소본이 있는지는 테스트가 정한다. */
+    public record Photo(long id, String key, boolean thumbnail) {
+
+        /** 축소본이 없는 사진. */
+        public Photo(long id, String key) {
+            this(id, key, false);
+        }
 
         /** 오브젝트 키에서 가구 번호를 뺀 부분. */
         public String uuid() {
             return key.substring(key.indexOf('/') + 1);
+        }
+
+        /** 이 사진의 파일 키: 사진, 축소본이 있으면 그다음에 축소본. 접미사는 운영 코드에서 가져오지 않는다(바뀌면 저장된 축소본을 잃는다). */
+        public List<String> keys() {
+            return thumbnail ? List.of(key, key + "-thumbnail") : List.of(key);
+        }
+
+        /** 축소본을 이어 붙여 업로드한 사진을 두 키의 사진으로. */
+        public Photo withThumbnail() {
+            return new Photo(id, key, true);
         }
     }
 
@@ -104,7 +119,20 @@ public class VisitPhotos {
         return photo;
     }
 
-    /** 이 기록의 사진 행을 번호 오름차순으로. */
+    /** 작은 가짜 사진과 그보다 작은 가짜 축소본을 넣는다. */
+    public Photo insertWithThumbnail(long visitLogId) {
+        return insertWithThumbnail(visitLogId, Jpegs.baseline(8, 8), Jpegs.baseline(4, 4));
+    }
+
+    /** {@link #insert(long, byte[])}에 더해, 축소본도 자기 키를 추가 인증 데이터로 암호화해 넣는다. */
+    public Photo insertWithThumbnail(long visitLogId, byte[] jpeg, byte[] thumbnail) {
+        Photo photo = insert(visitLogId, jpeg).withThumbnail();
+        String thumbnailKey = photo.keys().getLast();
+        store.put(thumbnailKey, cipher.encrypt(thumbnail, thumbnailKey));
+        return photo;
+    }
+
+    /** 이 기록의 사진 행을 번호 오름차순으로. 축소본이 없는 사진으로 준다. */
     public List<Photo> rows(long visitLogId) {
         return jdbc.sql("select id, storage_key from visit_photo where visit_log_id = :id order by id").param("id", visitLogId)
                 .query((rs, n) -> new Photo(rs.getLong("id"), rs.getString("storage_key"))).list();
@@ -115,7 +143,8 @@ public class VisitPhotos {
         List<Map<String, Object>> rows = allRows();
         assertThat(rows).as("지금 있는 사진 행").extracting(row -> row.get("id"))
                 .containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::id).toList());
-        assertThat(store.keys()).as("지금 있는 파일").containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::key).toList());
+        assertThat(store.keys()).as("지금 있는 파일")
+                .containsExactlyInAnyOrderElementsOf(photos.stream().flatMap(photo -> photo.keys().stream()).toList());
         return rows;
     }
 
@@ -124,7 +153,8 @@ public class VisitPhotos {
         Set<Long> ids = kept.stream().map(Photo::id).collect(Collectors.toSet());
         assertThat(allRows()).as("남을 사진의 행만 그대로 있다")
                 .isEqualTo(before.stream().filter(row -> ids.contains(row.get("id"))).toList()).hasSize(kept.size());
-        assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
+        assertThat(store.keys()).as("남을 사진의 파일만 있다")
+                .containsExactlyInAnyOrderElementsOf(kept.stream().flatMap(photo -> photo.keys().stream()).toList());
     }
 
     /** 이 테이블의 행 삭제를 트리거로 실패시키는 동안 보낸 삭제 요청이 그 실패로 끝나고, 기록 행과 사진 행과 파일이 그대로이며 저장소가 삭제 요청을 받지 않았다. */
@@ -159,7 +189,8 @@ public class VisitPhotos {
         assertThat(mvc.perform(deletion).andReturn().getResponse().getStatus()).as("삭제").isEqualTo(204);
 
         assertThat(allRows()).as("사진 행").isEmpty();
-        assertThat(store.keys()).as("파일이 그대로").containsExactlyInAnyOrderElementsOf(keys);
+        assertThat(store.keys()).as("파일이 그대로")
+                .containsExactlyInAnyOrderElementsOf(photos.stream().flatMap(photo -> photo.keys().stream()).toList());
         assertThat(store.marker()).as("표식이 그대로").isEqualTo(marker);
         assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("저장소가 받은 삭제. 짝을 확인하지 못하면 없다")
                 .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS ? keys : List.of());

@@ -70,6 +70,11 @@ public final class Jpegs {
                 segment(0xFE, MARKER.getBytes(StandardCharsets.US_ASCII)));
     }
 
+    /** 축소본까지 있는 업로드 본문: 사진 바이트 바로 뒤에 축소본 바이트. */
+    public static byte[] withThumbnail(byte[] photo, byte[] thumbnail) {
+        return concat(photo, thumbnail);
+    }
+
     /** 푼 그림의 모든 픽셀(왼쪽 위부터 한 줄씩). */
     public static int[] pixels(byte[] jpeg) {
         try {
