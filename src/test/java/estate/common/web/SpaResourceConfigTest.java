@@ -180,7 +180,7 @@ class SpaResourceConfigTest {
     }
 
     @Test
-    @DisplayName("011/US4-4 011/FR-021 실서버: 30일이 지난 세션으로 /assets/../api/v1/me 를 요청하면 200이 아니고 이메일과 표시 이름이 없다")
+    @DisplayName("011/US4-4 011/FR-021 실서버: 30일이 지난 세션으로 /assets/../api/v1/me 를 요청하면 200이 아니고 이메일과 표시 이름이 없으며 세션이 정리된다")
     void assetPrefixDoesNotBypassExpiry() throws Exception {
         String id = UUID.randomUUID().toString();
         GoogleAccount account = GoogleAccount.of("spa-" + id, "spa-" + id + "@example.com");
@@ -194,6 +194,8 @@ class SpaResourceConfigTest {
 
         assertThat(response.statusCode()).isNotEqualTo(200);
         assertThat(response.body()).doesNotContain(account.email(), account.name());
+        // 방화벽이 이 주소를 거절하므로 위의 단언은 필터가 건너뛰어도 참이다. 필터가 본 것은 세션의 삭제로만 드러난다
+        assertThat(sessions.exists(SessionRows.idOfCookie(session))).as("화면 파일이 아닌 요청은 만료된 세션을 정리한다").isFalse();
     }
 
     @Test
