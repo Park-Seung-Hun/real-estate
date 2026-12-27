@@ -126,7 +126,7 @@ async function saveLog(page: Page) {
   await expect(button(page, '매물 수정')).toBeVisible({ timeout: 30_000 })
 }
 
-// 저장된 사진이 이 순서로 이것뿐이고, 그림이 풀렸다. 사진은 저장된 그림의 가로 크기(naturalWidth)로 구별한다.
+// 저장된 사진이 이 순서로 이것뿐이고, 그림이 풀렸다. 사진은 작은 그림의 가로 크기(naturalWidth)로 구별한다.
 async function expectSaved(page: Page, widths: number[]) {
   await expect(saved(page)).toHaveCount(widths.length)
   for (const [i, width] of widths.entries()) {
@@ -136,10 +136,14 @@ async function expectSaved(page: Page, widths: number[]) {
   }
 }
 
-test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 회전을 반영하고 2,048로 줄이고 메타데이터를 삭제해 저장하며 사진이 아닌 파일은 뺌', async ({
+test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 011/US3-1 011/US3-2 011/US3-3 011/FR-009 회전을 반영하고 2,048로 줄이고 메타데이터를 삭제해 저장하며 사진이 아닌 파일은 뺌', async ({
   page,
 }) => {
   const violations = watchCspViolations(page)
+  const uploads: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/photos')) uploads.push(request.url())
+  })
   await openNewLog(page)
   const rotated = withExif(await draw(page, 'image/jpeg', 400, 200), 6, FAKE_TEXT)
   const large = withPngText(await draw(page, 'image/png', 4000, 3000), FAKE_TEXT)
@@ -157,12 +161,14 @@ test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 회전을 �
 
   await test.step('저장하면 두 장이 고른 순서로 매물 상세에 보임', async () => {
     await saveLog(page)
-    await expectSaved(page, [200, 2048])
+    await expectSaved(page, [192, 384])
+    expect(uploads).toHaveLength(2)
   })
 
-  await test.step('보기 경로로 받은 사진의 크기, 방향, 메타데이터', async () => {
+  await test.step('보기 경로로 받은 사진과 축소본의 크기, 방향, 메타데이터', async () => {
     const responses: APIResponse[] = []
-    for (const path of await savedPaths(page)) responses.push(await page.request.get(path))
+    const paths = await savedPaths(page)
+    for (const path of [...paths, ...paths.map((path) => `${path}/thumbnail`)]) responses.push(await page.request.get(path))
     for (const response of responses) {
       expect(response.status()).toBe(200)
       expect((await response.body()).includes(FAKE_TEXT)).toBe(false)
@@ -170,6 +176,8 @@ test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 회전을 �
     // 오른쪽으로 90도 돌면 왼쪽의 빨강이 위로 간다
     expect(await decode(page, responses[0])).toEqual({ width: 200, height: 400, topRight: 'red', bottomLeft: 'blue' })
     expect(await decode(page, responses[1])).toEqual({ width: 2048, height: 1536, topRight: 'blue', bottomLeft: 'red' })
+    expect(await decode(page, responses[2])).toEqual({ width: 192, height: 384, topRight: 'red', bottomLeft: 'blue' })
+    expect(await decode(page, responses[3])).toEqual({ width: 384, height: 288, topRight: 'blue', bottomLeft: 'red' })
   })
 
   expect(violations).toEqual([])
@@ -259,7 +267,7 @@ test('008/FR-007 008/US1-13 불러오지 못한 사진의 자리가 그림과 �
   for (const i of [0, 1]) expect(await saved(page).nth(i).getByRole('img').boundingBox()).toMatchObject(PHOTO_BOX)
 
   const [firstPath, secondPath] = await savedPaths(page)
-  await page.route(`**${firstPath}`, (route) => route.fulfill({ status: 500 }))
+  await page.route(`**${firstPath}/thumbnail`, (route) => route.fulfill({ status: 500 }))
   await page.reload()
   const broken = page.getByText(BROKEN, { exact: true })
   await expect(broken).toHaveCount(1)
@@ -268,7 +276,39 @@ test('008/FR-007 008/US1-13 불러오지 못한 사진의 자리가 그림과 �
   expect(await savedPaths(page)).toEqual([secondPath])
   await expect(page.getByRole('img', { name: '2번 사진', exact: true })).toHaveJSProperty('naturalWidth', 120)
   await expect(page.getByText('메모: 낮에 다시 보기', { exact: true })).toBeVisible()
-  await page.unroute(`**${firstPath}`)
+  await page.unroute(`**${firstPath}/thumbnail`)
+
+  expect(violations).toEqual([])
+})
+
+test('011/US3-5 011/FR-012 축소본을 만들지 못해도 두 장 모두 저장되고 작은 그림 자리에 저장된 크기의 사진이 보임', async ({ page }) => {
+  const violations = watchCspViolations(page)
+  // 축소본(긴 변 384 이하)의 toBlob이 첫 장에서는 null을 주고 둘째 장에서는 예외를 던진다. 고르는 사진은 긴 변이 384보다 커야 사진의 canvas와 갈린다
+  await page.addInitScript(() => {
+    const state = window as unknown as { thumbnails: number }
+    state.thumbnails = 0
+    const original = HTMLCanvasElement.prototype.toBlob
+    HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+      if (Math.max(this.width, this.height) > 384) return original.call(this, callback, type, quality)
+      state.thumbnails += 1
+      if (state.thumbnails > 1) throw new Error('축소본을 만들지 못함')
+      callback(null)
+    }
+  })
+  await openNewLog(page)
+  await pick(page, [
+    jpegFile(await draw(page, 'image/jpeg', 600, 300)),
+    jpegFile(await draw(page, 'image/jpeg', 500, 400)),
+  ])
+  await expect(previews(page)).toHaveCount(2)
+  await expect(button(page, '기록 저장')).toBeEnabled()
+  await expect(page.getByText(UNUSABLE, { exact: true })).toHaveCount(0)
+
+  await saveLog(page)
+  await expect(page.getByText(/업로드하지 못했습니다/)).toHaveCount(0)
+  // 두 번의 실패가 실제로 일어났다. 문서를 새로 읽으면 0이 되어 실패한다
+  expect(await page.evaluate(() => (window as unknown as { thumbnails: number }).thumbnails)).toBe(2)
+  await expectSaved(page, [600, 500])
 
   expect(violations).toEqual([])
 })
