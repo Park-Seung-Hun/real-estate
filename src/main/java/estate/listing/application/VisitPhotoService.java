@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -30,6 +31,7 @@ import estate.listing.photo.PhotoStore;
 /**
  * 임장 기록의 사진 업로드, 보기, 삭제(008 research R3, R5). 업로드와 보기는 트랜잭션과 행 잠금 없이 파일 저장소를 호출하고,
  * 삭제는 커밋한 뒤에 호출한다.
+ * 업로드에 이어 붙인 축소본은 사진과 같이 암호화해 저장하고 따로 보여 준다(011 research R5, R6).
  * 사진의 내용과 메타데이터와 오브젝트 키는 로그에 쓰지 않는다.
  */
 @Service
@@ -38,6 +40,8 @@ public class VisitPhotoService {
     private static final Logger log = LoggerFactory.getLogger(VisitPhotoService.class);
 
     private static final int MAX_PHOTOS = 10;
+    private static final int MAX_PHOTO_SIDE = 2048;
+    private static final int MAX_THUMBNAIL_SIDE = 384;
 
     private final VisitLogService visitLogs;
     private final ListingService listingService;
@@ -74,12 +78,17 @@ public class VisitPhotoService {
         VisitLog visitLog = findLog(visitLogId);
         long complexId = complexId(householdId, visitLog);
         requireAuthor(visitLog, userId);
-        byte[] jpeg = readPhoto(body);
+        byte[] uploaded = readBody(body);
+        JpegMetadata.Stripped photo = JpegMetadata.strip(uploaded, 0, MAX_PHOTO_SIDE)
+                .orElseThrow(VisitPhotoService::invalidPhoto);
+        // 사용할 수 없는 축소본은 거절하지 않고 버린다
+        Optional<JpegMetadata.Stripped> thumbnail = JpegMetadata.strip(uploaded, photo.end(), MAX_THUMBNAIL_SIDE);
         requireAcceptable(householdId, complexId, visitLogId);
 
         pair.requirePaired();
         String key = keyPrefix(householdId) + UUID.randomUUID();
-        store.save(key, cipher.encrypt(jpeg, key));
+        thumbnail.ifPresent(small -> save(VisitPhotoFiles.thumbnailKey(key), small.jpeg()));
+        save(key, photo.jpeg());
 
         // 여기서 거절되거나 실패하면 파일이 남는다. 커밋 여부를 모르는 실패가 있어 바로 삭제하지 않고 하루 한 번 정리에 맡긴다
         return transaction.execute(status -> {
@@ -91,6 +100,20 @@ public class VisitPhotoService {
 
     /** 메타데이터가 없는 JPEG. */
     public byte[] read(long householdId, long visitPhotoId) {
+        return readPhoto(visitPhotoId, viewableKey(householdId, visitPhotoId));
+    }
+
+    /** 메타데이터가 없는 축소본 JPEG. 축소본 파일이 없으면 사진이다. */
+    public byte[] readThumbnail(long householdId, long visitPhotoId) {
+        String key = viewableKey(householdId, visitPhotoId);
+        String thumbnailKey = VisitPhotoFiles.thumbnailKey(key);
+        // 복호화 실패는 사진으로 대신하지 않는다
+        return store.read(thumbnailKey).map(stored -> cipher.decryptBytes(stored, thumbnailKey))
+                .orElseGet(() -> readPhoto(visitPhotoId, key));
+    }
+
+    /** 내 가구가 볼 수 있는 사진의 오브젝트 키. */
+    private String viewableKey(long householdId, long visitPhotoId) {
         VisitPhoto photo = photos.findById(visitPhotoId).orElseThrow(VisitPhotoService::notFound);
         long complexId = complexId(householdId, findLog(photo.getVisitLogId()));
         String key = photo.getStorageKey();
@@ -100,11 +123,20 @@ public class VisitPhotoService {
             throw notFound();
         }
         listingService.requireInterest(householdId, complexId);
+        return key;
+    }
+
+    private byte[] readPhoto(long visitPhotoId, String key) {
         byte[] stored = store.read(key).orElseThrow(() -> {
             log.warn("사진 {}의 파일이 없습니다", visitPhotoId);
             return notFound();
         });
         return cipher.decryptBytes(stored, key);
+    }
+
+    // 추가 인증 데이터가 자기 키라서 저장소 안에서 자리를 바꾼 파일은 복호화되지 않는다
+    private void save(String key, byte[] jpeg) {
+        store.save(key, cipher.encrypt(jpeg, key));
     }
 
     /** 가구 행 잠금, 구성원 확인, 매물 행 잠금 뒤에 사진과 기록을 읽는다. 작성자(403), 관심 단지(409) 순서로 확인한다. */
@@ -135,12 +167,12 @@ public class VisitPhotoService {
         }
     }
 
-    private byte[] readPhoto(InputStream body) throws IOException {
+    private byte[] readBody(InputStream body) throws IOException {
         byte[] uploaded = body.readNBytes(maxUploadBytes + 1);
         if (uploaded.length > maxUploadBytes) {
             throw invalidPhoto();
         }
-        return JpegMetadata.strip(uploaded).orElseThrow(VisitPhotoService::invalidPhoto);
+        return uploaded;
     }
 
     private void requireAcceptable(long householdId, long complexId, long visitLogId) {

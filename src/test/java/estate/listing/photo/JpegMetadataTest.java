@@ -12,6 +12,7 @@ import estate.support.Jpegs;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
@@ -29,7 +31,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 신뢰할 수 없는 사진 바이트의 메타데이터 삭제와 구조 확인(008 research R4의 두 표). */
+/** 신뢰할 수 없는 사진 바이트의 메타데이터 삭제와 구조 확인(008 research R4의 두 표), 사진 뒤에 이어 붙인 축소본(011 research R5). */
 class JpegMetadataTest {
 
     private static final int SOF0 = 0xC0;
@@ -45,6 +47,10 @@ class JpegMetadataTest {
     private static final byte[] GRAY = Jpegs.gray(40, 24);
     // 재시작 표식 여덟 가지(RST0~RST7)가 모두 나오는 크기
     private static final byte[] RESTARTS = Jpegs.withRestarts(96, 48);
+    /** 메타데이터가 있는 사진. 정리한 결과가 입력보다 짧아 끝난 자리를 결과의 길이로 구하면 틀린다. */
+    private static final byte[] PHOTO = Jpegs.withFakeMetadata(BASELINE);
+    /** 축소본의 긴 변 상한. */
+    private static final int THUMBNAIL_SIDE = 384;
 
     // ---- 메타데이터 삭제
 
@@ -152,7 +158,7 @@ class JpegMetadataTest {
     @CsvSource({"1, 24", "2048, 24", "40, 1", "40, 2048"})
     @DisplayName("008/FR-006: 가로와 세로는 1과 2,048픽셀까지 통과한다")
     void acceptsSizeAtLimits(int width, int height) {
-        assertThat(JpegMetadata.strip(withSize(BASELINE, width, height))).isPresent();
+        assertThat(strip(withSize(BASELINE, width, height))).isPresent();
     }
 
     @ParameterizedTest(name = "가로 {0}, 세로 {1}")
@@ -166,7 +172,7 @@ class JpegMetadataTest {
     @ValueSource(ints = {2, 4})
     @DisplayName("008/FR-006: 색 성분이 1개나 3개가 아니면 거절된다")
     void rejectsOtherComponentCounts(int count) {
-        assertThat(JpegMetadata.strip(GRAY)).isPresent();
+        assertThat(strip(GRAY)).isPresent();
         Part size = first(BASELINE, SOF0);
         // 구간의 머리(표시와 길이 4바이트) 뒤에 정밀도, 세로, 가로가 5바이트다
         ByteArrayOutputStream content = new ByteArrayOutputStream();
@@ -264,9 +270,9 @@ class JpegMetadataTest {
     @DisplayName("008/FR-006: 구간이나 그림 자료 가운데에서 잘렸거나 끝 표시가 없거나 비었으면 거절된다")
     void rejectsEveryTruncation() {
         for (byte[] photo : List.of(BASELINE, PROGRESSIVE)) {
-            assertThat(JpegMetadata.strip(photo)).isPresent();
+            assertThat(strip(photo)).isPresent();
             for (int length = 0; length < photo.length; length++) {
-                assertThat(JpegMetadata.strip(Arrays.copyOf(photo, length))).as("앞의 %d바이트", length).isEmpty();
+                assertThat(strip(Arrays.copyOf(photo, length))).as("앞의 %d바이트", length).isEmpty();
             }
         }
     }
@@ -274,7 +280,7 @@ class JpegMetadataTest {
     @Test
     @DisplayName("008/FR-006: 크기를 담지 않은 그림 크기 구간으로 끝나는 파일은 예외 없이 거절된다")
     void rejectsSizeSegmentWithoutSize() {
-        assertThat(JpegMetadata.strip(bytes(0xFF, 0xD8, 0xFF, SOF0, 0, 2))).isEmpty();
+        assertThat(strip(bytes(0xFF, 0xD8, 0xFF, SOF0, 0, 2))).isEmpty();
     }
 
     @Test
@@ -294,12 +300,9 @@ class JpegMetadataTest {
 
     @Test
     @DisplayName("008/FR-006: PNG와 글자는 거절된다")
-    void rejectsOtherFormats() throws IOException {
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        assertThat(ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", png)).isTrue();
-
-        assertThat(JpegMetadata.strip(png.toByteArray())).isEmpty();
-        assertThat(JpegMetadata.strip(ascii("not a photo"))).isEmpty();
+    void rejectsOtherFormats() {
+        assertThat(strip(png())).isEmpty();
+        assertThat(strip(ascii("not a photo"))).isEmpty();
     }
 
     @Test
@@ -313,7 +316,7 @@ class JpegMetadataTest {
                 mutated[random.nextInt(mutated.length)] = (byte) random.nextInt(256);
             }
 
-            assertThatCode(() -> JpegMetadata.strip(mutated)).as("%d번째", i).doesNotThrowAnyException();
+            assertThatCode(() -> strip(mutated)).as("%d번째", i).doesNotThrowAnyException();
         }
     }
 
@@ -330,12 +333,136 @@ class JpegMetadataTest {
         repeated.writeBytes(bytes(0xFF, EOI));
         byte[] photo = repeated.toByteArray();
 
-        Optional<byte[]> result = assertTimeoutPreemptively(Duration.ofSeconds(1), () -> JpegMetadata.strip(photo));
+        Optional<byte[]> result = assertTimeoutPreemptively(Duration.ofSeconds(1), () -> strip(photo));
 
         assertThat(result).isPresent();
     }
 
+    // ---- 사진 뒤에 이어 붙인 축소본
+
+    @Test
+    @DisplayName("011/US3-4 011/FR-010: 이어 붙인 본문에서 사진의 끝난 자리는 사진 바이트의 길이이고, 그 자리에서 읽은 축소본은 메타데이터가 없고 픽셀이 같으며 끝난 자리가 본문의 끝이다")
+    void readsThumbnailFromPhotoEnd() {
+        for (byte[] original : List.of(Jpegs.baseline(24, 16), Jpegs.progressive(24, 16))) {
+            byte[] thumbnail = Jpegs.withFakeMetadata(original);
+            byte[] body = Jpegs.withThumbnail(PHOTO, thumbnail);
+
+            JpegMetadata.Stripped photo = photoOf(body);
+            JpegMetadata.Stripped read = JpegMetadata.strip(body, photo.end(), THUMBNAIL_SIDE).orElseThrow();
+
+            assertThat(photo.end()).isEqualTo(PHOTO.length);
+            assertThat(photo.jpeg()).as("사진에 축소본이 남지 않는다").isEqualTo(stripped(PHOTO));
+            assertThat(Jpegs.text(read.jpeg())).doesNotContain(MARKER);
+            assertThat(parts(read.jpeg())).extracting(Part::marker).noneMatch(marker -> marker >= 0xE0);
+            assertThat(pixels(read.jpeg())).isEqualTo(pixels(original));
+            assertThat(read.end()).isEqualTo(body.length);
+        }
+    }
+
+    @Test
+    @DisplayName("011/US3-4 011/FR-010: 축소본의 끝 표시 뒤에 붙은 바이트는 결과에 없고 축소본의 끝난 자리는 그 바이트의 앞이다")
+    void dropsBytesAfterThumbnail() {
+        byte[] withoutTail = Jpegs.withThumbnail(PHOTO, BASELINE);
+        byte[] body = insert(withoutTail, withoutTail.length, ascii(MARKER));
+
+        JpegMetadata.Stripped read = JpegMetadata.strip(body, photoOf(body).end(), THUMBNAIL_SIDE).orElseThrow();
+
+        assertThat(read.jpeg()).isEqualTo(stripped(BASELINE));
+        assertThat(read.end()).isEqualTo(withoutTail.length);
+    }
+
+    @ParameterizedTest(name = "가로 {0}, 세로 {1}: {2}")
+    @CsvSource({"384, 384, true", "385, 384, false", "384, 385, false"})
+    @DisplayName("011/US3-5 011/FR-012: 축소본은 가로와 세로가 모두 384픽셀이면 받고 어느 하나라도 385픽셀이면 받지 않는다")
+    void limitsThumbnailSize(int width, int height, boolean accepted) {
+        byte[] body = Jpegs.withThumbnail(PHOTO, withSize(BASELINE, width, height));
+
+        assertThat(JpegMetadata.strip(body, photoOf(body).end(), THUMBNAIL_SIDE).isPresent()).isEqualTo(accepted);
+    }
+
+    static Stream<Arguments> unusableThumbnails() {
+        return Stream.of(
+                Arguments.of("이어 붙인 것이 없음", new byte[0]),
+                Arguments.of("1바이트만 있음", bytes(0xFF)),
+                Arguments.of("사이에 1바이트가 낌", insert(BASELINE, 0, bytes(0x00))),
+                Arguments.of("잘린 JPEG", Arrays.copyOf(BASELINE, BASELINE.length - 2)),
+                Arguments.of("PNG", png()),
+                Arguments.of("글자", ascii("not a photo")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unusableThumbnails")
+    @DisplayName("011/US3-5 011/FR-012: 정상인 사진 뒤에 이어 붙인 것이 없거나 축소본으로 사용할 수 없으면 예외 없이 빈 값이다")
+    void ignoresUnusableThumbnail(String name, byte[] appended) {
+        byte[] body = Jpegs.withThumbnail(PHOTO, appended);
+        int end = photoOf(body).end();
+        assertThat(end).isEqualTo(PHOTO.length);
+
+        assertThat(JpegMetadata.strip(body, end, THUMBNAIL_SIDE)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("011/FR-012: 이어 붙인 본문의 바이트를 무작위로 바꾼 만 개에서 사진과 축소본을 읽어도 예외가 나지 않는다")
+    void neverThrowsOnMutatedBodies() {
+        List<byte[]> bodies = List.of(Jpegs.withThumbnail(PHOTO, PHOTO), Jpegs.withThumbnail(PROGRESSIVE, RESTARTS));
+        Random random = new Random(11);
+        int thumbnailReads = 0;
+        for (int i = 0; i < 10_000; i++) {
+            byte[] mutated = bodies.get(i % bodies.size()).clone();
+            for (int changes = 1 + random.nextInt(8); changes > 0; changes--) {
+                mutated[random.nextInt(mutated.length)] = (byte) random.nextInt(256);
+            }
+            AtomicReference<Optional<JpegMetadata.Stripped>> photo = new AtomicReference<>();
+
+            assertThatCode(() -> photo.set(JpegMetadata.strip(mutated, 0, 2048))).as("%d번째 사진", i).doesNotThrowAnyException();
+            if (photo.get().isPresent()) {
+                int end = photo.get().get().end();
+                assertThatCode(() -> JpegMetadata.strip(mutated, end, THUMBNAIL_SIDE)).as("%d번째 축소본", i).doesNotThrowAnyException();
+                thumbnailReads++;
+            }
+        }
+        assertThat(thumbnailReads).as("전제: 사진이 정상으로 읽혀 축소본까지 읽은 본문이 있다").isPositive();
+    }
+
+    @Test
+    @DisplayName("011/FR-012: 사진과 축소본을 합쳐 5MB인 본문을 1초 안에 모두 읽는다")
+    void readsFiveMegabytesWithinOneSecond() {
+        int half = 5 * 1024 * 1024 / 2;
+        byte[] body = Jpegs.withThumbnail(repeatedScans(half), repeatedScans(half));
+        assertThat(body).hasSize(5 * 1024 * 1024);
+
+        Optional<JpegMetadata.Stripped> thumbnail = assertTimeoutPreemptively(Duration.ofSeconds(1),
+                () -> JpegMetadata.strip(body, photoOf(body).end(), THUMBNAIL_SIDE));
+
+        assertThat(thumbnail).isPresent();
+    }
+
+    /** 압축 구간을 되풀이하고 남는 자리를 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */
+    private static byte[] repeatedScans(int size) {
+        int scanStart = first(BASELINE, SOS).start();
+        byte[] scan = Arrays.copyOfRange(BASELINE, scanStart, first(BASELINE, DATA).end());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(BASELINE, 0, scanStart);
+        // 끝 표시 2바이트와 설명 구간의 머리 4바이트를 남긴다
+        while (out.size() + scan.length + 6 <= size) {
+            out.writeBytes(scan);
+        }
+        out.writeBytes(segment(COM, new byte[size - out.size() - 6]));
+        out.writeBytes(bytes(0xFF, EOI));
+        return out.toByteArray();
+    }
+
+    /** 본문 앞의 사진. 사진이 정상으로 읽혀야 뒤의 축소본을 볼 수 있다. */
+    private static JpegMetadata.Stripped photoOf(byte[] body) {
+        return JpegMetadata.strip(body, 0, 2048).orElseThrow(() -> new AssertionError("올바른 사진이 거절되었습니다"));
+    }
+
     // ---- 확인
+
+    /** 사진만 있는 본문을 업로드와 같은 시작과 상한으로 읽는다. */
+    private static Optional<byte[]> strip(byte[] jpeg) {
+        return JpegMetadata.strip(jpeg, 0, 2048).map(JpegMetadata.Stripped::jpeg);
+    }
 
     private static void assertMetadataRemoved(byte[] dirty, byte[] original) {
         assertThat(Jpegs.text(dirty)).contains(MARKER);
@@ -349,12 +476,12 @@ class JpegMetadataTest {
 
     /** 바꾸기 전의 사진은 통과하고 한 군데를 바꾼 사진은 거절된다. */
     private static void assertRejected(byte[] valid, byte[] broken) {
-        assertThat(JpegMetadata.strip(valid)).isPresent();
-        assertThat(JpegMetadata.strip(broken)).isEmpty();
+        assertThat(strip(valid)).isPresent();
+        assertThat(strip(broken)).isEmpty();
     }
 
     private static byte[] stripped(byte[] photo) {
-        return JpegMetadata.strip(photo).orElseThrow(() -> new AssertionError("올바른 사진이 거절되었습니다"));
+        return strip(photo).orElseThrow(() -> new AssertionError("올바른 사진이 거절되었습니다"));
     }
 
     // ---- 구간의 자리. 구조가 올바른 사진만 받는다
@@ -447,6 +574,16 @@ class JpegMetadataTest {
             bytes[i] = (byte) values[i];
         }
         return bytes;
+    }
+
+    private static byte[] png() {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        try {
+            assertThat(ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", png)).isTrue();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return png.toByteArray();
     }
 
     private static byte[] ascii(String text) {

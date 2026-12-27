@@ -23,6 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -55,6 +57,7 @@ import estate.support.VisitPhotos.Photo;
 
 /**
  * 008 US4 남은 사진 파일 정리(B11. FR-018, FR-019, FR-023). 예약을 기다리지 않고 {@code cleanUp()}을 직접 부른다.
+ * 011 B5: 축소본은 자기 사진의 행과 대조하고 상한은 사진과 축소본을 합친 파일 수다(011 FR-016, FR-017).
  * 모든 사례에는 행이 있고 이틀 된 사진 {@code saved}가 있고, 표식은 이 데이터베이스의 것이다. 상한은 이 클래스에서만 1,001이다.
  */
 @LoginIntegrationTest
@@ -86,6 +89,7 @@ class VisitPhotoCleanupTest {
     ApplicationContext context;
 
     private VisitPhotos photos;
+    private long log;
     private Photo saved;
     private int orphans;
 
@@ -97,7 +101,8 @@ class VisitPhotoCleanupTest {
         Person owner = households.newPerson();
         households.createHousehold(owner);
         long listing = ListingWrite.register(mvc, owner.cookie(), new Complexes(jdbc).complex("예시마을 1단지"), "예시동 123-4");
-        saved = photos.insert(VisitLogs.create(mvc, owner.cookie(), listing, today));
+        log = VisitLogs.create(mvc, owner.cookie(), listing, today);
+        saved = photos.insert(log);
         store.put(saved.key(), store.bytes(saved.key()), clock.instant().minus(DAY.multipliedBy(2)));
     }
 
@@ -309,6 +314,48 @@ class VisitPhotoCleanupTest {
         assertThat(logged).containsExactly("INFO 사진 파일 정리: 삭제 1001개, 실패 0개");
     }
 
+    @ParameterizedTest(name = "목록 한 페이지에 {0}개")
+    @ValueSource(ints = {1, 1000})
+    @DisplayName("011/US3-10 011/FR-016 011/SC-007: 사진과 축소본이 목록의 다른 페이지로 오든 같은 페이지로 오든, 행이 있는 이틀 된 사진의 이틀 된 축소본은 남고 행이 없는 이틀 된 축소본은 없어지며 행이 없는 24시간에서 1초 모자란 축소본은 남는다")
+    void thumbnailFollowsTheRowOfItsPhoto(int pageSize, CapturedOutput output) {
+        Instant twoDaysAgo = clock.instant().minus(DAY.multipliedBy(2));
+        Photo photo = photos.insertWithThumbnail(log);
+        photo.keys().forEach(key -> store.put(key, store.bytes(key), twoDaysAgo));
+        String old = orphan(twoDaysAgo, "-thumbnail");
+        String young = orphan(clock.instant().minus(DAY).plusSeconds(1), "-thumbnail");
+        store.pageSize(pageSize);
+
+        cleanUp(output);
+
+        assertThat(store.keys()).containsExactlyInAnyOrder(saved.key(), photo.key(), photo.key() + "-thumbnail", young);
+        assertThat(store.deleteCalls()).containsExactly(List.of(old));
+    }
+
+    @Test
+    @DisplayName("011/US3-10 011/FR-017: 삭제 대상이 사진과 축소본의 쌍 500개와 파일 하나로 상한과 같은 1,001개면 모두 삭제하고 파일 수를 로그에 남긴다")
+    void targetsAtTheLimitCountThumbnails(CapturedOutput output) {
+        orphanPairs(500);
+        orphan();
+
+        List<String> logged = cleanUp(output);
+
+        assertThat(store.keys()).containsExactly(saved.key());
+        assertThat(logged).containsExactly("INFO 사진 파일 정리: 삭제 1001개, 실패 0개");
+    }
+
+    @Test
+    @DisplayName("011/US3-10 011/FR-017: 삭제 대상이 사진과 축소본의 쌍 501개라 파일 수로 상한을 하나 넘으면 아무것도 삭제하지 않고 파일 수를 적은 WARN 한 줄만 남긴다")
+    void tooManyFilesWithThumbnailsDeleteNothing(CapturedOutput output) {
+        orphanPairs(501);
+        Set<String> before = store.keys();
+
+        List<String> logged = cleanUp(output);
+
+        assertThat(store.deleteCalls()).as("저장소가 받은 삭제").isEmpty();
+        assertThat(store.keys()).as("파일이 그대로").isEqualTo(before);
+        assertThat(logged).containsExactly("WARN 삭제할 사진 파일이 1002개라 정리하지 않았습니다");
+    }
+
     @Test
     @DisplayName("008/FR-018 008/FR-023: application.yml만으로 푼 정리 시각은 한국 시간으로 매일 04:00이고 한 실행의 상한은 100이다")
     void defaultScheduleIsFourInSeoulEveryDay() throws Exception {
@@ -354,8 +401,13 @@ class VisitPhotoCleanupTest {
 
     /** 행 없는 파일을 넣고 키를 준다. 키는 넣은 순서로 커지고 {@code saved}의 키보다 앞이라 목록에 먼저 나온다. */
     private String orphan(Instant uploadedAt) {
+        return orphan(uploadedAt, "");
+    }
+
+    /** {@link #orphan(Instant)}의 키 뒤에 접미사를 붙인다. 접미사가 -thumbnail이면 행 없는 축소본이다. */
+    private String orphan(Instant uploadedAt, String suffix) {
         String household = saved.key().substring(0, saved.key().indexOf('/') + 1);
-        String key = household + new UUID(0, ++orphans);
+        String key = household + new UUID(0, ++orphans) + suffix;
         store.put(key, new byte[] {1}, uploadedAt);
         return key;
     }
@@ -364,9 +416,15 @@ class VisitPhotoCleanupTest {
         IntStream.range(0, count).forEach(i -> orphan());
     }
 
+    /** 정확히 24시간 된 행 없는 사진과 그 축소본을 count쌍 넣는다. */
+    private void orphanPairs(int count) {
+        IntStream.range(0, count).forEach(i -> store.put(orphan() + "-thumbnail", new byte[] {1}, clock.instant().minus(DAY)));
+    }
+
     /** 정리를 실행해 예외가 나오지 않고 로그에 오브젝트 키와 fingerprint가 없음을 확인하고, 정리와 짝 확인이 남긴 줄을 "수준 문구"로 준다. */
     private List<String> cleanUp(CapturedOutput output) {
-        List<String> secrets = new ArrayList<>(store.keys().stream().map(key -> new Photo(0, key).uuid()).toList());
+        // 축소본의 키도 접미사를 떼어, 접미사를 뗀 키가 로그에 남은 것까지 찾는다
+        List<String> secrets = new ArrayList<>(store.keys().stream().map(key -> new Photo(0, key).uuid().replace("-thumbnail", "")).toList());
         for (String fingerprint : List.of(photos.fingerprint(), VisitPhotos.OTHER_FINGERPRINT)) {
             secrets.add(fingerprint.substring(0, fingerprint.indexOf('/')));
         }

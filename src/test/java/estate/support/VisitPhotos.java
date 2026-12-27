@@ -62,6 +62,11 @@ public class VisitPhotos {
             return thumbnail ? List.of(key, key + "-thumbnail") : List.of(key);
         }
 
+        /** 이 사진을 삭제할 때 저장소에 요청하는 키. 축소본이 있는지 기록하지 않으므로 없는 사진에도 두 키다. */
+        public List<String> deletionKeys() {
+            return List.of(key, key + "-thumbnail");
+        }
+
         /** 축소본을 이어 붙여 업로드한 사진을 두 키의 사진으로. */
         public Photo withThumbnail() {
             return new Photo(id, key, true);
@@ -181,7 +186,6 @@ public class VisitPhotos {
     public void expectFilesKept(MockMvc mvc, StoreTrouble trouble, MockHttpServletRequestBuilder deletion, List<Photo> photos,
             CapturedOutput output) throws Exception {
         expectExactly(photos);
-        List<String> keys = photos.stream().map(Photo::key).toList();
         trouble.cause.accept(store);
         Optional<String> marker = store.marker();
         int logStart = output.getAll().length();
@@ -193,12 +197,13 @@ public class VisitPhotos {
                 .containsExactlyInAnyOrderElementsOf(photos.stream().flatMap(photo -> photo.keys().stream()).toList());
         assertThat(store.marker()).as("표식이 그대로").isEqualTo(marker);
         assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("저장소가 받은 삭제. 짝을 확인하지 못하면 없다")
-                .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS ? keys : List.of());
+                .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS
+                        ? photos.stream().flatMap(photo -> photo.deletionKeys().stream()).toList() : List.of());
         assertThat(expectKeptWarning(LogCapture.logSince(logStart, output), photos)).as("경고에 적힌 종류")
                 .contains(trouble == StoreTrouble.DELETE_CALL_FAILS ? "가짜 저장소의 실패" : "짝 확인 실패");
     }
 
-    /** 삭제하지 못한 파일의 수를 적은 WARN이 한 줄이고 그 오브젝트 키가 없는 로그다. 그 줄을 준다. */
+    /** 삭제하지 못한 사진의 수를 적은 WARN이 한 줄이고 그 오브젝트 키가 없는 로그다. 그 줄을 준다. */
     public static String expectKeptWarning(String log, List<Photo> photos) {
         List<String> warnings = log.lines().filter(line -> line.contains("사진 파일 " + photos.size() + "개를 삭제하지 못했습니다")).toList();
         assertThat(warnings).as("파일을 남겼다는 경고").hasSize(1).allMatch(line -> line.contains("WARN"));
@@ -252,6 +257,11 @@ public class VisitPhotos {
         return "/api/v1/household/visit-photos/" + visitPhotoId;
     }
 
+    /** 축소본의 경로. visitPhotoId는 번호가 아닌 값일 수 있다. */
+    public static String thumbnailPath(String visitPhotoId) {
+        return photoPath(visitPhotoId) + "/thumbnail";
+    }
+
     /** Origin을 붙인 사진 업로드(POST) 요청. 쿠키는 부르는 쪽이 붙인다. */
     public static MockHttpServletRequestBuilder uploadRequest(String visitLogId, byte[] body) {
         return Https.https(post(uploadPath(visitLogId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
@@ -279,6 +289,18 @@ public class VisitPhotos {
     public static byte[] view(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
         MvcResult result = mvc.perform(viewRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
         assertThat(result.getResponse().getStatus()).as("사진 보기").isEqualTo(200);
+        return result.getResponse().getContentAsByteArray();
+    }
+
+    /** 축소본 보기(GET) 요청. Accept는 {@link #viewRequest}와 같다. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder thumbnailRequest(String visitPhotoId) {
+        return Https.https(get(thumbnailPath(visitPhotoId))).header(HttpHeaders.ACCEPT, "image/*");
+    }
+
+    /** 축소본 보기(GET)가 200임을 확인하고 그 바이트를 준다. */
+    public static byte[] thumbnail(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
+        MvcResult result = mvc.perform(thumbnailRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("축소본 보기").isEqualTo(200);
         return result.getResponse().getContentAsByteArray();
     }
 
