@@ -16,6 +16,8 @@ public final class LogCapture {
     /** 알림 발송 실패 로그의 문구. */
     public static final String DELIVERY_FAILED = "알림 발송 실패";
 
+    private static final String MARKER = "log-capture-marker";
+
     private LogCapture() {
     }
 
@@ -41,10 +43,15 @@ public final class LogCapture {
 
     /** logStart 뒤의 출력. 표시 한 줄을 남겨 출력을 붙잡고 있는지 확인한다. */
     public static String logSince(int logStart, CapturedOutput output) {
-        LoggerFactory.getLogger(LogCapture.class).warn("log-capture-marker");
+        LoggerFactory.getLogger(LogCapture.class).warn(MARKER);
         String log = output.getAll().substring(logStart);
-        assertThat(log).as("로그 출력을 붙잡고 있다").contains("log-capture-marker");
+        assertThat(log).as("로그 출력을 붙잡고 있다").contains(MARKER);
         return log;
+    }
+
+    /** {@link #logSince}의 줄에서 표시 한 줄을 뺀 것. */
+    public static List<String> linesSince(int logStart, CapturedOutput output) {
+        return logSince(logStart, output).lines().filter(line -> !line.contains(MARKER)).toList();
     }
 
     /** 알림 발송 실패의 로그는 WARN 한 줄이고 그 문장 뒤에 발송 기록 번호와 예외 클래스 이름이 있다. */

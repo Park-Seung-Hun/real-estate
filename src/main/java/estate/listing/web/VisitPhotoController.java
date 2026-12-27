@@ -49,8 +49,13 @@ class VisitPhotoController {
     @GetMapping("/api/v1/household/visit-photos/{visitPhotoId}")
     @Access(Permission.HOUSEHOLD_READ)
     ResponseEntity<byte[]> view(@PathVariable String visitPhotoId, HouseholdMembership membership) {
-        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).header(HttpHeaders.CONTENT_DISPOSITION, "inline")
-                .body(photos.read(membership.householdId(), PathIds.parse(visitPhotoId)));
+        return jpeg(photos.read(membership.householdId(), PathIds.parse(visitPhotoId)));
+    }
+
+    @GetMapping("/api/v1/household/visit-photos/{visitPhotoId}/thumbnail")
+    @Access(Permission.HOUSEHOLD_READ)
+    ResponseEntity<byte[]> thumbnail(@PathVariable String visitPhotoId, HouseholdMembership membership) {
+        return jpeg(photos.readThumbnail(membership.householdId(), PathIds.parse(visitPhotoId)));
     }
 
     @DeleteMapping("/api/v1/household/visit-photos/{visitPhotoId}")
@@ -58,5 +63,10 @@ class VisitPhotoController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@PathVariable String visitPhotoId, HouseholdMembership membership) {
         photos.delete(membership.householdId(), membership.userId(), PathIds.parse(visitPhotoId));
+    }
+
+    private static ResponseEntity<byte[]> jpeg(byte[] body) {
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .body(body);
     }
 }

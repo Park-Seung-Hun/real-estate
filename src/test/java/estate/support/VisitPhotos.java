@@ -44,12 +44,32 @@ import estate.listing.photo.PhotoStore;
  */
 public class VisitPhotos {
 
-    /** 사진 행의 번호와 오브젝트 키. */
-    public record Photo(long id, String key) {
+    /** 사진 행의 번호와 오브젝트 키, 축소본 파일도 있는지. 축소본이 있는지는 테스트가 정한다. */
+    public record Photo(long id, String key, boolean thumbnail) {
+
+        /** 축소본이 없는 사진. */
+        public Photo(long id, String key) {
+            this(id, key, false);
+        }
 
         /** 오브젝트 키에서 가구 번호를 뺀 부분. */
         public String uuid() {
             return key.substring(key.indexOf('/') + 1);
+        }
+
+        /** 이 사진의 파일 키: 사진, 축소본이 있으면 그다음에 축소본. 접미사는 운영 코드에서 가져오지 않는다(바뀌면 저장된 축소본을 잃는다). */
+        public List<String> keys() {
+            return thumbnail ? List.of(key, key + "-thumbnail") : List.of(key);
+        }
+
+        /** 이 사진을 삭제할 때 저장소에 요청하는 키. 축소본이 있는지 기록하지 않으므로 없는 사진에도 두 키다. */
+        public List<String> deletionKeys() {
+            return List.of(key, key + "-thumbnail");
+        }
+
+        /** 축소본을 이어 붙여 업로드한 사진을 두 키의 사진으로. */
+        public Photo withThumbnail() {
+            return new Photo(id, key, true);
         }
     }
 
@@ -104,7 +124,20 @@ public class VisitPhotos {
         return photo;
     }
 
-    /** 이 기록의 사진 행을 번호 오름차순으로. */
+    /** 작은 가짜 사진과 그보다 작은 가짜 축소본을 넣는다. */
+    public Photo insertWithThumbnail(long visitLogId) {
+        return insertWithThumbnail(visitLogId, Jpegs.baseline(8, 8), Jpegs.baseline(4, 4));
+    }
+
+    /** {@link #insert(long, byte[])}에 더해, 축소본도 자기 키를 추가 인증 데이터로 암호화해 넣는다. */
+    public Photo insertWithThumbnail(long visitLogId, byte[] jpeg, byte[] thumbnail) {
+        Photo photo = insert(visitLogId, jpeg).withThumbnail();
+        String thumbnailKey = photo.keys().getLast();
+        store.put(thumbnailKey, cipher.encrypt(thumbnail, thumbnailKey));
+        return photo;
+    }
+
+    /** 이 기록의 사진 행을 번호 오름차순으로. 축소본이 없는 사진으로 준다. */
     public List<Photo> rows(long visitLogId) {
         return jdbc.sql("select id, storage_key from visit_photo where visit_log_id = :id order by id").param("id", visitLogId)
                 .query((rs, n) -> new Photo(rs.getLong("id"), rs.getString("storage_key"))).list();
@@ -115,7 +148,8 @@ public class VisitPhotos {
         List<Map<String, Object>> rows = allRows();
         assertThat(rows).as("지금 있는 사진 행").extracting(row -> row.get("id"))
                 .containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::id).toList());
-        assertThat(store.keys()).as("지금 있는 파일").containsExactlyInAnyOrderElementsOf(photos.stream().map(Photo::key).toList());
+        assertThat(store.keys()).as("지금 있는 파일")
+                .containsExactlyInAnyOrderElementsOf(photos.stream().flatMap(photo -> photo.keys().stream()).toList());
         return rows;
     }
 
@@ -124,7 +158,8 @@ public class VisitPhotos {
         Set<Long> ids = kept.stream().map(Photo::id).collect(Collectors.toSet());
         assertThat(allRows()).as("남을 사진의 행만 그대로 있다")
                 .isEqualTo(before.stream().filter(row -> ids.contains(row.get("id"))).toList()).hasSize(kept.size());
-        assertThat(store.keys()).as("남을 사진의 파일만 있다").containsExactlyInAnyOrderElementsOf(kept.stream().map(Photo::key).toList());
+        assertThat(store.keys()).as("남을 사진의 파일만 있다")
+                .containsExactlyInAnyOrderElementsOf(kept.stream().flatMap(photo -> photo.keys().stream()).toList());
     }
 
     /** 이 테이블의 행 삭제를 트리거로 실패시키는 동안 보낸 삭제 요청이 그 실패로 끝나고, 기록 행과 사진 행과 파일이 그대로이며 저장소가 삭제 요청을 받지 않았다. */
@@ -151,7 +186,6 @@ public class VisitPhotos {
     public void expectFilesKept(MockMvc mvc, StoreTrouble trouble, MockHttpServletRequestBuilder deletion, List<Photo> photos,
             CapturedOutput output) throws Exception {
         expectExactly(photos);
-        List<String> keys = photos.stream().map(Photo::key).toList();
         trouble.cause.accept(store);
         Optional<String> marker = store.marker();
         int logStart = output.getAll().length();
@@ -159,15 +193,17 @@ public class VisitPhotos {
         assertThat(mvc.perform(deletion).andReturn().getResponse().getStatus()).as("삭제").isEqualTo(204);
 
         assertThat(allRows()).as("사진 행").isEmpty();
-        assertThat(store.keys()).as("파일이 그대로").containsExactlyInAnyOrderElementsOf(keys);
+        assertThat(store.keys()).as("파일이 그대로")
+                .containsExactlyInAnyOrderElementsOf(photos.stream().flatMap(photo -> photo.keys().stream()).toList());
         assertThat(store.marker()).as("표식이 그대로").isEqualTo(marker);
         assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("저장소가 받은 삭제. 짝을 확인하지 못하면 없다")
-                .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS ? keys : List.of());
+                .containsExactlyInAnyOrderElementsOf(trouble == StoreTrouble.DELETE_CALL_FAILS
+                        ? photos.stream().flatMap(photo -> photo.deletionKeys().stream()).toList() : List.of());
         assertThat(expectKeptWarning(LogCapture.logSince(logStart, output), photos)).as("경고에 적힌 종류")
                 .contains(trouble == StoreTrouble.DELETE_CALL_FAILS ? "가짜 저장소의 실패" : "짝 확인 실패");
     }
 
-    /** 삭제하지 못한 파일의 수를 적은 WARN이 한 줄이고 그 오브젝트 키가 없는 로그다. 그 줄을 준다. */
+    /** 삭제하지 못한 사진의 수를 적은 WARN이 한 줄이고 그 오브젝트 키가 없는 로그다. 그 줄을 준다. */
     public static String expectKeptWarning(String log, List<Photo> photos) {
         List<String> warnings = log.lines().filter(line -> line.contains("사진 파일 " + photos.size() + "개를 삭제하지 못했습니다")).toList();
         assertThat(warnings).as("파일을 남겼다는 경고").hasSize(1).allMatch(line -> line.contains("WARN"));
@@ -221,6 +257,11 @@ public class VisitPhotos {
         return "/api/v1/household/visit-photos/" + visitPhotoId;
     }
 
+    /** 축소본의 경로. visitPhotoId는 번호가 아닌 값일 수 있다. */
+    public static String thumbnailPath(String visitPhotoId) {
+        return photoPath(visitPhotoId) + "/thumbnail";
+    }
+
     /** Origin을 붙인 사진 업로드(POST) 요청. 쿠키는 부르는 쪽이 붙인다. */
     public static MockHttpServletRequestBuilder uploadRequest(String visitLogId, byte[] body) {
         return Https.https(post(uploadPath(visitLogId))).header(HttpHeaders.ORIGIN, RealServerClient.ORIGIN)
@@ -248,6 +289,18 @@ public class VisitPhotos {
     public static byte[] view(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
         MvcResult result = mvc.perform(viewRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
         assertThat(result.getResponse().getStatus()).as("사진 보기").isEqualTo(200);
+        return result.getResponse().getContentAsByteArray();
+    }
+
+    /** 축소본 보기(GET) 요청. Accept는 {@link #viewRequest}와 같다. 쿠키는 부르는 쪽이 붙인다. */
+    public static MockHttpServletRequestBuilder thumbnailRequest(String visitPhotoId) {
+        return Https.https(get(thumbnailPath(visitPhotoId))).header(HttpHeaders.ACCEPT, "image/*");
+    }
+
+    /** 축소본 보기(GET)가 200임을 확인하고 그 바이트를 준다. */
+    public static byte[] thumbnail(MockMvc mvc, Cookie cookie, long visitPhotoId) throws Exception {
+        MvcResult result = mvc.perform(thumbnailRequest(String.valueOf(visitPhotoId)).cookie(cookie)).andReturn();
+        assertThat(result.getResponse().getStatus()).as("축소본 보기").isEqualTo(200);
         return result.getResponse().getContentAsByteArray();
     }
 

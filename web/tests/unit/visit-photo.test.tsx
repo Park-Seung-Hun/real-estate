@@ -1,7 +1,7 @@
 /**
  * 008 T031 US1 사진 고르기와 업로드와 보기(008 spec US1-1~US1-4, US1-7~US1-13, US1-19, FR-001~FR-003, FR-005~FR-007, FR-021, FR-024, SC-001, SC-003, research R9, R10).
  * 공개 표면: 작성 화면의 "사진 추가"가 숨긴 input[type="file"]을 누르고, "기록 저장"이 기록을 저장한 뒤 `POST /api/v1/household/visit-logs/{번호}/photos`를 한 장씩 보낸다.
- * 매물 상세의 기록 카드(.visit-log)와 작성 화면이 저장된 사진을 `GET /api/v1/household/visit-photos/{번호}`를 가리키는 링크와 그림으로 보인다.
+ * 매물 상세의 기록 카드(.visit-log)와 작성 화면이 저장된 사진을 `GET /api/v1/household/visit-photos/{번호}`를 가리키는 링크와 그 안의 축소본(`/thumbnail`) 그림으로 보인다.
  * 고른 파일을 줄이는 `web/src/photo.ts`는 모의로 바꾼다(jsdom에는 그림을 읽는 함수가 없다). 401, 403 NO_HOUSEHOLD, 404, 409 COMPLEX_NOT_INTEREST와
  * 화면을 떠난 뒤의 응답은 listing-security.test.tsx가 확인한다.
  * 008 T039 US2 저장된 사진의 삭제(008 spec US2-1~US2-3, US2-6, FR-008, FR-021, research R9, R10).
@@ -71,6 +71,7 @@ import {
   savedToDetail,
   SCORE,
   SERVER_DETAIL,
+  thumbnailPath,
   TYPED_BODY,
   values,
   viewPath,
@@ -190,7 +191,7 @@ const deletion = (id: number) => `DELETE ${viewPath(id)}`
 /** 요소 안 그림의 alt와 주소 */
 const imagesIn = (element: Element) => Array.from(element.querySelectorAll('img'), (img) => [img.alt, img.getAttribute('src')])
 /** 저장된 사진의 그림. 1번부터 센다. */
-const savedImages = (ids: number[]) => ids.map((id, index) => [`${index + 1}번 사진`, viewPath(id)])
+const savedImages = (ids: number[]) => ids.map((id, index) => [`${index + 1}번 사진`, thumbnailPath(id)])
 /** 보이는 글자가 text인 버튼의 이름 */
 const namesOf = (text: string) =>
   screen
@@ -606,9 +607,9 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
         const link = img.closest('a')
         return [link?.getAttribute('href'), link?.target, link?.rel, img.getAttribute('src'), img.getAttribute('loading')]
       }),
-    ).toEqual(ids.map((id) => [viewPath(id), '_blank', 'noopener', viewPath(id), 'lazy']))
+    ).toEqual(ids.map((id) => [viewPath(id), '_blank', 'noopener', thumbnailPath(id), 'lazy']))
 
-  it('008/US1-3 008/US1-12 008/FR-007: 매물 상세의 두 사람의 기록마다 체크리스트 결과와 메모 사이에 사진이 저장된 순서대로 보이고, 사진은 보기 경로를 새 탭으로 여는 링크이며, 사진이 없는 기록에는 자리가 없다', async () => {
+  it('008/US1-3 008/US1-12 008/FR-007 011/US3-2 011/FR-008: 매물 상세의 두 사람의 기록마다 체크리스트 결과와 메모 사이에 사진이 저장된 순서대로 보이고, 사진은 보기 경로를 새 탭으로 여는 링크이며, 사진이 없는 기록에는 자리가 없다', async () => {
     await openDetailWithPhotos()
     const [mine, others, empty] = logCards()
     expect([mine, others, empty].map(imagesIn)).toEqual([savedImages([9, 10, 21]), savedImages([15]), []])
@@ -621,7 +622,7 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
     expect(screen.queryByRole('heading', { name: '사진' })).toBeNull()
   })
 
-  it('008/US1-13 008/FR-007: 매물 상세에서 불러오지 못한 사진의 자리에만 문구가 보이고 다른 사진과 기록의 내용은 그대로다', async () => {
+  it('008/US1-13 008/FR-007 011/FR-008: 매물 상세에서 불러오지 못한 사진의 자리에만 문구가 보이고 다른 사진과 기록의 내용은 그대로다', async () => {
     await openDetailWithPhotos()
     const [mine, others] = logCards()
     const memo = mine.querySelector('.memo')?.textContent
@@ -637,7 +638,7 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
     expect(mine.querySelector('.memo')?.textContent).toBe(memo)
   })
 
-  it('008/US1-12 008/US1-13 008/FR-007: 수정 화면의 저장된 사진은 보기 경로를 새 탭으로 여는 링크이고 고른 사진은 링크가 아니며, 불러오지 못한 저장된 사진의 자리에만 문구가 보이고 다른 사진은 그대로다', async () => {
+  it('008/US1-12 008/US1-13 008/FR-007 011/FR-008: 수정 화면의 저장된 사진은 보기 경로를 새 탭으로 여는 링크이고 고른 사진은 링크가 아니며, 불러오지 못한 저장된 사진의 자리에만 문구가 보이고 다른 사진은 그대로다', async () => {
     await openEditWith([9, 10])
     await pickPhotos(1)
     expectLinks(document.body, [9, 10])
@@ -645,7 +646,7 @@ describe('저장된 사진(008/US1-3, 008/US1-12, 008/US1-13, 008/FR-007)', () =
     const broken = await screen.findByText(BROKEN)
     expectInOrder(broken, screen.getByRole('img', { name: '2번 사진' }))
     expect(imagesIn(document.body)).toEqual([
-      ['2번 사진', viewPath(10)],
+      ['2번 사진', thumbnailPath(10)],
       ['3번 사진', previewOf(1)],
     ])
   })

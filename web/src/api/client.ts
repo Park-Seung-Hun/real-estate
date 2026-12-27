@@ -312,6 +312,7 @@ export const deleteVisitPhoto = async (visitPhotoId: number): Promise<void> => {
 }
 
 export const visitPhotoUrl = (visitPhotoId: number) => `/api/v1/household/visit-photos/${visitPhotoId}`
+export const visitPhotoThumbnailUrl = (visitPhotoId: number) => `${visitPhotoUrl(visitPhotoId)}/thumbnail`
 
 // 009의 형식에 010이 방문 알림의 두 필드를 더한다(specs/010-visit-alerts/contracts/openapi.yaml)
 export type VisitAlertLeadHours = 3 | 24 | 48

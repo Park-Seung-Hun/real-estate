@@ -1333,13 +1333,13 @@ class LockOrderSecurityTest {
         return results.get(1);
     }
 
-    /** memberA의 업로드 뒤에 그 기록이 없어지는 삭제가 이 잠금 뒤에 줄 서면 업로드 201, 삭제 204이고 업로드한 사진의 행과 파일이 없다. */
+    /** memberA의 축소본 없는 업로드 뒤에 그 기록이 없어지는 삭제가 이 잠금 뒤에 줄 서면 업로드 201, 삭제 204이고 업로드한 사진의 행과 파일이 없다. */
     private void expectUploadedPhotoRemovedBy(World w, long log, HouseholdLock held, MockHttpServletRequestBuilder deletion) throws Exception {
         List<MvcResult> results = queued(held, uploadPhoto(w.memberA(), log), deletion);
 
         expectStatus(results.get(0), 201);
         expectStatus(results.get(1), 204);
-        assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("삭제가 업로드한 파일 하나를 삭제했다").hasSize(1);
+        assertThat(store.deleteCalls().stream().flatMap(List::stream)).as("삭제가 업로드한 사진 하나의 두 키를 요청했다").hasSize(2);
         new VisitPhotos(jdbc, store, cipher).expectOnly(List.of(), List.of());
     }
 

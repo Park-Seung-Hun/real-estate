@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { visitPhotoUrl } from '../api/client'
+import { visitPhotoThumbnailUrl, visitPhotoUrl } from '../api/client'
 
 // 저장된 사진 하나. 누르면 새 탭에 크게 보인다. 불러오지 못하면 다시 시도하지 않는다(research R9, R10).
 export function VisitPhoto({ visitPhotoId, order }: { visitPhotoId: number; order: number }) {
@@ -8,7 +8,7 @@ export function VisitPhoto({ visitPhotoId, order }: { visitPhotoId: number; orde
   const url = visitPhotoUrl(visitPhotoId)
   return (
     <a href={url} target="_blank" rel="noopener">
-      <img className="photo" src={url} alt={`${order}번 사진`} loading="lazy" onError={() => setBroken(true)} />
+      <img className="photo" src={visitPhotoThumbnailUrl(visitPhotoId)} alt={`${order}번 사진`} loading="lazy" onError={() => setBroken(true)} />
     </a>
   )
 }

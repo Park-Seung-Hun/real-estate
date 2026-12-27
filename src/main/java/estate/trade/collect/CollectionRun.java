@@ -9,12 +9,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import javax.sql.DataSource;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import estate.common.AdvisoryLock;
 import estate.trade.CollectorProperties;
 import estate.trade.api.CallCounter;
 import estate.trade.api.TradeApiException;
@@ -31,19 +34,22 @@ import estate.trade.detect.RunSnapshot.Range;
 public class CollectionRun {
 
     private static final Logger log = LoggerFactory.getLogger(CollectionRun.class);
+    private static final long LOCK_KEY = 3_001L;
 
     private final CollectorProperties properties;
     // 수집할 지역이 없으면 API 어댑터와 저장소 빈이 없어 범위 수집도 없다
     private final ObjectProvider<RangeCollector> rangeCollector;
     private final FetchRangeStore fetchRangeStore;
     private final Clock clock;
+    private final DataSource dataSource;
 
     CollectionRun(CollectorProperties properties, ObjectProvider<RangeCollector> rangeCollector,
-            FetchRangeStore fetchRangeStore, Clock clock) {
+            FetchRangeStore fetchRangeStore, Clock clock, DataSource dataSource) {
         this.properties = properties;
         this.rangeCollector = rangeCollector;
         this.fetchRangeStore = fetchRangeStore;
         this.clock = clock;
+        this.dataSource = dataSource;
     }
 
     @Scheduled(cron = "${estate.collector.cron}", zone = "Asia/Seoul")
@@ -56,6 +62,14 @@ public class CollectionRun {
             log.info("수집할 지역이 없어 예약 실행을 건너뜁니다");
             return;
         }
+        // 서버가 여러 대여도 수집은 하나만 한다. 획득하지 못하면 기다리지 않는다(011 research R2)
+        if (!AdvisoryLock.runIfFree(dataSource, LOCK_KEY, () -> collect(regions))) {
+            log.info("다른 수집이 실행 중이라 예약 실행을 건너뜁니다");
+        }
+    }
+
+    /** 잠금을 획득한 동안에만 부른다. 실행 시작 시각과 스냅숏은 획득한 뒤에 읽어야 앞선 수집의 결과가 반영된다. */
+    private void collect(List<String> regions) {
         RangeCollector collector = rangeCollector.getObject();
         Instant runStartedAt = clock.instant();
         // 기준 적재 판정은 이때 읽은 값으로만 한다. 같은 실행에서 갱신한 값을 쓰면 달이 바뀐 날 새 달의 신규가 사라진다

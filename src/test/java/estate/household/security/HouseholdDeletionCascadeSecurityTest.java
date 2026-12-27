@@ -57,6 +57,7 @@ import estate.support.VisitPhotos.StoreTrouble;
  * 007 B6(가구 삭제 몫): 가구 삭제는 그 가구의 임장 기록, 체크 결과, 체크리스트 항목도 삭제하고 다른 가구의 것은 그대로 둔다(007 FR-021, US4-9). 기록은 SQL로 넣는다.
  * 007 B6(구성원 몫): 제거와 나가기는 그 사람이 이 가구에 작성한 기록의 작성자만 비우고 기록은 남긴다(007 FR-019, US4-6).
  * 008 B6(가구 삭제 몫): 가구 삭제는 그 가구의 사진 행과 파일도 모두 삭제하고 다른 가구의 것은 그대로 둔다(008 FR-015, US3-3). 사진은 VisitPhotos로 바로 넣는다.
+ * 011 B6(가구 삭제 몫): 축소본이 있는 사진은 축소본 파일도 함께 없어지거나 함께 남는다(011 FR-015).
  * 가구 삭제가 롤백되면 사진 행과 파일이 그대로이고, 저장소나 짝 표식 때문에 파일을 삭제하지 못해도 가구 삭제는 성공하며 파일만 남는다(008 US3-4, US3-5, FR-024).
  */
 @LoginIntegrationTest
@@ -238,7 +239,7 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-015 008/US3-3: 두 구성원의 기록, 작성자가 비워진 기록, 뺀 단지의 기록에 사진이 있는 가구 A를 삭제하면 204이고 A의 사진 행과 파일이 모두 없어지며 가구 B의 사진 행과 파일은 그대로다")
+    @DisplayName("008/FR-015 008/US3-3 011/US3-9 011/FR-015 011/SC-007: 두 구성원의 기록, 작성자가 비워진 기록, 뺀 단지의 기록에 사진이 있는 가구 A를 삭제하면 204이고 A의 사진 행과 파일이 모두 없어지며 가구 B의 사진 행과 파일은 그대로다")
     void deleteRemovesPhotos() throws Exception {
         Complexes complexes = new Complexes(jdbc);
         long kept = complexes.complex("예시마을 1단지");
@@ -252,13 +253,13 @@ class HouseholdDeletionCascadeSecurityTest {
         VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
         long ownerLog = visitLog(listingA, world.ownerA().userId());
         List<Photo> photosA = List.of(
+                photos.insertWithThumbnail(ownerLog),
                 photos.insert(ownerLog),
-                photos.insert(ownerLog),
-                photos.insert(visitLog(listingA, world.memberA().userId())),
+                photos.insertWithThumbnail(visitLog(listingA, world.memberA().userId())),
                 photos.insert(visitLog(listingA, null)),
                 photos.insert(visitLog(removedListingA, world.ownerA().userId())));
         long logB = visitLog(listingB, world.ownerB().userId());
-        List<Photo> photosB = List.of(photos.insert(logB), photos.insert(logB));
+        List<Photo> photosB = List.of(photos.insertWithThumbnail(logB), photos.insert(logB));
 
         List<Map<String, Object>> before = photos.expectExactly(Stream.concat(photosA.stream(), photosB.stream()).toList());
 
@@ -268,7 +269,7 @@ class HouseholdDeletionCascadeSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-015 008/US3-4: 가구 행의 삭제가 실패해 가구 삭제가 롤백되면 기록 행과 사진 행과 파일이 그대로이고 저장소에 삭제를 요청하지 않는다")
+    @DisplayName("008/FR-015 008/US3-4 011/US3-9 011/FR-015: 가구 행의 삭제가 실패해 가구 삭제가 롤백되면 기록 행과 사진 행과 파일이 그대로이고 저장소에 삭제를 요청하지 않는다")
     void rolledBackDeletionKeepsPhotos() throws Exception {
         VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
         List<Photo> saved = photosOfTwoMembers(photos);
@@ -278,7 +279,7 @@ class HouseholdDeletionCascadeSecurityTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(StoreTrouble.class)
-    @DisplayName("008/FR-015 008/FR-019 008/FR-024 008/SC-007 008/US3-5: 파일 삭제나 저장소의 모든 호출이 실패하거나, 표식이 다른 fingerprint거나 없거나 읽히지 않아도 두 구성원의 기록에 사진 세 장인 가구의 삭제는 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 파일 3개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 없다. 짝을 확인하지 못하면 저장소에 삭제를 요청하지 않는다")
+    @DisplayName("008/FR-015 008/FR-019 008/FR-024 008/SC-007 008/US3-5 011/US3-9 011/FR-015: 파일 삭제나 저장소의 모든 호출이 실패하거나, 표식이 다른 fingerprint거나 없거나 읽히지 않아도 두 구성원의 기록에 사진 세 장인 가구의 삭제는 204이고 사진 행이 없으며, 파일과 표식은 그대로이고 로그에 파일 3개를 삭제하지 못했다는 경고가 있고 오브젝트 키가 없다. 짝을 확인하지 못하면 저장소에 삭제를 요청하지 않는다")
     void deletionSucceedsWithoutFileDeletion(StoreTrouble trouble, CapturedOutput output) throws Exception {
         VisitPhotos photos = new VisitPhotos(jdbc, store, cipher);
         List<Photo> saved = photosOfTwoMembers(photos);
@@ -286,12 +287,12 @@ class HouseholdDeletionCascadeSecurityTest {
         photos.expectFilesKept(mvc, trouble, householdDeletion(world.ownerA()), saved, output);
     }
 
-    /** 가구 A의 매물 하나에 ownerA의 기록(사진 두 장)과 memberA의 기록(사진 한 장)을 만든다. */
+    /** 가구 A의 매물 하나에 ownerA의 기록(사진 두 장, 하나는 축소본이 있음)과 memberA의 기록(사진 한 장)을 만든다. */
     private List<Photo> photosOfTwoMembers(VisitPhotos photos) throws Exception {
         long listing = ListingWrite.register(mvc, world.ownerA().cookie(), new Complexes(jdbc).complex("예시마을 1단지"), "예시동 1-1");
         long ownerLog = visitLog(listing, world.ownerA().userId());
         long memberLog = visitLog(listing, world.memberA().userId());
-        return List.of(photos.insert(ownerLog), photos.insert(ownerLog), photos.insert(memberLog));
+        return List.of(photos.insertWithThumbnail(ownerLog), photos.insert(ownerLog), photos.insert(memberLog));
     }
 
     /** 체크 결과 하나가 있는 기록을 SQL로 넣는다. authorId가 null이면 작성자가 비워진 기록이다. */

@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +38,7 @@ public class VisitPhotoFiles {
     private static final Duration GRACE = Duration.ofHours(24);
     /** {@link PhotoStore#deleteAll}은 묶음 하나가 실패하면 멈추므로 그 묶음의 크기로 나눠 부른다. */
     private static final int DELETE_BATCH = 1000;
+    private static final String THUMBNAIL_SUFFIX = "-thumbnail";
 
     private final JdbcClient jdbc;
     private final PhotoStore store;
@@ -51,6 +53,16 @@ public class VisitPhotoFiles {
         this.pair = pair;
         this.properties = properties;
         this.clock = clock;
+    }
+
+    /** 사진의 축소본이 있을 오브젝트 키. 축소본이 있는지는 행에 기록하지 않는다(011 research R5). */
+    static String thumbnailKey(String storageKey) {
+        return storageKey + THUMBNAIL_SUFFIX;
+    }
+
+    // 사진의 키는 그대로, 축소본의 키는 그 사진의 키로 바꾼다
+    private static String photoKey(String key) {
+        return key.endsWith(THUMBNAIL_SUFFIX) ? key.substring(0, key.length() - THUMBNAIL_SUFFIX.length()) : key;
     }
 
     /** 행이 없는 채 하루가 지난 파일을 삭제한다. 대상을 모두 모아 수를 확인한 뒤에 삭제를 시작하고, 예외를 던지지 않는다. */
@@ -91,8 +103,9 @@ public class VisitPhotoFiles {
             }
             Set<String> saved = new HashSet<>(
                     jdbc.sql("select storage_key from visit_photo where storage_key = any(:keys)")
-                            .param("keys", old.toArray(String[]::new)).query(String.class).list());
-            old.stream().filter(key -> !saved.contains(key)).forEach(targets::add);
+                            .param("keys", old.stream().map(VisitPhotoFiles::photoKey).toArray(String[]::new))
+                            .query(String.class).list());
+            old.stream().filter(key -> !saved.contains(photoKey(key))).forEach(targets::add);
         });
         return targets;
     }
@@ -147,7 +160,8 @@ public class VisitPhotoFiles {
     private void deleteFiles(List<String> keys, String fingerprint) {
         try {
             if (pair.matches(fingerprint)) {
-                store.deleteAll(keys);
+                // 축소본이 있었는지 모르므로 늘 두 키를 요청한다. 없는 키가 섞여도 삭제는 성공한다
+                store.deleteAll(keys.stream().flatMap(key -> Stream.of(key, thumbnailKey(key))).toList());
             } else {
                 warnKept(keys, "짝 확인 실패");
             }

@@ -15,7 +15,10 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
@@ -30,6 +33,7 @@ import estate.support.Households;
 import estate.support.Households.Person;
 import estate.support.Jpegs;
 import estate.support.ListingWrite;
+import estate.support.LogCapture;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.SessionRows;
@@ -40,14 +44,18 @@ import estate.support.VisitPhotos.Photo;
 /**
  * 008 US1 사진 추가와 함께 보기의 서버 시나리오(FR-005~FR-007, FR-009, FR-013)와 업로드 용량의 경계(FR-006),
  * US2 사진 하나 삭제의 서버 시나리오(FR-008, FR-009), US3 떠난 사람의 사진 보존과 멈춘 저장소(FR-016, FR-020).
+ * 011 US3 축소본의 업로드와 보기(011 FR-009, FR-012, FR-013)와 이 클래스가 고정하는 긴 변 상한의 운영 값(사진 2,048픽셀, 축소본 384픽셀). 저장이 실패한 업로드는 VisitPhotoSecurityTest가 본다.
  * 메타데이터와 구조의 경계는 JpegMetadataTest가, 거절되는 순서와 다른 가구는 VisitPhotoSecurityTest가 본다. 용량 상한은 이 클래스에서만 작게 둔다.
  */
 @LoginIntegrationTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 @TestPropertySource(properties = "estate.photos.max-upload-size=20KB")
 class VisitPhotoTest {
 
     private static final int MAX_UPLOAD_BYTES = 20 * 1024;
+    /** 다른 사진과 그림이 다르고 가로가 상한과 같은 축소본. */
+    private static final byte[] THUMBNAIL = Jpegs.baseline(384, 8);
 
     @Autowired
     MockMvc mvc;
@@ -146,6 +154,73 @@ class VisitPhotoTest {
     }
 
     @Test
+    @DisplayName("011/US3-1 011/FR-009: 사진 뒤에 축소본을 이어 붙인 업로드는 201이고, 축소본 보기는 축소본의 그림이며 사진 보기는 사진의 그림이다")
+    void thumbnailIsStoredWithThePhoto() throws Exception {
+        byte[] jpeg = Jpegs.baseline(16, 8);
+
+        long photo = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.withThumbnail(jpeg, THUMBNAIL));
+
+        assertThat(Jpegs.pixels(VisitPhotos.thumbnail(mvc, owner.cookie(), photo))).isEqualTo(Jpegs.pixels(THUMBNAIL));
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
+    }
+
+    @Test
+    @DisplayName("011/US3-5 011/FR-012: 가로가 384픽셀을 넘는 축소본을 이어 붙인 업로드는 201이고 사진 파일만 저장되며 축소본 보기가 사진 보기와 같은 바이트다")
+    void photoWithTooWideThumbnailIsStoredAlone() throws Exception {
+        byte[] jpeg = Jpegs.baseline(16, 8);
+
+        long photo = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.withThumbnail(jpeg, Jpegs.baseline(385, 8)));
+
+        photos.expectExactly(photos.rows(log));
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
+        assertThat(VisitPhotos.thumbnail(mvc, owner.cookie(), photo)).isEqualTo(VisitPhotos.view(mvc, owner.cookie(), photo));
+    }
+
+    @Test
+    @DisplayName("011/US3-5 011/FR-012: 상한 안이라 201인 사진도 축소본을 이어 붙여 합친 크기가 상한을 넘으면 400 VALIDATION_FAILED이고 사진 행과 파일이 늘지 않는다")
+    void uploadSizeIncludesThumbnail() throws Exception {
+        byte[] jpeg = jpegOf(MAX_UPLOAD_BYTES - THUMBNAIL.length + 1);
+        VisitPhotos.create(mvc, owner.cookie(), log, jpeg);
+        List<Photo> kept = photos.rows(log);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+
+        expectProblem(upload(Jpegs.withThumbnail(jpeg, THUMBNAIL)), 400, "VALIDATION_FAILED");
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("008/FR-006: 가로가 2,048픽셀인 사진의 업로드는 201이고 용량 상한 안이어도 2,049픽셀인 사진은 400 VALIDATION_FAILED이며 사진 행과 파일이 늘지 않는다")
+    void uploadedPhotoSideIsLimited() throws Exception {
+        VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.baseline(2048, 1));
+        List<Photo> kept = photos.rows(log);
+        List<Map<String, Object>> before = photos.expectExactly(kept);
+        byte[] tooWide = Jpegs.baseline(2049, 1);
+        assertThat(tooWide.length).as("전제: 용량은 상한 안이다").isLessThanOrEqualTo(MAX_UPLOAD_BYTES);
+
+        expectProblem(upload(tooWide), 400, "VALIDATION_FAILED");
+
+        photos.expectOnly(before, kept);
+    }
+
+    @Test
+    @DisplayName("011/US3-6 011/FR-013: 축소본 없이 저장된 사진의 축소본 보기는 200이고 사진 보기와 바이트까지 같으며 WARN이 없고, 사진 파일도 없으면 404 NOT_FOUND이고 파일이 없다는 WARN이 한 줄이다")
+    void photoWithoutThumbnailIsShownInstead(CapturedOutput output) throws Exception {
+        Photo photo = photos.insert(log, Jpegs.baseline(16, 8));
+        int beforeView = output.getAll().length();
+
+        byte[] shown = VisitPhotos.thumbnail(mvc, owner.cookie(), photo.id());
+
+        assertThat(warnings(beforeView, output)).isEmpty();
+        assertThat(shown).isEqualTo(VisitPhotos.view(mvc, owner.cookie(), photo.id()));
+
+        store.deleteAll(photo.keys());
+        int beforeMissing = output.getAll().length();
+        expectProblem(mvc.perform(VisitPhotos.thumbnailRequest(String.valueOf(photo.id())).cookie(owner.cookie())).andReturn(), 404, "NOT_FOUND");
+        assertThat(warnings(beforeMissing, output)).singleElement().asString().contains("사진 " + photo.id() + "의 파일이 없습니다");
+    }
+
+    @Test
     @DisplayName("008/FR-013 008/US1-17: 관심 단지에서 뺀 동안 409이던 사진이 단지를 다시 추가하면 목록에 그대로 있고 같은 그림으로 보인다")
     void photoReturnsWithTheComplex() throws Exception {
         byte[] jpeg = Jpegs.baseline(16, 8);
@@ -241,6 +316,11 @@ class VisitPhotoTest {
                 .as("기록 수정").isEqualTo(204);
         assertThat(mvc.perform(VisitLogs.deleteRequest(withoutPhoto).cookie(owner.cookie())).andReturn().getResponse().getStatus())
                 .as("기록 삭제").isEqualTo(204);
+    }
+
+    /** logStart 뒤의 WARN 줄. */
+    private static List<String> warnings(int logStart, CapturedOutput output) {
+        return LogCapture.linesSince(logStart, output).stream().filter(line -> line.contains("WARN")).toList();
     }
 
     /** 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */

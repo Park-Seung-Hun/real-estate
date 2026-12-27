@@ -70,6 +70,8 @@ export const LOG_PATH = `/api/v1/household/visit-logs/${LOG_ID}`
 export const PHOTOS_PATH = `${LOG_PATH}/photos`
 /** 저장된 사진의 보기와 삭제 경로 */
 export const viewPath = (id: number) => `/api/v1/household/visit-photos/${id}`
+/** 저장된 사진의 축소본 보기 경로 */
+export const thumbnailPath = (id: number) => `/api/v1/household/visit-photos/${id}/thumbnail`
 export const EDIT_LOG_PAGE = `${LISTING_PAGE}/visit-logs/${LOG_ID}/edit`
 export const WRITE_LOG = '임장 기록 작성'
 export const EDIT_LOG_TITLE = '임장 기록 수정'

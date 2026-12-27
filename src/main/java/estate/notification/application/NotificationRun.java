@@ -1,9 +1,5 @@
 package estate.notification.application;
 
-import java.sql.Connection;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 
@@ -14,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import estate.common.AdvisoryLock;
 import estate.notification.port.NotificationChannel;
 import estate.notification.port.TradeChangeSource;
 
@@ -51,31 +48,8 @@ public class NotificationRun {
         if (!channel.ready()) {
             return;
         }
-        // 잠금은 획득한 연결에만 속한다. 판정과 보내기는 풀의 다른 연결을 사용하고 행마다 커밋한다(research R5)
-        try (Connection connection = dataSource.getConnection();
-                Statement statement = connection.createStatement()) {
-            if (!tryLock(statement)) {
-                return;
-            }
-            // 해제를 자원으로 둔다. finally에서 풀면 해제 실패가 원래 오류를 덮고, 자원이면 suppressed로 붙는다
-            try (Unlock _ = () -> statement.execute("select pg_advisory_unlock(" + LOCK_KEY + ")")) {
-                judgeAndSend();
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException("알림 실행의 잠금 실패", e);
-        }
-    }
-
-    private interface Unlock extends AutoCloseable {
-        @Override
-        void close() throws SQLException;
-    }
-
-    private static boolean tryLock(Statement statement) throws SQLException {
-        try (ResultSet result = statement.executeQuery("select pg_try_advisory_lock(" + LOCK_KEY + ")")) {
-            result.next();
-            return result.getBoolean(1);
-        }
+        // 판정과 보내기는 잠금과 다른 연결을 사용하고 행마다 커밋한다(research R5)
+        AdvisoryLock.runIfFree(dataSource, LOCK_KEY, this::judgeAndSend);
     }
 
     private void judgeAndSend() {

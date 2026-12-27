@@ -55,6 +55,7 @@ import estate.notification.port.TradeDetail;
 import estate.notification.port.VisitAlertMessage;
 import estate.notification.port.VisitDetail;
 import estate.notification.port.VisitTarget;
+import estate.support.AdvisoryLocks;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.Complexes.VisitDelivery;
@@ -83,9 +84,6 @@ class NotificationRunTest {
     static final long TIMEOUT_SECONDS = 30;
     /** 보내는 동안 바꿀 둘째 행의 방문까지 남은 시간. 고를 수 있는 시점 3과 24의 사이다. */
     static final int SECOND_VISIT_HOURS = 16;
-    /** 이 데이터베이스의 권고 잠금. */
-    static final String FROM_ADVISORY_LOCKS = " from pg_locks l join pg_database d on d.oid = l.database"
-            + " where l.locktype = 'advisory' and d.datname = current_database()";
 
     @Autowired
     MockMvc mvc;
@@ -110,6 +108,7 @@ class NotificationRunTest {
 
     Households households;
     Complexes complexes;
+    AdvisoryLocks advisoryLocks;
     Instant now;
     Person owner;
     GoogleAccount memberAccount;
@@ -125,6 +124,7 @@ class NotificationRunTest {
         channel = new TestChannel(true);
         households = new Households(mvc, jdbc, sessions);
         complexes = new Complexes(jdbc);
+        advisoryLocks = new AdvisoryLocks(dataSource);
         now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         owner = households.newPerson(account(OWNER_EMAIL));
         household = households.createHousehold(owner);
@@ -293,6 +293,28 @@ class NotificationRunTest {
     }
 
     @Test
+    @DisplayName("011/US2-3 011/FR-006: 새 거래와 해제를 보낸 뒤 첫 실행보다 이른 수집 시각의 새 거래가 들어오면 다음 실행에서 그 거래만 한 통 더 오고, 다시 실행해도 늘지 않으며 발송 기록은 사람과 거래와 종류마다 하나다")
+    void tradesAppliedLaterAreSentOnce() {
+        long added = complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
+        long canceled = complexes.changedTrade(complex, "해제", 92000, daysAgo(1));
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원");
+
+        // 마지막 실행이나 마지막 이력의 시각으로 거르는 구현이면 이 거래가 빠진다
+        long later = complexes.changedTrade(complex, "신규", 70000, daysAgo(2));
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원", "금액: 70,000만원");
+
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원", "금액: 70,000만원");
+        assertThat(complexes.deliveries()).extracting(Delivery::userId, Delivery::tradeId, Delivery::kind)
+                .containsExactlyInAnyOrder(
+                        tuple(owner.userId(), added, "거래 신규"), tuple(member.userId(), added, "거래 신규"),
+                        tuple(owner.userId(), canceled, "거래 해제"), tuple(member.userId(), canceled, "거래 해제"),
+                        tuple(owner.userId(), later, "거래 신규"), tuple(member.userId(), later, "거래 신규"));
+    }
+
+    @Test
     @DisplayName("009/FR-009 009/US3-3: 보내지 못한 알림은 만든 지 정확히 3일이면 오고 1마이크로초 넘으면 오지 않으며 보낸 시각이 빈 채 남는다")
     void unsentMailExpiresAfterThreeDays() {
         long trade = complexes.changedTrade(complex, "신규", 92000, daysAgo(4));
@@ -444,7 +466,7 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("009/FR-012 009/US3-7: 앞 실행이 보내는 동안 시작한 실행은 행을 만들지도 보내지도 않고 끝나며, 앞 실행이 끝나면 발송 호출이 모두 한 번이고 보낸 시각이 있다")
+    @DisplayName("009/FR-012 009/US3-7 011/US2-4 011/FR-007: 앞 실행이 보내는 동안 시작한 실행은 행을 만들지도 보내지도 않고 끝나며, 앞 실행이 끝나면 발송 호출이 모두 한 번이고 보낸 시각이 있다")
     void overlappingRunDoesNothing() throws Exception {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         Future<?> firstRun = startHeldRun();
@@ -504,14 +526,14 @@ class NotificationRunTest {
     void advisoryLockIsReleased() throws Exception {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         Future<?> run = startHeldRun();
-        assertThat(advisoryLocks()).as("보내는 동안").isEqualTo(1);
+        assertThat(advisoryLocks.count()).as("보내는 동안").isEqualTo(1);
         finish(run);
-        assertThat(advisoryLocks()).as("정상으로 끝난 뒤").isZero();
+        assertThat(advisoryLocks.count()).as("정상으로 끝난 뒤").isZero();
 
         complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
         refuseDeliveriesOf(member);
         assertThatThrownBy(this::run).isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(advisoryLocks()).as("예외로 멈춘 뒤").isZero();
+        assertThat(advisoryLocks.count()).as("예외로 멈춘 뒤").isZero();
     }
 
     @Test
@@ -520,9 +542,7 @@ class NotificationRunTest {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         IllegalStateException original = new IllegalStateException("거래 변경을 읽지 못함");
         TradeChangeSource disconnecting = at -> {
-            // 연결이 끝날 때까지 5초까지 기다리고, 끝났으면 참이다
-            assertThat(jdbc.sql("select pg_terminate_backend(l.pid, 5000)" + FROM_ADVISORY_LOCKS).query(Boolean.class).list())
-                    .as("끊은 잠금의 연결").containsExactly(true);
+            advisoryLocks.terminate();
             throw original;
         };
 
@@ -1348,10 +1368,6 @@ class NotificationRunTest {
         jdbc.sql("drop table if exists test_empty_parent").update();
     }
 
-    private long advisoryLocks() {
-        return jdbc.sql("select count(*)" + FROM_ADVISORY_LOCKS).query(Long.class).single();
-    }
-
     /** 실행하고 그 실행의 로그만 준다. */
     private String runLog(CapturedOutput output) {
         int logStart = output.getAll().length();
@@ -1381,6 +1397,13 @@ class NotificationRunTest {
     private Instant runAfterLeadTime(Instant visitAt, int hours) {
         clock.freezeAt(visitAt.minus(Duration.ofHours(hours)).plus(Duration.ofMinutes(1)));
         return run();
+    }
+
+    /** 구성원 둘이 저마다 받은 메일의 금액이 이것뿐이다. */
+    private static void expectAmounts(String... amounts) {
+        for (String email : List.of(OWNER_EMAIL, MEMBER_EMAIL)) {
+            assertThat(amountsSentTo(email)).as(email).containsExactlyInAnyOrder(amounts);
+        }
     }
 
     private static List<String> amountsSentTo(String email) {

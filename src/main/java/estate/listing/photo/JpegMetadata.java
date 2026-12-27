@@ -6,54 +6,59 @@ import java.util.Optional;
 /** 그림을 풀지 않고 JPEG의 구간만 차례로 읽어 메타데이터를 삭제하고 구조를 확인한다(008 research R4). */
 public final class JpegMetadata {
 
-    private static final int MAX_PIXELS = 2048;
     private static final int SOI = 0xD8;
     private static final int EOI = 0xD9;
     private static final int SOS = 0xDA;
 
     private JpegMetadata() {}
 
-    /** 허용한 구간만 옮긴 JPEG. 사용할 수 없는 사진이면 빈 값. 어떤 바이트에도 예외를 던지지 않는다. */
-    public static Optional<byte[]> strip(byte[] jpeg) {
-        if (jpeg.length < 2 || unsigned(jpeg, 0) != 0xFF || unsigned(jpeg, 1) != SOI) {
+    /** 정리한 JPEG와, 입력에서 끝 표시 바로 뒤의 자리. */
+    public record Stripped(byte[] jpeg, int end) {}
+
+    /**
+     * {@code from}에서 시작하는 JPEG 하나에서 허용한 구간만 옮긴다. 가로와 세로는 {@code maxSide} 이하여야 하고 끝 표시 뒤는 보지
+     * 않는다. 사용할 수 없으면 빈 값이고, 어떤 바이트에도 예외를 던지지 않는다.
+     */
+    public static Optional<Stripped> strip(byte[] bytes, int from, int maxSide) {
+        if (bytes.length - from < 2 || unsigned(bytes, from) != 0xFF || unsigned(bytes, from + 1) != SOI) {
             return Optional.empty();
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(jpeg.length);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length - from);
         writeMarker(out, SOI);
         boolean sized = false;
         boolean scanned = false;
-        int at = 2;
-        while (at < jpeg.length && unsigned(jpeg, at) == 0xFF) {
-            at = skipFill(jpeg, at);
-            if (at == jpeg.length) {
+        int at = from + 2;
+        while (at < bytes.length && unsigned(bytes, at) == 0xFF) {
+            at = skipFill(bytes, at);
+            if (at == bytes.length) {
                 return Optional.empty();
             }
-            int marker = unsigned(jpeg, at++);
+            int marker = unsigned(bytes, at++);
             if (marker == EOI) {
                 writeMarker(out, EOI);
-                return scanned ? Optional.of(out.toByteArray()) : Optional.empty();
+                return scanned ? Optional.of(new Stripped(out.toByteArray(), at)) : Optional.empty();
             }
             boolean kept = isKept(marker);
             if (!kept && !isMetadata(marker)) {
                 return Optional.empty();
             }
             // 길이는 자기 두 바이트를 포함한다
-            if (jpeg.length - at < 2) {
+            if (bytes.length - at < 2) {
                 return Optional.empty();
             }
-            int length = unsignedShort(jpeg, at);
-            if (length < 2 || length > jpeg.length - at) {
+            int length = unsignedShort(bytes, at);
+            if (length < 2 || length > bytes.length - at) {
                 return Optional.empty();
             }
             if (isSize(marker)) {
-                if (sized || !hasAllowedSize(jpeg, at, length)) {
+                if (sized || !hasAllowedSize(bytes, at, length, maxSide)) {
                     return Optional.empty();
                 }
                 sized = true;
             }
             if (kept) {
                 writeMarker(out, marker);
-                out.write(jpeg, at, length);
+                out.write(bytes, at, length);
             }
             at += length;
             if (marker == SOS) {
@@ -61,7 +66,7 @@ public final class JpegMetadata {
                     return Optional.empty();
                 }
                 scanned = true;
-                at = copyScanData(jpeg, at, out);
+                at = copyScanData(bytes, at, out);
             }
         }
         return Optional.empty();
@@ -103,14 +108,14 @@ public final class JpegMetadata {
     }
 
     /** 길이 2바이트와 정밀도 1바이트 뒤에 세로, 가로, 색 성분 수가 있다. */
-    private static boolean hasAllowedSize(byte[] jpeg, int at, int length) {
+    private static boolean hasAllowedSize(byte[] jpeg, int at, int length, int maxSide) {
         if (length < 8) {
             return false;
         }
         int height = unsignedShort(jpeg, at + 3);
         int width = unsignedShort(jpeg, at + 5);
         int components = unsigned(jpeg, at + 7);
-        return width >= 1 && width <= MAX_PIXELS && height >= 1 && height <= MAX_PIXELS
+        return width >= 1 && width <= maxSide && height >= 1 && height <= maxSide
                 && (components == 1 || components == 3);
     }
 
