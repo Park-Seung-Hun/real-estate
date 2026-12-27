@@ -3,7 +3,7 @@
 //   node scripts/perf/two-servers.mjs split           --split-keys로 띄운 두 대. 어디까지 실패하는지 적기만 한다
 //   node scripts/perf/two-servers.mjs limit --per 5   앱에 --estate.geocoder.daily-limit-per-user=5 를 주고 띄운 두 대(개선 후보의 S6)
 //   same에 --wait-reauth를 주면 5분 10초를 기다려, 재인증하기 전의 탈퇴가 막히는 것까지 본다
-// 만드는 것: 사용자 two-*, 가구, 매물, 임장 기록, 사진 한 장(build/perf/photos의 첫 jpg). 탈퇴 확인에 쓴 사용자는 삭제된다.
+// 만드는 것: 사용자 two-*, 가구, 매물, 임장 기록, 사진 한 장(build/perf/photos의 첫 jpg. same을 실행하기 전에 Photos.java로 만든다). 탈퇴 확인에 쓴 사용자는 삭제된다.
 // 지우는 것: 그 밖에는 없음(perf.sh db-create로 처음부터 다시 만든다)
 import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
