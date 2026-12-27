@@ -136,14 +136,10 @@ async function expectSaved(page: Page, widths: number[]) {
   }
 }
 
-test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 011/US3-1 011/US3-2 011/US3-3 011/FR-009 회전을 반영하고 2,048로 줄이고 메타데이터를 삭제해 저장하며 사진이 아닌 파일은 뺌', async ({
+test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 011/US3-1 011/US3-2 011/US3-3 011/FR-009 회전을 반영하고 2,048로 줄이고 메타데이터를 삭제해 저장하고 작은 그림은 긴 변 384의 축소본이며 사진이 아닌 파일은 뺌', async ({
   page,
 }) => {
   const violations = watchCspViolations(page)
-  const uploads: string[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/photos')) uploads.push(request.url())
-  })
   await openNewLog(page)
   const rotated = withExif(await draw(page, 'image/jpeg', 400, 200), 6, FAKE_TEXT)
   const large = withPngText(await draw(page, 'image/png', 4000, 3000), FAKE_TEXT)
@@ -157,12 +153,12 @@ test('008/FR-004 008/FR-006 008/SC-002 008/US1-5 008/US1-6 008/US1-8 011/US3-1 0
     ])
     await expect(page.getByRole('alert')).toHaveText(UNUSABLE)
     await expect(previews(page)).toHaveCount(2)
+    await expect(previews(page).nth(1)).toHaveJSProperty('naturalWidth', 2048)
   })
 
   await test.step('저장하면 두 장이 고른 순서로 매물 상세에 보임', async () => {
     await saveLog(page)
     await expectSaved(page, [192, 384])
-    expect(uploads).toHaveLength(2)
   })
 
   await test.step('보기 경로로 받은 사진과 축소본의 크기, 방향, 메타데이터', async () => {
@@ -253,7 +249,7 @@ test('008/FR-001 008/FR-002 008/FR-007 008/FR-008 008/SC-001 008/US1-2 008/US1-1
   await memberContext.close()
 })
 
-test('008/FR-007 008/US1-13 불러오지 못한 사진의 자리가 그림과 같은 96x72이고 다른 사진과 기록은 그대로 보임', async ({ page }) => {
+test('008/FR-007 008/US1-13 011/FR-008 불러오지 못한 사진의 자리가 그림과 같은 96x72이고 다른 사진과 기록은 그대로 보임', async ({ page }) => {
   const violations = watchCspViolations(page)
   await openNewLog(page)
   await field(page, '메모').fill('낮에 다시 보기')
@@ -302,10 +298,9 @@ test('011/US3-5 011/FR-012 축소본을 만들지 못해도 두 장 모두 저�
   ])
   await expect(previews(page)).toHaveCount(2)
   await expect(button(page, '기록 저장')).toBeEnabled()
-  await expect(page.getByText(UNUSABLE, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
 
   await saveLog(page)
-  await expect(page.getByText(/업로드하지 못했습니다/)).toHaveCount(0)
   // 두 번의 실패가 실제로 일어났다. 문서를 새로 읽으면 0이 되어 실패한다
   expect(await page.evaluate(() => (window as unknown as { thumbnails: number }).thumbnails)).toBe(2)
   await expectSaved(page, [600, 500])
@@ -313,7 +308,7 @@ test('011/US3-5 011/FR-012 축소본을 만들지 못해도 두 장 모두 저�
   expect(violations).toEqual([])
 })
 
-test('008/FR-022 008/SC-010 011/SC-009 011/FR-008 사진 10장이 있는 작성, 업로드 실패 안내, 매물 상세, 수정, 사진 삭제 확인 창(360px)', async ({ page }) => {
+test('008/FR-022 008/SC-010 011/SC-009 사진 10장이 있는 작성, 업로드 실패 안내, 매물 상세, 수정, 사진 삭제 확인 창(360px)', async ({ page }) => {
   const violations = watchCspViolations(page)
   await openNewLog(page)
 

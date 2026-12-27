@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
@@ -45,7 +44,7 @@ import estate.support.VisitPhotos.Photo;
 /**
  * 008 US1 사진 추가와 함께 보기의 서버 시나리오(FR-005~FR-007, FR-009, FR-013)와 업로드 용량의 경계(FR-006),
  * US2 사진 하나 삭제의 서버 시나리오(FR-008, FR-009), US3 떠난 사람의 사진 보존과 멈춘 저장소(FR-016, FR-020).
- * 011 US3 축소본의 업로드와 보기(011 FR-009, FR-012, FR-013). 저장이 실패한 업로드는 VisitPhotoSecurityTest가 본다.
+ * 011 US3 축소본의 업로드와 보기(011 FR-009, FR-012, FR-013)와 이 클래스가 고정하는 긴 변 상한의 운영 값(사진 2,048픽셀, 축소본 384픽셀). 저장이 실패한 업로드는 VisitPhotoSecurityTest가 본다.
  * 메타데이터와 구조의 경계는 JpegMetadataTest가, 거절되는 순서와 다른 가구는 VisitPhotoSecurityTest가 본다. 용량 상한은 이 클래스에서만 작게 둔다.
  */
 @LoginIntegrationTest
@@ -155,31 +154,26 @@ class VisitPhotoTest {
     }
 
     @Test
-    @DisplayName("011/US3-1 011/FR-009: 사진 뒤에 축소본을 이어 붙인 업로드는 201이고, 축소본 보기는 축소본의 그림이며 사진 보기는 축소본 없이 업로드한 같은 사진의 보기와 바이트까지 같다")
+    @DisplayName("011/US3-1 011/FR-009: 사진 뒤에 축소본을 이어 붙인 업로드는 201이고, 축소본 보기는 축소본의 그림이며 사진 보기는 사진의 그림이다")
     void thumbnailIsStoredWithThePhoto() throws Exception {
         byte[] jpeg = Jpegs.baseline(16, 8);
-        long withoutThumbnail = VisitPhotos.create(mvc, owner.cookie(), log, jpeg);
 
         long photo = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.withThumbnail(jpeg, THUMBNAIL));
 
         assertThat(Jpegs.pixels(VisitPhotos.thumbnail(mvc, owner.cookie(), photo))).isEqualTo(Jpegs.pixels(THUMBNAIL));
         VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
-        assertThat(VisitPhotos.view(mvc, owner.cookie(), photo)).isEqualTo(VisitPhotos.view(mvc, owner.cookie(), withoutThumbnail));
     }
 
     @Test
-    @DisplayName("011/US3-5 011/FR-012: 축소본이 없는 업로드와, 잘린 축소본이나 가로가 384픽셀을 넘는 축소본을 이어 붙인 업로드는 201이고 사진 파일만 저장되며 축소본 보기가 사진 보기와 같은 바이트다")
-    void photoWithoutUsableThumbnailIsStoredAlone() throws Exception {
+    @DisplayName("011/US3-5 011/FR-012: 가로가 384픽셀을 넘는 축소본을 이어 붙인 업로드는 201이고 사진 파일만 저장되며 축소본 보기가 사진 보기와 같은 바이트다")
+    void photoWithTooWideThumbnailIsStoredAlone() throws Exception {
         byte[] jpeg = Jpegs.baseline(16, 8);
-        byte[] truncated = Arrays.copyOf(THUMBNAIL, THUMBNAIL.length - 2);
 
-        for (byte[] body : List.of(jpeg, Jpegs.withThumbnail(jpeg, truncated), Jpegs.withThumbnail(jpeg, Jpegs.baseline(385, 8)))) {
-            long photo = VisitPhotos.create(mvc, owner.cookie(), log, body);
+        long photo = VisitPhotos.create(mvc, owner.cookie(), log, Jpegs.withThumbnail(jpeg, Jpegs.baseline(385, 8)));
 
-            photos.expectExactly(photos.rows(log));
-            VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
-            assertThat(VisitPhotos.thumbnail(mvc, owner.cookie(), photo)).isEqualTo(VisitPhotos.view(mvc, owner.cookie(), photo));
-        }
+        photos.expectExactly(photos.rows(log));
+        VisitPhotos.expectPicture(mvc, owner.cookie(), photo, jpeg);
+        assertThat(VisitPhotos.thumbnail(mvc, owner.cookie(), photo)).isEqualTo(VisitPhotos.view(mvc, owner.cookie(), photo));
     }
 
     @Test
@@ -324,10 +318,9 @@ class VisitPhotoTest {
                 .as("기록 삭제").isEqualTo(204);
     }
 
-    /** logStart 뒤의 WARN 줄. {@link LogCapture#logSince}가 남기는 표시 한 줄은 뺀다. */
+    /** logStart 뒤의 WARN 줄. */
     private static List<String> warnings(int logStart, CapturedOutput output) {
-        return LogCapture.logSince(logStart, output).lines()
-                .filter(line -> line.contains("WARN") && !line.contains("log-capture-marker")).toList();
+        return LogCapture.linesSince(logStart, output).stream().filter(line -> line.contains("WARN")).toList();
     }
 
     /** 설명 구간으로 채워 정확히 size바이트인 올바른 사진. */

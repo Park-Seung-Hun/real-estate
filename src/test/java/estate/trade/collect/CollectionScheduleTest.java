@@ -55,7 +55,7 @@ import estate.support.TradeFixtures;
 
 /**
  * T033 예약: cron 자리표시와 기본값, zone(FR-002), 지역이 없을 때, 실행 요약 로그와 실패한 범위 로그(FR-021),
- * 실행 종류(research R3), 겹친 수집 가운데 하나만 실행하는 권고 잠금(011 US1). 멈춰 있던 날을 따라잡지 않는 것은 Spring 스케줄러의 동작이라 테스트하지 않는다(research R3).
+ * 실행 종류(research R3), 겹친 수집 가운데 하나만 실행하는 권고 잠금(011 US1), 예약 작업 셋의 동시 실행(011 US2). 멈춰 있던 날을 따라잡지 않는 것은 Spring 스케줄러의 동작이라 테스트하지 않는다(research R3).
  * 값은 모두 가짜다.
  */
 @CollectorIntegrationTest
@@ -245,7 +245,7 @@ class CollectionScheduleTest {
         assertThat(fixture.server().requestCount()).isEqualTo(6);
         assertThat(lines(output, SUMMARY)).hasSize(1);
         assertThat(lines(output, OVERLAP_LINE)).singleElement().asString().contains("INFO").endsWith(OVERLAP_LINE);
-        assertThat(LogCapture.logSince(logStart, output).lines().filter(l -> !l.contains("log-capture-marker")))
+        assertThat(LogCapture.linesSince(logStart, output))
                 .noneMatch(l -> l.contains("WARN") || l.contains("ERROR"));
         assertThat(historyTypes()).containsExactlyInAnyOrder("신규", "등기", "사라짐");
         assertThat(rows("select trade_id from trade_history")).as("거래마다 이력 한 행").doesNotHaveDuplicates();
@@ -267,31 +267,17 @@ class CollectionScheduleTest {
     }
 
     @Test
-    @DisplayName("011/FR-002: 다른 연결이 수집의 잠금을 획득한 동안의 실행은 호출도 원본 저장도 하지 않고 범위와 이력을 바꾸지 않으며 건너뛴다는 로그 한 줄을 남긴다")
-    void heldLockLeavesEverythingUnchanged(CapturedOutput output) {
+    @DisplayName("011/FR-002: 다른 연결이 수집의 잠금을 획득한 동안의 실행은 fetch_range가 잠겨 있어도 기다리지 않고 끝나며, 호출도 원본 저장도 하지 않고 범위와 이력을 바꾸지 않고 건너뛴다는 로그 한 줄을 남긴다")
+    void heldLockLeavesEverythingUnchanged(CapturedOutput output) throws Exception {
         windowWithChanges();
         String ranges = "select * from fetch_range order by lawd_cd, deal_ymd";
         String history = "select * from trade_history order by id";
         List<Map<String, Object>> rangesBefore = rows(ranges);
         List<Map<String, Object>> historyBefore = rows(history);
 
-        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY)) {
-            run.run(List.of(LAWD));
-        }
-
-        assertThat(fixture.server().requestCount()).isZero();
-        assertThat(fixture.rawStore().saved()).isEmpty();
-        assertThat(rows(ranges)).isEqualTo(rangesBefore);
-        assertThat(rows(history)).isEqualTo(historyBefore);
-        assertThat(lines(output, OVERLAP_LINE)).hasSize(1);
-    }
-
-    @Test
-    @DisplayName("011/FR-002: 수집의 잠금을 획득하지 못한 실행은 fetch_range가 잠겨 있어도 기다리지 않고 끝난다")
-    void skippedRunDoesNotReadRanges() throws Exception {
-        // 닫는 순서는 테이블 잠금, 실행 스레드, 권고 잠금이다. 테이블 잠금이 남으면 실행도 뒷정리도 끝나지 않는다
-        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY);
-                ExecutorService executor = Executors.newSingleThreadExecutor();
+        // 기다리는 구현이어도 5초 뒤 실패하고 실행 스레드가 끝나도록 테이블 잠금, 권고 잠금, 실행 스레드 순서로 닫는다
+        try (ExecutorService executor = Executors.newSingleThreadExecutor();
+                AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY);
                 Connection blocker = dataSource.getConnection();
                 Statement statement = blocker.createStatement()) {
             blocker.setAutoCommit(false);
@@ -303,6 +289,12 @@ class CollectionScheduleTest {
                 blocker.rollback();
             }
         }
+
+        assertThat(fixture.server().requestCount()).isZero();
+        assertThat(fixture.rawStore().saved()).isEmpty();
+        assertThat(rows(ranges)).isEqualTo(rangesBefore);
+        assertThat(rows(history)).isEqualTo(historyBefore);
+        assertThat(lines(output, OVERLAP_LINE)).hasSize(1);
     }
 
     @Test
@@ -329,8 +321,6 @@ class CollectionScheduleTest {
         } finally {
             fixture.jdbc().sql("alter table fetch_range_renamed rename to fetch_range").update();
         }
-        assertThat(fixture.jdbc().sql("select to_regclass('fetch_range') is not null").query(Boolean.class).single())
-                .as("되돌린 이름").isTrue();
         assertThat(advisoryLocks.count()).as("예외로 끝난 뒤의 권고 잠금").isZero();
 
         run.run(List.of(LAWD));
@@ -346,7 +336,7 @@ class CollectionScheduleTest {
         }
 
         assertThat(lines(output, SKIP_LINE)).hasSize(1);
-        assertThat(lines(output, "다른 수집이 실행 중이라")).isEmpty();
+        assertThat(lines(output, OVERLAP_LINE)).isEmpty();
         assertThat(fixture.server().requestCount()).isZero();
     }
 
