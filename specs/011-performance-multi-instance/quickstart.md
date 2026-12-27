@@ -19,7 +19,7 @@
 | 순서 | 할 일 | 기대 결과 |
 |---|---|---|
 | 1 | 로그인해 가구를 만들고, 예시마을 1단지에 가짜 매물을 등록하고, 큰 사진과 작은 그림을 붙여 임장 기록 저장 | 업로드 요청이 사진마다 하나이고 모두 201입니다. 새 문구가 없습니다 |
-| 2 | 매물 상세에서 두 사진 보기 | 작은 그림 두 장이 96x72로 보이고 가로 스크롤이 없습니다. Network의 두 요청은 주소가 `/thumbnail`로 끝나고, 큰 사진의 것도 수십 KB입니다 |
+| 2 | 매물 상세에서 두 사진 보기 | 작은 그림 두 장이 96x72로 보이고 가로 스크롤이 없습니다. Network의 두 요청은 주소가 `/thumbnail`로 끝나고, 큰 사진의 것도 수십 KB 이하입니다 |
 | 3 | 큰 사진을 누르기 | 새 탭에 크게 보입니다. 주소가 `/thumbnail`로 끝나지 않습니다 |
 | 4 | 기록의 "수정"을 눌러 수정 화면 열기 | 작은 그림이 같은 `/thumbnail` 주소로 보입니다 |
 | 5 | 매물 상세를 새로 고치기 | Network에서 `/assets/`의 JS와 CSS가 "disk cache"나 "memory cache"입니다. 사진 요청은 다시 나갑니다 |
@@ -28,7 +28,7 @@
 | 8 | 주소창에 매물 상세의 주소를 바로 열기 | 매물 상세가 열립니다 |
 | 9 | 사진 하나를 삭제하고, 2에서 복사한 그 사진의 `/thumbnail` 주소를 새 탭에서 열기 | 404의 JSON이 보입니다 |
 | 10 | 시크릿 창에서 남은 사진의 `/thumbnail` 주소 열기 | 401의 JSON이 보입니다 |
-| 11 | 앱 로그 보기 | 이 확인에서 생긴 WARN과 ERROR가 없고, 오브젝트 키(UUID)가 없습니다 |
+| 11 | 앱 로그 보기 | 이 확인에서 생긴 WARN과 ERROR가 없고, 오브젝트 키(UUID)가 없습니다. 가짜 지오코더를 띄우지 않았으면 지도 위치를 찾지 못했다는 WARN(`지오코더 호출 실패`)은 제외하고 봅니다 |
 
 끝나면 앱을 멈추고 만든 데이터베이스와 컨테이너를 008 quickstart대로 정리합니다.
 
@@ -88,7 +88,7 @@ COL=(--estate.collector.regions=99999 --estate.collector.service-key=fake '--est
 | 11 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh up 2 -- "${COL[@]}"`, `curl -X POST 'localhost:9092/admin/trades?delay=300'` | 두 앱과 프록시가 뜹니다. `/admin/barrier`는 활성화하지 않습니다. 잠금이 있으면 한 서버만 저장하므로 기다리기만 합니다 | |
 | 12 | 매분 30초쯤 응답 내용을 바꾸며(`/admin/reset`, `/admin/trades?stage=change&round=N`, 다음 분에는 `stage=base`) N을 1부터 10까지 되풀이. 실행이 끝날 때마다 `scripts/perf/perf.sh sql collect-dup`과 두 앱의 로그, 통계의 `tradeCalls` 보기 | 스무 번 모두 중복 이력 0행, 실패로 남은 범위 0, 호출 6, 요약 로그는 한 서버에만 있고 다른 서버에는 건너뛰었다는 로그 한 줄 | 열 번 모두 중복(합 90행), 실패로 바뀐 범위 둘, 호출 12 |
 | 13 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh up 2 -- --estate.notification.interval=5s`, `curl -X POST 'localhost:9092/admin/smtp?delay=300'`, `scripts/perf/perf.sh sql alerts -v count=5`. 한 서버에 "알림 발송" 로그가 나온 뒤 발송 간격 하나(5초)를 더 기다려 통계 보기(약 3분) | 새로 간 메일이 500통(준비에서 만든 100명에게 5통씩)이고 통계의 `duplicateMails`가 0입니다. 두 서버의 "알림 발송" 로그에서 보낸 수의 합도 500입니다 | 중복 0 |
-| 14 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh up 2`, `node scripts/perf/two-servers.mjs same --wait-reauth` | 모두 "통과"이고 종료 코드 0입니다. 축소본의 두 서버 보기와 삭제가 들어 있습니다. 매물을 새로 등록해 수신자 수를 바꾸므로 13보다 뒤에 합니다 | 축소본 말고는 모두 통과 |
+| 14 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh up 2`, `node scripts/perf/two-servers.mjs same --wait-reauth` | 모두 "통과"이고 종료 코드 0입니다. 축소본의 두 서버 보기와 삭제한 뒤의 404가 들어 있습니다. 매물을 새로 등록해 수신자 수를 바꾸므로 13보다 뒤에 합니다 | 축소본 말고는 모두 통과 |
 | 15 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh up 2 -- --estate.geocoder.daily-limit-per-user=2`, `node scripts/perf/two-servers.mjs limit --per 2` | 전체 상한 5를 두 대로 나눈 값(내림해 2)입니다. 출력의 `total`이 4라 전체 상한 5를 넘지 않습니다. 이 명령은 합이 얼마든 종료 코드가 0이므로 `total`을 봅니다. 가짜 지오코더는 `up`이 띄우고 e2e 프로필이 가리키므로 다른 인자는 없습니다 | 나누지 않은 5에서 합 10 |
 | 16 | `scripts/perf/perf.sh down`, `scripts/perf/perf.sh db-drop` | 데이터베이스와 측정용 파일이 없어집니다. 결과는 `build/perf/`에 남습니다 | |
 
