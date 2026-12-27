@@ -80,12 +80,12 @@
 
 ### 테스트
 
-- [ ] T009 [US2] `src/test/java/estate/trade/collect/CollectionScheduleTest.java`에 추가(US2-1, US2-2, FR-005): 앱이 예약 작업에 사용하는 `TaskScheduler`를 주입받아 바로 실행할 작업 셋을 예약하면 셋이 5초 안에 `CyclicBarrier`에서 만난다. 스레드가 둘 이하이면 만나지 못해 실패한다. 설정 값의 수를 비교하지 않는다. 끝나면 만나지 못한 작업도 남지 않게 정리한다 (서비스, 기존 파일)
-- [ ] T010 [P] [US2] `src/test/java/estate/notification/NotificationRunTest.java`에 추가(US2-3, FR-006): 끝난 범위의 새 거래와 해제가 있을 때 실행하면 거래마다 한 통이고, 그 뒤 다른 범위의 새 거래를 첫 실행보다 이른 `observed_at`으로 넣고 다시 실행하면 새 거래만 한 통이 더 오며, 한 번 더 실행해도 늘지 않는다. 발송 기록은 (사람, 거래, 종류)마다 하나다. 시간(SC-002)은 보지 않고 T033이 quickstart 8과 9로 본다. US2-4와 FR-007(두 발송이 겹치지 않음)은 앞 실행이 보내는 동안 다른 실행을 시작하는 009/FR-012 009/US3-7 사례가 그대로 보므로, 새 사례를 만들지 않고 그 이름에 `011/US2-4 011/FR-007`을 추가한다. 이 사례는 권고 잠금이 막는 부분을 본다. 한 서버 안에서 같은 작업이 겹치지 않는 것은 Spring의 예약 방식과 측정에서 확인한 것을 근거로 하고(research R3) 자동 테스트를 두지 않는다 (서비스, 기존 파일)
+- [X] T009 [US2] `src/test/java/estate/trade/collect/CollectionScheduleTest.java`에 추가(US2-1, US2-2, FR-005): 앱이 예약 작업에 사용하는 `TaskScheduler`를 주입받아 바로 실행할 작업 셋을 예약하면 셋이 5초 안에 `CyclicBarrier`에서 만난다. 스레드가 둘 이하이면 만나지 못해 실패한다. 설정 값의 수를 비교하지 않는다. 끝나면 만나지 못한 작업도 남지 않게 정리한다 (서비스, 기존 파일)
+- [X] T010 [P] [US2] `src/test/java/estate/notification/NotificationRunTest.java`에 추가(US2-3, FR-006): 끝난 범위의 새 거래와 해제가 있을 때 실행하면 거래마다 한 통이고, 그 뒤 다른 범위의 새 거래를 첫 실행보다 이른 `observed_at`으로 넣고 다시 실행하면 새 거래만 한 통이 더 오며, 한 번 더 실행해도 늘지 않는다. 발송 기록은 (사람, 거래, 종류)마다 하나다. 시간(SC-002)은 보지 않고 T033이 quickstart 8과 9로 본다. US2-4와 FR-007(두 발송이 겹치지 않음)은 앞 실행이 보내는 동안 다른 실행을 시작하는 009/FR-012 009/US3-7 사례가 그대로 보므로, 새 사례를 만들지 않고 그 이름에 `011/US2-4 011/FR-007`을 추가한다. 이 사례는 권고 잠금이 막는 부분을 본다. 한 서버 안에서 같은 작업이 겹치지 않는 것은 Spring의 예약 방식과 측정에서 확인한 것을 근거로 하고(research R3) 자동 테스트를 두지 않는다 (서비스, 기존 파일)
 
 ### 구현
 
-- [ ] T011 [US2] `src/main/resources/application.yml`에 `spring.task.scheduling.pool.size: 3`을 추가하고 예약 작업의 수(실거래 수집, 알림 발송, 사진 파일 정리)와 맞춘 값이라는 주석을 단다(research R3). `src/main/java/estate/trade/collect/SchedulingConfiguration.java`의 주석을 "같은 작업은 앞 실행이 끝난 뒤에 다음을 예약하므로 한 서버에서 겹치지 않고, 여러 서버의 수집과 알림 발송은 권고 잠금이 막는다"는 내용으로 수정한다. T009가 통과한다. 값을 2로 바꾼 구현에서 T009가 실패하는지 확인하고 되돌린다. T010은 이 작업 없이도 통과할 수 있으므로, 거래 변경을 마지막 실행 시각으로 거르게 바꾼 구현에서 T010이 실패하는지 변이로 확인하고 되돌린다
+- [X] T011 [US2] `src/main/resources/application.yml`에 `spring.task.scheduling.pool.size: 3`을 추가하고 예약 작업의 수(실거래 수집, 알림 발송, 사진 파일 정리)와 맞춘 값이라는 주석을 단다(research R3). `src/main/java/estate/trade/collect/SchedulingConfiguration.java`의 주석을 "같은 작업은 앞 실행이 끝난 뒤에 다음을 예약하므로 한 서버에서 겹치지 않고, 여러 서버의 수집과 알림 발송은 권고 잠금이 막는다"는 내용으로 수정한다. T009가 통과한다. 값을 2로 바꾼 구현에서 T009가 실패하는지 확인하고 되돌린다. T010은 이 작업 없이도 통과할 수 있으므로, 거래 변경을 마지막 실행 시각으로 거르게 바꾼 구현에서 T010이 실패하는지 변이로 확인하고 되돌린다
 
 **Checkpoint**: 수집과 발송이 서로 기다리지 않습니다. 시간을 측정하는 확인(SC-002, SC-003)은 T033입니다.
 

@@ -1,6 +1,11 @@
 spring:
   application:
     name: estate
+  task:
+    scheduling:
+      pool:
+        # 예약 작업의 수(실거래 수집, 알림 발송, 사진 파일 정리)에 맞춘다. 예약 작업을 늘리면 함께 늘린다
+        size: 3
   servlet:
     multipart:
       # multipart를 받는 경로가 없다. 켜 두면 multipart로 표시한 업로드의 본문을 접근 확인 전에 해석해 임시 파일에 쓴다

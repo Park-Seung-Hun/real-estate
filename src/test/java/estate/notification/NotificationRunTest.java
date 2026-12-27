@@ -293,6 +293,28 @@ class NotificationRunTest {
     }
 
     @Test
+    @DisplayName("011/US2-3 011/FR-006: 끝난 범위의 새 거래와 해제를 보낸 뒤 다른 범위의 새 거래가 첫 실행보다 이른 수집 시각으로 들어오면 다음 실행에서 그 거래만 한 통 더 오고, 다시 실행해도 늘지 않으며 발송 기록은 사람과 거래와 종류마다 하나다")
+    void tradesOfARangeFinishedLaterAreSentOnce() {
+        long added = complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
+        long canceled = complexes.changedTrade(complex, "해제", 92000, daysAgo(1));
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원");
+
+        // 마지막 실행이나 마지막 이력의 시각으로 거르는 구현이면 이 거래가 빠진다
+        long later = complexes.changedTrade(complex, "신규", 70000, daysAgo(2));
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원", "금액: 70,000만원");
+
+        run();
+        expectAmounts("금액: 80,000만원", "금액: 92,000만원", "금액: 70,000만원");
+        assertThat(complexes.deliveries()).extracting(Delivery::userId, Delivery::tradeId, Delivery::kind)
+                .containsExactlyInAnyOrder(
+                        tuple(owner.userId(), added, "거래 신규"), tuple(member.userId(), added, "거래 신규"),
+                        tuple(owner.userId(), canceled, "거래 해제"), tuple(member.userId(), canceled, "거래 해제"),
+                        tuple(owner.userId(), later, "거래 신규"), tuple(member.userId(), later, "거래 신규"));
+    }
+
+    @Test
     @DisplayName("009/FR-009 009/US3-3: 보내지 못한 알림은 만든 지 정확히 3일이면 오고 1마이크로초 넘으면 오지 않으며 보낸 시각이 빈 채 남는다")
     void unsentMailExpiresAfterThreeDays() {
         long trade = complexes.changedTrade(complex, "신규", 92000, daysAgo(4));
@@ -444,7 +466,7 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("009/FR-012 009/US3-7: 앞 실행이 보내는 동안 시작한 실행은 행을 만들지도 보내지도 않고 끝나며, 앞 실행이 끝나면 발송 호출이 모두 한 번이고 보낸 시각이 있다")
+    @DisplayName("009/FR-012 009/US3-7 011/US2-4 011/FR-007: 앞 실행이 보내는 동안 시작한 실행은 행을 만들지도 보내지도 않고 끝나며, 앞 실행이 끝나면 발송 호출이 모두 한 번이고 보낸 시각이 있다")
     void overlappingRunDoesNothing() throws Exception {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         Future<?> firstRun = startHeldRun();
@@ -1375,6 +1397,13 @@ class NotificationRunTest {
     private Instant runAfterLeadTime(Instant visitAt, int hours) {
         clock.freezeAt(visitAt.minus(Duration.ofHours(hours)).plus(Duration.ofMinutes(1)));
         return run();
+    }
+
+    /** 구성원 둘이 저마다 받은 메일의 금액이 이것뿐이다. */
+    private static void expectAmounts(String... amounts) {
+        for (String email : List.of(OWNER_EMAIL, MEMBER_EMAIL)) {
+            assertThat(amountsSentTo(email)).as(email).containsExactlyInAnyOrder(amounts);
+        }
     }
 
     private static List<String> amountsSentTo(String email) {

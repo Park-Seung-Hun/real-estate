@@ -12,10 +12,15 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import javax.sql.DataSource;
 
@@ -31,6 +36,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.NestedTestConfiguration;
@@ -79,6 +85,8 @@ class CollectionScheduleTest {
     ApplicationContext context;
     @Autowired
     DataSource dataSource;
+    @Autowired
+    TaskScheduler scheduler;
 
     AdvisoryLocks advisoryLocks;
 
@@ -339,6 +347,30 @@ class CollectionScheduleTest {
         assertThat(lines(output, SKIP_LINE)).hasSize(1);
         assertThat(lines(output, "다른 수집이 실행 중이라")).isEmpty();
         assertThat(fixture.server().requestCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("011/US2-1 011/US2-2 011/FR-005: 예약 작업 셋이 동시에 실행된다")
+    void threeScheduledTasksRunTogether() throws Exception {
+        CyclicBarrier barrier = new CyclicBarrier(3);
+        CountDownLatch met = new CountDownLatch(3);
+        Runnable task = () -> {
+            try {
+                barrier.await(5, TimeUnit.SECONDS);
+                met.countDown();
+            } catch (Exception e) {
+                // 만나지 못한 작업은 세지 않는다
+            }
+        };
+        List<ScheduledFuture<?>> scheduled = Stream.<ScheduledFuture<?>>generate(() -> scheduler.schedule(task, Instant.now()))
+                .limit(3).toList();
+        try {
+            assertThat(met.await(5, TimeUnit.SECONDS)).as("예약 작업 셋이 만남").isTrue();
+        } finally {
+            // 기다리는 작업이 남으면 같은 컨텍스트를 쓰는 다음 테스트의 스레드를 차지한다
+            scheduled.forEach(future -> future.cancel(true));
+            barrier.reset();
+        }
     }
 
     /** 지역 설정이 없는 컨텍스트(collector를 쓰지 않는 001, 002 테스트와 같은 컨텍스트, 가짜 서버 빈 없음). */
