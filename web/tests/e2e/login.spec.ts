@@ -8,6 +8,17 @@ async function loginToNoHousehold(page: Page) {
   await expect(page.getByText('아직 가구가 없습니다.')).toBeVisible()
 }
 
+// 지금 화면이 읽은 /assets/ 파일의 기록. 브라우저가 보관한 것을 사용했으면 transferSize가 0이다.
+async function assetTimings(page: Page) {
+  const timings = await page.evaluate(() =>
+    (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+      .filter(({ name }) => new URL(name).pathname.startsWith('/assets/'))
+      .map(({ name, transferSize, decodedBodySize }) => ({ name, transferSize, decodedBodySize })),
+  )
+  for (const extension of ['.js', '.css']) expect(timings.some(({ name }) => name.endsWith(extension))).toBe(true)
+  return timings
+}
+
 test.describe('화면 폭 360px에서 가로 스크롤 없음', () => {
   test('로그인', async ({ page }) => {
     await page.goto('/')
@@ -55,4 +66,24 @@ test('가짜 구글 로그인부터 로그아웃까지 한 바퀴', async ({ pag
   await page.getByRole('button', { name: '로그아웃' }).click()
   await expect(page.getByRole('link', { name: 'Google 계정으로 로그인' })).toBeVisible()
   expect((await page.request.get('/api/v1/me')).status()).toBe(401)
+})
+
+// page.route와 context.route는 브라우저의 보관을 끄므로 사용하지 않는다. page.reload()는 보관한 파일도 다시 확인할 수 있어 goto로 연다.
+test('011/US4-1 011/FR-019 011/SC-005 로그인한 뒤 첫 화면을 두 번 열면 두 번째에 화면 파일을 받지 않음', async ({ page }) => {
+  await page.goto('/')
+  // 전제: 처음 열 때는 네트워크로 받은 바이트가 측정된다
+  for (const { name, transferSize } of await assetTimings(page)) expect(transferSize, name).toBeGreaterThan(0)
+
+  await loginWithFakeGoogle(page)
+  const noHousehold = page.getByText('아직 가구가 없습니다.')
+  await expect(noHousehold).toBeVisible()
+  await page.goto('/')
+  await expect(noHousehold).toBeVisible()
+  await page.goto('/')
+  await expect(noHousehold).toBeVisible()
+
+  for (const { name, transferSize, decodedBodySize } of await assetTimings(page)) {
+    expect(transferSize, name).toBe(0)
+    expect(decodedBodySize, name).toBeGreaterThan(0)
+  }
 })

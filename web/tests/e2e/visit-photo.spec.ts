@@ -313,7 +313,7 @@ test('011/US3-5 011/FR-012 축소본을 만들지 못해도 두 장 모두 저�
   expect(violations).toEqual([])
 })
 
-test('008/FR-022 008/SC-010 사진 10장이 있는 작성, 업로드 실패 안내, 매물 상세, 수정, 사진 삭제 확인 창(360px)', async ({ page }) => {
+test('008/FR-022 008/SC-010 011/SC-009 011/FR-008 사진 10장이 있는 작성, 업로드 실패 안내, 매물 상세, 수정, 사진 삭제 확인 창(360px)', async ({ page }) => {
   const violations = watchCspViolations(page)
   await openNewLog(page)
 

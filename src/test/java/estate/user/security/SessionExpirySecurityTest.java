@@ -126,7 +126,7 @@ class SessionExpirySecurityTest {
     }
 
     @Test
-    @DisplayName("T021 FR-008 research R8: 절대 30일이 지난 쿠키로 /withdraw 를 열면 index.html 이고 세션 행이 삭제된다")
+    @DisplayName("001/FR-008 011/US4-4: 절대 30일이 지난 쿠키로 /withdraw 를 열면 index.html 이고 세션 행이 삭제된다")
     void absoluteExpiryOnScreenPathServesIndexAndDeletesSession() throws Exception {
         Cookie cookie = loggedInShiftedBack(Duration.ofDays(31), Duration.ofDays(1));
         String id = SessionRows.idOfCookie(cookie.getValue());

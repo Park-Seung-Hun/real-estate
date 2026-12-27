@@ -540,7 +540,7 @@ class VisitPhotoSecurityTest {
     }
 
     @Test
-    @DisplayName("008/FR-014: 업로드와 기록 목록과 보기의 응답에 오브젝트 키와 저장소 주소와 버킷 이름이 없고, 보기의 응답은 image/jpeg, nosniff, 보관하지 않는 Cache-Control, 파일 이름 없는 inline, 다른 응답과 같은 CSP다")
+    @DisplayName("008/FR-014 011/US4-3: 업로드와 기록 목록과 보기의 응답에 오브젝트 키와 저장소 주소와 버킷 이름이 없고, 보기의 응답은 image/jpeg, nosniff, 보관하지 않는 Cache-Control, 파일 이름 없는 inline, 다른 응답과 같은 CSP다")
     void responsesHideTheStorageAndPhotoIsNotCached() throws Exception {
         long log = VisitLogs.create(mvc, owner.cookie(), listing, today);
 
