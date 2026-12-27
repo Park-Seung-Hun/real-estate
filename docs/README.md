@@ -29,10 +29,12 @@
 | 결정 기록 0015. 주소를 좌표로 변환하는 곳과 좌표 저장 | [`docs/adr/0015-geocoder.md`](adr/0015-geocoder.md) | 작성 완료 |
 | 결정 기록 0016. 기반 스택과 데이터 접근 방식 | [`docs/adr/0016-base-stack.md`](adr/0016-base-stack.md) | 작성 완료 |
 | 결정 기록 0017. 웹 화면 기술 | [`docs/adr/0017-web-stack.md`](adr/0017-web-stack.md) | 작성 완료 |
+| 결정 기록 0018. 서버가 여러 대일 때 실거래 수집이 겹치지 않게 하는 방법 | [`docs/adr/0018-collection-lock.md`](adr/0018-collection-lock.md) | 작성 완료 |
+| 결정 기록 0019. 1단계 성능 측정에서 수정한 것과 그대로 둔 것 | [`docs/adr/0019-performance-baseline.md`](adr/0019-performance-baseline.md) | 작성 완료 |
 | 화면 와이어프레임. 1단계 화면과 화면 사이 이동 | [`docs/design/wireframes.md`](design/wireframes.md) | 작성 완료 |
 | API 공통 규칙. 기능마다 만드는 계약이 따를 경로와 형식, 오류와 목록 형식, 권한 확인 순서, 응답에 담는 개인정보 | [`docs/architecture/api-conventions.md`](architecture/api-conventions.md) | 작성 완료 |
 | 백로그. 1단계 기능 목록과 구현 순서 | [`docs/backlog.md`](backlog.md) | 작성 완료 |
-| 개선 후보. 서버 한 대 전제에서 미뤄 둔 성능과 여러 대 실행 항목, 다시 볼 계기와 잴 것 | [`docs/improvement-candidates.md`](improvement-candidates.md) | 작성 완료 |
+| 개선 후보. 서버 한 대 전제에서 미뤄 둔 성능과 여러 대 실행 항목, 재검토 계기와 잴 것, 측정한 결과 | [`docs/improvement-candidates.md`](improvement-candidates.md) | 작성 완료 |
 | 리뷰 기준. 기능 브랜치를 리뷰할 때 공통으로 대조하는 기준과 보고 형식 | [`docs/review-criteria.md`](review-criteria.md) | 작성 완료 |
 
 - 엔드포인트 단위 계약은 설계 문서로 작성하지 않습니다. SpecKit 계획 단계(`/speckit-plan`)가 기능마다 `specs/NNN-이름/contracts/`에 만듭니다.
@@ -89,6 +91,7 @@
 | 사진과 원본 응답 파일을 두는 컨테이너 | 파일 저장소. 버킷은 사진 버킷, 원본 응답 버킷 | 컨테이너를 가리키는 "사진 파일 저장소"(0014 이전 이름). 컴포넌트 이름 "사진 파일 저장소 어댑터"는 그대로 |
 | 파일 저장소 안 파일의 위치 값(`storage_key`) | 오브젝트 키 | 파일 키, 저장 키, 키 자리 |
 | 파일을 올리고 내려받음 | 업로드, 다운로드 | 올리다, 내려 주다, 내려받다(파일 뜻) |
+| 작은 그림 자리에 보이려고 사진과 함께 저장하는 긴 변 384픽셀 이하의 사진(0014) | 축소본 | 썸네일, 미리보기. "미리보기"는 고른 사진을 저장하기 전에 보이는 그림의 이름으로만 사용합니다 |
 
 ### 사람, 권한, 알림
 
