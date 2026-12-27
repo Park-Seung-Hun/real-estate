@@ -80,9 +80,7 @@ class SpaResourceConfigTest {
     @Test
     @DisplayName("T017 research R2: 있는 정적 파일은 그 파일 그대로 온다")
     void existingStaticFileIsServedAsIs() throws Exception {
-        Resource[] scripts = new PathMatchingResourcePatternResolver().getResources("classpath:static/assets/*.js");
-        assertThat(scripts).as("static/assets 아래 빌드한 스크립트가 있어야 한다(web/dist 빌드 필요)").isNotEmpty();
-        Resource script = scripts[0];
+        Resource script = builtScript();
 
         MvcResult result = mvc.perform(https(get("/assets/" + script.getFilename()))).andReturn();
 
@@ -196,6 +194,19 @@ class SpaResourceConfigTest {
         assertThat(response.body()).doesNotContain(account.email(), account.name());
         // 방화벽이 이 주소를 거절하므로 위의 단언은 필터가 건너뛰어도 참이다. 필터가 본 것은 세션의 삭제로만 드러난다
         assertThat(sessions.exists(SessionRows.idOfCookie(session))).as("화면 파일이 아닌 요청은 만료된 세션을 정리한다").isFalse();
+    }
+
+    @Test
+    @DisplayName("011/US4-4 011/FR-021 실서버: 30일이 지난 세션으로 화면 문서(/withdraw)를 열면 200의 index.html 이 오고 세션이 정리된다")
+    void screenDocumentCleansUpExpiredSession() throws Exception {
+        String index = new ClassPathResource("static/index.html").getContentAsString(StandardCharsets.UTF_8);
+        String expired = expiredSession();
+
+        HttpResponse<String> response = request("/withdraw", expired);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(index);
+        assertThat(sessions.exists(SessionRows.idOfCookie(expired))).as("화면 문서의 요청은 만료된 세션을 정리한다").isFalse();
     }
 
     @Test
