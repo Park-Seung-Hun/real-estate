@@ -2,12 +2,22 @@ package estate.trade.collect;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.sql.DataSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,23 +30,26 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.NestedTestConfiguration;
 import org.springframework.test.context.NestedTestConfiguration.EnclosingConfiguration;
 
+import estate.support.AdvisoryLocks;
 import estate.support.ApplicationYml;
 import estate.support.CollectorFixture;
 import estate.support.CollectorIntegrationTest;
 import estate.support.FakeTradeApiServer.Reply;
 import estate.support.FakeTradeApiServer.Request;
+import estate.support.LogCapture;
 import estate.support.LoginIntegrationTest;
 import estate.support.MutableClock;
 import estate.support.TradeFixtures;
 
 /**
  * T033 예약: cron 자리표시와 기본값, zone(FR-002), 지역이 없을 때, 실행 요약 로그와 실패한 범위 로그(FR-021),
- * 실행 종류(research R3). 멈춰 있던 날을 따라잡지 않는 것은 Spring 스케줄러의 동작이라 테스트하지 않는다(research R3).
+ * 실행 종류(research R3), 겹친 수집 가운데 하나만 실행하는 권고 잠금(011 US1). 멈춰 있던 날을 따라잡지 않는 것은 Spring 스케줄러의 동작이라 테스트하지 않는다(research R3).
  * 값은 모두 가짜다.
  */
 @CollectorIntegrationTest
@@ -50,6 +63,8 @@ class CollectionScheduleTest {
     private static final Instant YESTERDAY = T0.minus(Duration.ofDays(1));
     private static final List<String> WINDOW = List.of("202605", "202606", "202607", "202608", "202609", "202610");
     private static final String SKIP_LINE = "수집할 지역이 없어 예약 실행을 건너뜁니다";
+    private static final String OVERLAP_LINE = "다른 수집이 실행 중이라 예약 실행을 건너뜁니다";
+    private static final long LOCK_KEY = 3_001L;
     private static final String SUMMARY = "수집 실행 요약: ";
     private static final String NO_HISTORY = "이력={신규=0, 해제=0, 등기=0, 사라짐=0}";
 
@@ -62,9 +77,14 @@ class CollectionScheduleTest {
     CollectionRun run;
     @Autowired
     ApplicationContext context;
+    @Autowired
+    DataSource dataSource;
+
+    AdvisoryLocks advisoryLocks;
 
     @BeforeEach
     void setUp() {
+        advisoryLocks = new AdvisoryLocks(dataSource);
         if (fixture != null) {
             fixture.reset();
         }
@@ -204,6 +224,123 @@ class CollectionScheduleTest {
         }
     }
 
+    @Test
+    @DisplayName("011/US1-1 011/US1-2 011/FR-001 011/FR-002: 수집이 첫 요청을 보내는 동안 시작한 수집은 건너뛴다는 INFO 한 줄만 남기고, 호출과 이력과 범위는 하나만 실행했을 때와 같다")
+    void overlappingCollectionIsSkipped(CapturedOutput output) {
+        windowWithChanges();
+        AtomicBoolean started = new AtomicBoolean();
+        AtomicReference<Throwable> innerFailure = new AtomicReference<>();
+        // 가짜 서버가 콜백의 예외를 무시하므로 담아 두었다가 밖에서 확인한다
+        fixture.server().onRequest(request -> {
+            if (started.compareAndSet(false, true)) {
+                try {
+                    run.run(List.of(LAWD));
+                } catch (Throwable e) {
+                    innerFailure.set(e);
+                }
+            }
+        });
+        int logStart = output.getAll().length();
+
+        run.run(List.of(LAWD));
+
+        assertThat(started).as("전제: 겹친 실행을 시작함").isTrue();
+        assertThat(innerFailure.get()).as("겹친 실행의 예외").isNull();
+        assertThat(fixture.server().requestCount()).isEqualTo(6);
+        assertThat(lines(output, SUMMARY)).hasSize(1);
+        assertThat(lines(output, OVERLAP_LINE)).singleElement().asString().contains("INFO").endsWith(OVERLAP_LINE);
+        assertThat(LogCapture.logSince(logStart, output).lines().filter(l -> !l.contains("log-capture-marker")))
+                .noneMatch(l -> l.contains("WARN") || l.contains("ERROR"));
+        assertThat(historyTypes()).containsExactlyInAnyOrder("신규", "등기", "사라짐");
+        assertThat(rows("select trade_id from trade_history")).as("거래마다 이력 한 행").doesNotHaveDuplicates();
+        assertThat(rows("select deal_ymd, status from fetch_range order by deal_ymd"))
+                .isEqualTo(WINDOW.stream().map(m -> Map.<String, Object>of("deal_ymd", m, "status", "성공")).toList());
+    }
+
+    @Test
+    @DisplayName("011/FR-002: 다른 연결이 수집의 잠금을 획득한 동안의 실행은 호출도 원본 저장도 하지 않고 범위와 이력을 바꾸지 않으며 건너뛴다는 로그 한 줄을 남긴다")
+    void heldLockLeavesEverythingUnchanged(CapturedOutput output) {
+        windowWithChanges();
+        String ranges = "select * from fetch_range order by lawd_cd, deal_ymd";
+        String history = "select * from trade_history order by id";
+        List<Map<String, Object>> rangesBefore = rows(ranges);
+        List<Map<String, Object>> historyBefore = rows(history);
+
+        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY)) {
+            run.run(List.of(LAWD));
+        }
+
+        assertThat(fixture.server().requestCount()).isZero();
+        assertThat(fixture.rawStore().saved()).isEmpty();
+        assertThat(rows(ranges)).isEqualTo(rangesBefore);
+        assertThat(rows(history)).isEqualTo(historyBefore);
+        assertThat(lines(output, OVERLAP_LINE)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("011/FR-002: 수집의 잠금을 획득하지 못한 실행은 fetch_range가 잠겨 있어도 기다리지 않고 끝난다")
+    void skippedRunDoesNotReadRanges() throws Exception {
+        // 닫는 순서는 테이블 잠금, 실행 스레드, 권고 잠금이다. 테이블 잠금이 남으면 실행도 뒷정리도 끝나지 않는다
+        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY);
+                ExecutorService executor = Executors.newSingleThreadExecutor();
+                Connection blocker = dataSource.getConnection();
+                Statement statement = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            try {
+                statement.execute("lock table fetch_range in access exclusive mode");
+
+                assertThat(executor.submit(() -> run.run(List.of(LAWD)))).succeedsWithin(Duration.ofSeconds(5));
+            } finally {
+                blocker.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("011/US1-3 011/FR-003: 수집의 잠금을 획득한 연결이 끊기면 잠금을 해제하지 않았어도 다음 실행이 수집한다")
+    void lostConnectionReleasesTheLock(CapturedOutput output) {
+        WINDOW.forEach(m -> insertRange(LAWD, m, "성공", YESTERDAY, null));
+
+        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY)) {
+            advisoryLocks.terminate();
+
+            run.run(List.of(LAWD));
+        }
+
+        expectCollected(output);
+    }
+
+    @Test
+    @DisplayName("011/US1-5 011/FR-003: 스냅숏을 읽지 못해 예외로 끝난 실행 뒤에 권고 잠금이 남지 않고 다음 실행이 수집한다")
+    void failedRunReleasesTheLock(CapturedOutput output) {
+        WINDOW.forEach(m -> insertRange(LAWD, m, "성공", YESTERDAY, null));
+        fixture.jdbc().sql("alter table fetch_range rename to fetch_range_renamed").update();
+        try {
+            assertThatThrownBy(() -> run.run(List.of(LAWD))).isInstanceOf(DataAccessException.class);
+        } finally {
+            fixture.jdbc().sql("alter table fetch_range_renamed rename to fetch_range").update();
+        }
+        assertThat(fixture.jdbc().sql("select to_regclass('fetch_range') is not null").query(Boolean.class).single())
+                .as("되돌린 이름").isTrue();
+        assertThat(advisoryLocks.count()).as("예외로 끝난 뒤의 권고 잠금").isZero();
+
+        run.run(List.of(LAWD));
+
+        expectCollected(output);
+    }
+
+    @Test
+    @DisplayName("011/US1-4 011/FR-004: 다른 연결이 수집의 잠금을 획득한 동안에도 지역이 빈 실행은 지역이 없다는 로그 한 줄만 남긴다")
+    void emptyRegionListDoesNotTryTheLock(CapturedOutput output) {
+        try (AdvisoryLocks.Held _ = advisoryLocks.acquire(LOCK_KEY)) {
+            run.run(List.of());
+        }
+
+        assertThat(lines(output, SKIP_LINE)).hasSize(1);
+        assertThat(lines(output, "다른 수집이 실행 중이라")).isEmpty();
+        assertThat(fixture.server().requestCount()).isZero();
+    }
+
     /** 지역 설정이 없는 컨텍스트(collector를 쓰지 않는 001, 002 테스트와 같은 컨텍스트, 가짜 서버 빈 없음). */
     @Nested
     @NestedTestConfiguration(EnclosingConfiguration.OVERRIDE)
@@ -231,6 +368,27 @@ class CollectionScheduleTest {
 
     private static List<String> lines(CapturedOutput output, String fragment) {
         return output.getOut().lines().filter(l -> l.contains(fragment)).toList();
+    }
+
+    /** 재수집 기간 여섯 범위를 한 번씩 수집했고 건너뛴 로그가 없다. */
+    private void expectCollected(CapturedOutput output) {
+        assertThat(fixture.server().requestCount()).isEqualTo(6);
+        assertThat(lines(output, SUMMARY)).hasSize(1);
+        assertThat(lines(output, OVERLAP_LINE)).isEmpty();
+    }
+
+    /** 어제 성공한 재수집 기간 여섯 범위. 202609의 오늘 응답은 등기 하나(98500), 신규 하나(98000), 사라짐 하나(99000)를 만든다. */
+    private void windowWithChanges() {
+        WINDOW.forEach(m -> insertRange(LAWD, m, "성공", YESTERDAY, null));
+        insertTrade("202609", 98500, 1, YESTERDAY);
+        insertTrade("202609", 99000, 1, YESTERDAY);
+        fixture.server().enqueue(LAWD, "202609", 1, Reply.body(TradeFixtures.response(
+                TradeFixtures.item(LAWD, "202609", "99999-1").with("rgstDate", "26.10.01"),
+                TradeFixtures.item(LAWD, "202609", "99999-1").with("dealAmount", "98,000"))));
+    }
+
+    private List<Map<String, Object>> rows(String sql) {
+        return fixture.jdbc().sql(sql).query().listOfRows();
     }
 
     private void insertRange(String lawd, String ymd, String status, Instant fetchedAt, String reason) {

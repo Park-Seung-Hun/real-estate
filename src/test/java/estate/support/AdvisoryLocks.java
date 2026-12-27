@@ -31,7 +31,10 @@ public final class AdvisoryLocks {
         return jdbc.sql("select count(*)" + FROM_ADVISORY_LOCKS).query(Long.class).single();
     }
 
-    /** 다른 연결에서 이 번호를 획득한다. 이미 잡혀 있으면 IllegalStateException. */
+    /**
+     * 다른 연결에서 이 번호를 획득한다. 다른 연결이 이미 갖고 있으면 IllegalStateException.
+     * 같은 연결은 다시 획득할 수 있으므로, 해제됐는지는 이 메서드가 아니라 {@link #count()}로 본다.
+     */
     public Held acquire(long key) {
         try {
             Connection connection = dataSource.getConnection();
