@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -19,7 +20,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import javax.sql.DataSource;
@@ -236,24 +236,12 @@ class CollectionScheduleTest {
     @DisplayName("011/US1-1 011/US1-2 011/FR-001 011/FR-002: 수집이 첫 요청을 보내는 동안 시작한 수집은 건너뛴다는 INFO 한 줄만 남기고, 호출과 이력과 범위는 하나만 실행했을 때와 같다")
     void overlappingCollectionIsSkipped(CapturedOutput output) {
         windowWithChanges();
-        AtomicBoolean started = new AtomicBoolean();
-        AtomicReference<Throwable> innerFailure = new AtomicReference<>();
-        // 가짜 서버가 콜백의 예외를 무시하므로 담아 두었다가 밖에서 확인한다
-        fixture.server().onRequest(request -> {
-            if (started.compareAndSet(false, true)) {
-                try {
-                    run.run(List.of(LAWD));
-                } catch (Throwable e) {
-                    innerFailure.set(e);
-                }
-            }
-        });
+        CompletableFuture<Void> overlapping = startAnotherRunAtTheFirstRequest();
         int logStart = output.getAll().length();
 
         run.run(List.of(LAWD));
 
-        assertThat(started).as("전제: 겹친 실행을 시작함").isTrue();
-        assertThat(innerFailure.get()).as("겹친 실행의 예외").isNull();
+        assertThat(overlapping).as("겹친 실행이 예외 없이 끝남").isCompleted();
         assertThat(fixture.server().requestCount()).isEqualTo(6);
         assertThat(lines(output, SUMMARY)).hasSize(1);
         assertThat(lines(output, OVERLAP_LINE)).singleElement().asString().contains("INFO").endsWith(OVERLAP_LINE);
@@ -263,6 +251,19 @@ class CollectionScheduleTest {
         assertThat(rows("select trade_id from trade_history")).as("거래마다 이력 한 행").doesNotHaveDuplicates();
         assertThat(rows("select deal_ymd, status from fetch_range order by deal_ymd"))
                 .isEqualTo(WINDOW.stream().map(m -> Map.<String, Object>of("deal_ymd", m, "status", "성공")).toList());
+    }
+
+    @Test
+    @DisplayName("011/FR-001 011/FR-002: 초기 적재를 하는 동안 시작한 수집도 건너뛴다는 로그 한 줄만 남기고, 초기 적재는 60개월을 한 번씩만 호출한다")
+    void collectionDuringInitialLoadIsSkipped(CapturedOutput output) {
+        CompletableFuture<Void> overlapping = startAnotherRunAtTheFirstRequest();
+
+        run.run(List.of(LAWD));
+
+        assertThat(overlapping).as("겹친 실행이 예외 없이 끝남").isCompleted();
+        assertThat(fixture.server().requestCount()).isEqualTo(60);
+        assertThat(lines(output, "종류=초기 적재")).hasSize(1);
+        assertThat(lines(output, OVERLAP_LINE)).hasSize(1);
     }
 
     @Test
@@ -400,6 +401,23 @@ class CollectionScheduleTest {
 
     private static List<String> lines(CapturedOutput output, String fragment) {
         return output.getOut().lines().filter(l -> l.contains(fragment)).toList();
+    }
+
+    /** 가짜 서버가 첫 요청을 받았을 때 수집을 한 번 더 시작한다. 가짜 서버가 콜백의 예외를 무시하므로 끝난 결과를 돌려주어 밖에서 확인하게 한다. */
+    private CompletableFuture<Void> startAnotherRunAtTheFirstRequest() {
+        CompletableFuture<Void> overlapping = new CompletableFuture<>();
+        AtomicBoolean started = new AtomicBoolean();
+        fixture.server().onRequest(request -> {
+            if (started.compareAndSet(false, true)) {
+                try {
+                    run.run(List.of(LAWD));
+                    overlapping.complete(null);
+                } catch (Throwable e) {
+                    overlapping.completeExceptionally(e);
+                }
+            }
+        });
+        return overlapping;
     }
 
     /** 재수집 기간 여섯 범위를 한 번씩 수집했고 건너뛴 로그가 없다. */

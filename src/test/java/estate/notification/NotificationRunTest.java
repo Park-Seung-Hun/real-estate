@@ -293,8 +293,8 @@ class NotificationRunTest {
     }
 
     @Test
-    @DisplayName("011/US2-3 011/FR-006: 끝난 범위의 새 거래와 해제를 보낸 뒤 다른 범위의 새 거래가 첫 실행보다 이른 수집 시각으로 들어오면 다음 실행에서 그 거래만 한 통 더 오고, 다시 실행해도 늘지 않으며 발송 기록은 사람과 거래와 종류마다 하나다")
-    void tradesOfARangeFinishedLaterAreSentOnce() {
+    @DisplayName("011/US2-3 011/FR-006: 새 거래와 해제를 보낸 뒤 첫 실행보다 이른 수집 시각의 새 거래가 들어오면 다음 실행에서 그 거래만 한 통 더 오고, 다시 실행해도 늘지 않으며 발송 기록은 사람과 거래와 종류마다 하나다")
+    void tradesAppliedLaterAreSentOnce() {
         long added = complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
         long canceled = complexes.changedTrade(complex, "해제", 92000, daysAgo(1));
         run();
