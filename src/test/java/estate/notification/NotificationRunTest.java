@@ -55,6 +55,7 @@ import estate.notification.port.TradeDetail;
 import estate.notification.port.VisitAlertMessage;
 import estate.notification.port.VisitDetail;
 import estate.notification.port.VisitTarget;
+import estate.support.AdvisoryLocks;
 import estate.support.Complexes;
 import estate.support.Complexes.Delivery;
 import estate.support.Complexes.VisitDelivery;
@@ -83,9 +84,6 @@ class NotificationRunTest {
     static final long TIMEOUT_SECONDS = 30;
     /** 보내는 동안 바꿀 둘째 행의 방문까지 남은 시간. 고를 수 있는 시점 3과 24의 사이다. */
     static final int SECOND_VISIT_HOURS = 16;
-    /** 이 데이터베이스의 권고 잠금. */
-    static final String FROM_ADVISORY_LOCKS = " from pg_locks l join pg_database d on d.oid = l.database"
-            + " where l.locktype = 'advisory' and d.datname = current_database()";
 
     @Autowired
     MockMvc mvc;
@@ -110,6 +108,7 @@ class NotificationRunTest {
 
     Households households;
     Complexes complexes;
+    AdvisoryLocks advisoryLocks;
     Instant now;
     Person owner;
     GoogleAccount memberAccount;
@@ -125,6 +124,7 @@ class NotificationRunTest {
         channel = new TestChannel(true);
         households = new Households(mvc, jdbc, sessions);
         complexes = new Complexes(jdbc);
+        advisoryLocks = new AdvisoryLocks(dataSource);
         now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         owner = households.newPerson(account(OWNER_EMAIL));
         household = households.createHousehold(owner);
@@ -504,14 +504,14 @@ class NotificationRunTest {
     void advisoryLockIsReleased() throws Exception {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         Future<?> run = startHeldRun();
-        assertThat(advisoryLocks()).as("보내는 동안").isEqualTo(1);
+        assertThat(advisoryLocks.count()).as("보내는 동안").isEqualTo(1);
         finish(run);
-        assertThat(advisoryLocks()).as("정상으로 끝난 뒤").isZero();
+        assertThat(advisoryLocks.count()).as("정상으로 끝난 뒤").isZero();
 
         complexes.changedTrade(complex, "신규", 80000, daysAgo(1));
         refuseDeliveriesOf(member);
         assertThatThrownBy(this::run).isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(advisoryLocks()).as("예외로 멈춘 뒤").isZero();
+        assertThat(advisoryLocks.count()).as("예외로 멈춘 뒤").isZero();
     }
 
     @Test
@@ -520,9 +520,7 @@ class NotificationRunTest {
         complexes.changedTrade(complex, "신규", 92000, daysAgo(1));
         IllegalStateException original = new IllegalStateException("거래 변경을 읽지 못함");
         TradeChangeSource disconnecting = at -> {
-            // 연결이 끝날 때까지 5초까지 기다리고, 끝났으면 참이다
-            assertThat(jdbc.sql("select pg_terminate_backend(l.pid, 5000)" + FROM_ADVISORY_LOCKS).query(Boolean.class).list())
-                    .as("끊은 잠금의 연결").containsExactly(true);
+            advisoryLocks.terminate();
             throw original;
         };
 
@@ -1346,10 +1344,6 @@ class NotificationRunTest {
         jdbc.sql("alter table notification_delivery drop constraint if exists test_refuse_user").update();
         jdbc.sql("alter table notification_delivery drop constraint if exists test_other_fkey").update();
         jdbc.sql("drop table if exists test_empty_parent").update();
-    }
-
-    private long advisoryLocks() {
-        return jdbc.sql("select count(*)" + FROM_ADVISORY_LOCKS).query(Long.class).single();
     }
 
     /** 실행하고 그 실행의 로그만 준다. */

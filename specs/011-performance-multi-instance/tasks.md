@@ -39,7 +39,7 @@
 **Purpose**: 계약 대조 테스트의 임시 목록과 여러 단계가 사용하는 테스트 지원. 새 의존성은 없습니다.
 
 - [X] T003 B8(FR-014): `src/test/java/estate/household/security/AccessAnnotationSecurityTest.java`에 핸들러가 아직 없는 계약 연산의 임시 목록 `PENDING_011`(`get /api/v1/household/visit-photos/{visitPhotoId}/thumbnail`)을 두고, 핸들러 없는 계약 연산이 정확히 이 목록과 같은지 본다. 008이 `PENDING_008`로 한 것과 같은 방식이고 T021이 되돌린다. 구현과 다른 쪽이 수정 (HTTP, 기존 파일)
-- [ ] T004 [P] 권고 잠금의 테스트 지원(FR-002, FR-003의 테스트가 사용함): `src/test/java/estate/support/AdvisoryLocks.java`에 이 데이터베이스의 권고 잠금 수를 세는 메서드(`src/test/java/estate/notification/NotificationRunTest.java`의 private 도우미를 옮김), 번호를 받아 다른 연결에서 획득하고 닫으면 해제하는 메서드, 그 잠금의 연결을 데이터베이스에서 끊는 메서드를 둔다. `NotificationRunTest.java`는 옮긴 도우미를 사용하게 바꾸고 이름과 기대값은 그대로 둔다 (서비스, 새 파일, 사유: 권고 잠금을 세고 붙잡는 도우미를 수집과 알림의 테스트가 함께 사용함)
+- [X] T004 [P] 권고 잠금의 테스트 지원(FR-002, FR-003의 테스트가 사용함): `src/test/java/estate/support/AdvisoryLocks.java`에 이 데이터베이스의 권고 잠금 수를 세는 메서드(`src/test/java/estate/notification/NotificationRunTest.java`의 private 도우미를 옮김), 번호를 받아 다른 연결에서 획득하고 닫으면 해제하는 메서드, 그 잠금의 연결을 데이터베이스에서 끊는 메서드를 둔다. `NotificationRunTest.java`는 옮긴 도우미를 사용하게 바꾸고 이름과 기대값은 그대로 둔다 (서비스, 새 파일, 사유: 권고 잠금을 세고 붙잡는 도우미를 수집과 알림의 테스트가 함께 사용함)
 - [ ] T005 [P] 사진의 테스트 지원(US3의 테스트가 사용함): `src/test/java/estate/support/Jpegs.java`에 사진 바이트 뒤에 축소본 바이트를 이어 붙인 업로드 본문을 만드는 메서드를 추가한다. `src/test/java/estate/support/VisitPhotos.java`의 사진이 자기 파일의 키 목록(축소본까지 있는 사진이면 사진과 축소본의 두 키, 아니면 사진의 키 하나)을 반환하게 하고, `expectExactly`, `expectOnly`, `expectRolledBack`, `expectFilesKept`가 남은 파일을 그 목록과 비교하게 한다. 축소본 파일까지 있는 사진 하나를 넣는 메서드와, 축소본을 이어 붙여 업로드한 사진을 두 키의 사진으로 바꾸는 메서드를 추가한다. 축소본이 있는지는 테스트가 정하고 저장소를 읽어 정하지 않는다. 접미사 `-thumbnail`은 운영 코드에서 가져오지 않고 글자로 적는다(research R10). 축소본이 없는 사진의 기대값은 그대로이고, `expectFilesKept`가 저장소가 받은 삭제 요청을 비교하는 부분은 T020에서 바꾼다 (서비스와 HTTP, 기존 파일)
 
 ---
@@ -48,7 +48,7 @@
 
 **Purpose**: 수집과 알림 발송이 함께 사용할 권고 잠금. 동작은 바뀌지 않습니다.
 
-- [ ] T006 `src/main/java/estate/common/AdvisoryLock.java`를 만들어 `src/main/java/estate/notification/application/NotificationRun.java`의 잠금 코드를 옮긴다(research R2): 정적 메서드 `runIfFree(DataSource dataSource, long key, Runnable work)`이고, 전용 연결 하나에서 획득하고 같은 연결에서 해제하며, 획득하지 못하면 `work`를 실행하지 않고 false, 해제 실패는 `work`의 오류를 덮지 않고, `SQLException`은 번호만 적은 `IllegalStateException`으로 바꾼다. `NotificationRun`은 번호 9001과 `ready()` 확인을 그대로 두고 이 메서드를 호출한다. 생성자와 로그는 바꾸지 않는다. `NotificationRunTest`의 009/FR-011과 009/FR-012 사례가 수정 없이 통과한다
+- [X] T006 `src/main/java/estate/common/AdvisoryLock.java`를 만들어 `src/main/java/estate/notification/application/NotificationRun.java`의 잠금 코드를 옮긴다(research R2): 정적 메서드 `runIfFree(DataSource dataSource, long key, Runnable work)`이고, 전용 연결 하나에서 획득하고 같은 연결에서 해제하며, 획득하지 못하면 `work`를 실행하지 않고 false, 해제 실패는 `work`의 오류를 덮지 않고, `SQLException`은 번호만 적은 `IllegalStateException`으로 바꾼다. `NotificationRun`은 번호 9001과 `ready()` 확인을 그대로 두고 이 메서드를 호출한다. 생성자와 로그는 바꾸지 않는다. `NotificationRunTest`의 009/FR-011과 009/FR-012 사례가 수정 없이 통과한다
 
 **Checkpoint**: 앞 기능의 서버 테스트가 모두 통과합니다. 동작에 보이는 변화는 없습니다.
 
