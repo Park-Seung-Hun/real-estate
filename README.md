@@ -4,10 +4,62 @@
 
 ## 지금 상태
 
-- 설계를 마치고 1단계 구현을 준비하고 있습니다. 앱 골격(Spring Boot, Flyway, Testcontainers)만 있고 기능 코드는 아직 없습니다. 앱을 실행하는 방법은 첫 기능을 구현할 때 이 문서에 적습니다.
-- 테스트는 Java 25와 Docker가 필요하며 `./gradlew test`로 실행합니다. 데이터베이스가 걸린 테스트는 Docker로 띄운 실제 PostgreSQL에서 실행합니다.
-- 백로그는 1단계를 SpecKit 기능 열 개로 나누고 구현 순서를 정합니다([백로그](docs/backlog.md)). 열 개를 모두 만든 뒤에는 성능과 여러 대 실행을 측정해 개선합니다([개선 후보](docs/improvement-candidates.md)). 진행 상태는 백로그의 상태 열과 GitHub Milestone [`v1`](https://github.com/Park-Seung-Hun/real-estate/milestone/1)에서 봅니다.
-- 기능은 SpecKit으로 구현하고, 기능마다 명세와 계획을 `specs/`에 남깁니다.
+- 1단계 기능을 모두 구현해 개발 브랜치 `develop/v1`에 머지했습니다. 아직 출시하지 않았습니다. 출시(`main` 머지와 `v1.0.0` 태그) 전에 실제 구글 계정, 지도 인증키, 메일 서버, 휴대폰으로 하는 확인이 남아 있습니다.
+- [백로그](docs/backlog.md)의 001부터 010까지가 1단계 기능이고, 011은 010까지 만든 서비스의 성능과 여러 대 실행을 측정해 개선한 작업입니다. 측정한 값과 수정하지 않은 항목은 [결정 기록 0019](docs/adr/0019-performance-baseline.md)와 [개선 후보](docs/improvement-candidates.md)에 있습니다.
+- 기능은 SpecKit으로 구현하고, 기능마다 명세와 계획과 확인 방법(quickstart)을 `specs/`에 남깁니다.
+
+## 로컬에서 실행하기
+
+JDK 25, Node 24 이상, 실행 중인 Docker, 구글 OAuth 클라이언트가 필요합니다. 구글 클라이언트의 리디렉션 주소는 `http://localhost:8080/login/oauth2/code/google`이고, 로그인할 계정을 테스트 사용자에 추가합니다.
+
+1. 코드가 있는 브랜치를 복제합니다. 출시 전이라 기본 브랜치 `main`에는 아직 코드가 없습니다.
+
+   ```bash
+   git clone -b develop/v1 https://github.com/Park-Seung-Hun/real-estate.git
+   cd real-estate
+   ```
+
+2. 데이터베이스와 파일 저장소를 띄우고 버킷과 키를 만듭니다. 스크립트가 버킷의 키 네 줄을 출력합니다.
+
+   ```bash
+   docker compose up -d postgres garage
+   scripts/garage-init.sh
+   ```
+
+3. `.env.example`을 `.env`로 복사하고 아래 값을 바꿉니다. `.env`는 저장소에 올라가지 않습니다.
+
+   | 항목 | 넣을 값 |
+   |---|---|
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 클라우드 콘솔의 값 |
+   | `ESTATE_COLUMN_KEYS`, `ESTATE_COLUMN_KEY_ACTIVE` | `1:` 뒤에 `openssl rand -base64 32`의 출력을 붙인 값, `1` |
+   | `ESTATE_LOGIN_COOKIE_KEY` | `openssl rand -base64 32`를 한 번 더 실행한 출력 |
+   | `ESTATE_PHOTO_S3_ACCESS_KEY`, `ESTATE_PHOTO_S3_SECRET_KEY` | 2번에서 출력된 값 |
+
+4. 앱을 실행하고 Chrome에서 `http://localhost:8080`을 엽니다. 화면은 휴대폰 너비에 맞춰 만들었습니다.
+
+   ```bash
+   ./gradlew bootRun --args='--spring.profiles.active=local'
+   ```
+
+여기까지 하면 로그인과 가족 공유가 됩니다. 매물, 임장 기록, 사진, 호가 비교는 수집한 단지가 있어야 하므로 실거래 수집을 먼저 설정합니다. 지도와 알림 메일은 설정하지 않아도 나머지를 사용할 수 있습니다.
+
+| 기능 | 필요한 설정 | 없을 때 | 자세한 방법 |
+|---|---|---|---|
+| 실거래 수집 | `DATA_GO_KR_SERVICE_KEY`, `ESTATE_COLLECTOR_REGIONS`, `ESTATE_RAW_S3_ACCESS_KEY`, `ESTATE_RAW_S3_SECRET_KEY` | 고를 단지가 없어 매물 등록과 그 뒤의 기능을 사용할 수 없음 | [003 quickstart](specs/003-trade-collection/quickstart.md) |
+| 지도 | `VWORLD_GEOCODER_KEY`, `VWORLD_MAP_KEY`, 키의 서비스 유형이 웹사이트이면 `VWORLD_DOMAIN` | 지도 자리에 안내가 보임 | [005 quickstart](specs/005-map-location/quickstart.md) |
+| 알림 메일 | `ESTATE_MAIL_HOST`, `ESTATE_MAIL_FROM`, `ESTATE_PUBLIC_ORIGIN`과 메일 계정 | 알림을 보내지 않음 | [009 quickstart](specs/009-trade-alerts/quickstart.md) |
+
+- 수집은 `ESTATE_COLLECTOR_REGIONS`에 지역 코드를, 알림은 `ESTATE_MAIL_HOST`에 메일 서버를 넣으면 활성화됩니다. 활성화했는데 함께 필요한 값이 비어 있으면 앱이 시작하지 않고 어느 설정이 잘못됐는지 알립니다. `.env.example`의 예시 값(`your-...`)은 빈 값이 아니어서 앱은 시작하고 수집만 실패하므로, 수집에 필요한 네 값을 모두 바꿉니다.
+- 수집은 매일 09:00(한국 시간)에 시작하고, 처음에는 5년치를 수집합니다. 바로 확인하려면 `ESTATE_COLLECTOR_CRON`을 가까운 시각으로 바꾸고 앱을 다시 실행합니다. 확인한 뒤에는 원래 값으로 되돌립니다.
+
+테스트는 아래 명령으로 실행합니다. 데이터베이스가 필요한 서버 테스트는 Docker로 띄운 실제 PostgreSQL에서 실행합니다.
+
+```bash
+./gradlew test
+cd web && npm test
+```
+
+구글 계정 없이 가짜 로그인으로 화면을 확인하는 방법은 [009 quickstart](specs/009-trade-alerts/quickstart.md#가짜-로그인으로-확인하기)에 있습니다. 서버를 여러 대로 실행할 때의 조건은 [C4 컨테이너](docs/architecture/c4-container.md#여러-대로-실행할-때의-조건)에 있습니다.
 
 ## 왜 만드나
 
