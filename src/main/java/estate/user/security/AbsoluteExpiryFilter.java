@@ -41,10 +41,9 @@ public class AbsoluteExpiryFilter extends OncePerRequestFilter implements Ordere
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        // getRequestURI는 디코딩도 정규화도 하지 않아 `/%61ssets/`를 놓치고 `/assets/../`에 속는다
-        String path = request.getServletPath() + (request.getPathInfo() == null ? "" : request.getPathInfo());
         // 콜백은 새 세션 쿠키를 쓰는 유일한 요청이라, 여기서 쿠키 삭제를 쓰면 새 쿠키와 겹쳐 로그인 상태를 잃을 수 있다
-        if (!path.startsWith("/assets/")
+        // `/assets/`는 디코딩하고 정규화한 경로로 본다. getRequestURI는 `/%61ssets/`를 놓치고 `/assets/../`에 속는다
+        if (!request.getServletPath().startsWith("/assets/")
                 && !request.getRequestURI().startsWith(request.getContextPath() + CALLBACK_PREFIX)) {
             HttpSession session = request.getSession(false);
             if (session == null && request.getRequestedSessionId() != null) {

@@ -136,7 +136,7 @@
 
 ### 구현
 
-- [X] T027 [US4] `src/main/java/estate/common/web/SpaResourceConfig.java`에 `/assets/**` 핸들러(위치 `classpath:/static/assets/`, 1년, `public`, `immutable`, `index.html`로 돌리는 해석기 없음)를 추가하고 클래스 주석을 맞춘다. `src/main/java/estate/user/security/AbsoluteExpiryFilter.java`가 `/assets/`로 시작하는 요청을 건너뛰게 하되, `getRequestURI`가 아니라 디코딩하고 정규화한 경로(`getServletPath`와, null이면 빈 값으로 본 `getPathInfo`를 이은 값)로 판정한다. 로그인 콜백의 판정은 바꾸지 않는다. 보관되는 응답에 쿠키를 삭제하는 값이 담기지 않게 하려는 것이라고 주석에 적는다(research R4). T026이 통과하고 `src/test/java/estate/user/security/SessionExpirySecurityTest.java`가 기대값을 바꾸지 않고 통과한다. 필터를 수정하지 않은 구현에서 T026의 만료된 쿠키 사례가, `getRequestURI`로 판정하는 구현에서 인코딩한 주소의 사례가 실패하는지 변이로 확인하고 되돌린다
+- [X] T027 [US4] `src/main/java/estate/common/web/SpaResourceConfig.java`에 `/assets/**` 핸들러(위치 `classpath:/static/assets/`, 1년, `public`, `immutable`, `index.html`로 돌리는 해석기 없음)를 추가하고 클래스 주석을 맞춘다. `src/main/java/estate/user/security/AbsoluteExpiryFilter.java`가 `/assets/`로 시작하는 요청을 건너뛰게 하되, `getRequestURI`가 아니라 디코딩하고 정규화한 경로인 `getServletPath`로 판정한다. 로그인 콜백의 판정은 바꾸지 않는다. 보관되는 응답에 쿠키를 삭제하는 값이 담기지 않게 하려는 것이라고 주석에 적는다(research R4). T026이 통과하고 `src/test/java/estate/user/security/SessionExpirySecurityTest.java`가 기대값을 바꾸지 않고 통과한다. 필터를 수정하지 않은 구현에서 T026의 만료된 쿠키 사례가, `getRequestURI`로 판정하는 구현에서 인코딩한 주소의 사례가 실패하는지 변이로 확인하고 되돌린다
 - [X] T028 [US4] `web/tests/e2e/login.spec.ts`에 추가(US4-1, FR-019, SC-005): 로그인한 뒤 첫 화면을 두 번 열면 두 번째에 `/assets/`의 JS와 CSS가 네트워크로 받은 바이트 0이고(브라우저의 resource timing) 화면이 그대로 보인다. `page.route`를 사용하면 브라우저의 보관이 꺼지므로 이 테스트에서 사용하지 않는다 (전체 흐름, 기존 파일)
 
 **Checkpoint**: 네 스토리가 모두 동작합니다.
